@@ -98,24 +98,49 @@ export default function TaskBoard({ initialTasks, users, templates, tourOptions,
                                 <span className="ml-auto text-xs text-[#6B7280]">{items.length}</span>
                             </div>
                             <div className="space-y-2">
-                                {items.map(t => (
-                                    <div key={t.id} className={`bg-white rounded-lg border p-3 text-sm ${t.isOverdue ? 'border-red-300' : 'border-[#E5E7EB]'}`}>
-                                        <div className="font-medium cursor-pointer hover:underline" onClick={() => setDetail(t)}>{t.title}</div>
-                                        <div className="text-xs text-[#6B7280] mt-1">{t.tourCode || 'General'} · {TASK_STEPS.find(s => s.key === t.stepKey)?.label}</div>
-                                        <div className="text-xs text-[#6B7280]">{t.assignedToName}</div>
-                                        {t.dueAt && <div className={`text-xs ${t.isOverdue ? 'text-red-600' : 'text-[#6B7280]'}`}>Due {new Date(t.dueAt).toLocaleDateString()}</div>}
-                                        {t.holdNote && t.status === 'on_hold' && <div className="text-xs text-amber-700 mt-1">“{t.holdNote}”</div>}
-                                        {isAdmin && <button disabled={pending} onClick={() => remove(t)} className="text-xs text-red-500 mt-2 block">Delete</button>}
-                                        {t.status !== 'completed' && (
-                                            <div className="flex flex-wrap gap-1 mt-2">
-                                                {t.status !== 'in_progress' && <button disabled={pending} onClick={() => move(t, 'in_progress')} className="text-xs px-2 py-1 rounded bg-blue-50 text-blue-600">Start</button>}
-                                                {t.status !== 'on_hold' && <button disabled={pending} onClick={() => move(t, 'on_hold')} className="text-xs px-2 py-1 rounded bg-amber-50 text-amber-700">Hold</button>}
-                                                {t.requiresReview && t.status !== 'in_review' && <button disabled={pending} onClick={() => move(t, 'in_review')} className="text-xs px-2 py-1 rounded bg-purple-50 text-purple-600">Review</button>}
-                                                {(!t.requiresReview || t.status === 'in_review') && <button disabled={pending} onClick={() => move(t, 'completed')} className="text-xs px-2 py-1 rounded bg-green-50 text-green-700">Done</button>}
+                                {items.map(t => {
+                                    const isOverdueOpen = t.isOverdue && t.status !== 'completed' && t.status !== 'cancelled';
+                                    return (
+                                        <div
+                                            key={t.id}
+                                            className={`rounded-lg border p-3 text-sm transition-colors ${
+                                                isOverdueOpen
+                                                    ? 'bg-red-50/70 border-red-300 border-l-4 border-l-red-600'
+                                                    : 'bg-white border-[#E5E7EB]'
+                                            }`}
+                                        >
+                                            <div className="flex items-start justify-between gap-2">
+                                                <div className={`font-medium cursor-pointer hover:underline ${isOverdueOpen ? 'text-red-950' : ''}`} onClick={() => setDetail(t)}>
+                                                    {t.title}
+                                                </div>
+                                                {isOverdueOpen && (
+                                                    <span className="shrink-0 px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide bg-red-600 text-white">
+                                                        Overdue
+                                                    </span>
+                                                )}
                                             </div>
-                                        )}
-                                    </div>
-                                ))}
+                                            <div className="text-xs text-[#6B7280] mt-1">{t.tourCode || 'General'} · {TASK_STEPS.find(s => s.key === t.stepKey)?.label}</div>
+                                            <div className="text-xs text-[#6B7280]">{t.assignedToName}</div>
+                                            {t.dueAt && (
+                                                <div className="mt-1">
+                                                    <span className={`inline-block text-xs ${isOverdueOpen ? 'px-1.5 py-0.5 rounded bg-red-100 text-red-700 font-semibold border border-red-200' : 'text-[#6B7280]'}`}>
+                                                        Due {new Date(t.dueAt).toLocaleDateString()}
+                                                    </span>
+                                                </div>
+                                            )}
+                                            {t.holdNote && t.status === 'on_hold' && <div className="text-xs text-amber-700 mt-1">“{t.holdNote}”</div>}
+                                            {isAdmin && <button disabled={pending} onClick={() => remove(t)} className="text-xs text-red-500 mt-2 block">Delete</button>}
+                                            {t.status !== 'completed' && (
+                                                <div className="flex flex-wrap gap-1 mt-2">
+                                                    {t.status !== 'in_progress' && <button disabled={pending} onClick={() => move(t, 'in_progress')} className="text-xs px-2 py-1 rounded bg-blue-50 text-blue-600">Start</button>}
+                                                    {t.status !== 'on_hold' && <button disabled={pending} onClick={() => move(t, 'on_hold')} className="text-xs px-2 py-1 rounded bg-amber-50 text-amber-700">Hold</button>}
+                                                    {t.requiresReview && t.status !== 'in_review' && <button disabled={pending} onClick={() => move(t, 'in_review')} className="text-xs px-2 py-1 rounded bg-purple-50 text-purple-600">Review</button>}
+                                                    {(!t.requiresReview || t.status === 'in_review') && <button disabled={pending} onClick={() => move(t, 'completed')} className="text-xs px-2 py-1 rounded bg-green-50 text-green-700">Done</button>}
+                                                </div>
+                                            )}
+                                        </div>
+                                    );
+                                })}
                             </div>
                         </div>
                     );
