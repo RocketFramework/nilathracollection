@@ -99,7 +99,7 @@ export const generateCustomerPaymentReceiptPdf = async (
     doc.setFontSize(8);
     doc.setTextColor(charcoalColor[0], charcoalColor[1], charcoalColor[2]);
 
-    const companyAddress = appSettings?.company_address || '145/1 Vajira Rd, Colombo 00500, Sri Lanka';
+    const companyAddress = appSettings?.company_address || '2nd Floor, No, Lotus Tower, 275 Nawala Rd, Sri Jayawardenepura Kotte 10250';
     const addressLines = doc.splitTextToSize(companyAddress, 70);
     doc.text(addressLines, 190, 23, { align: 'right' });
     const companyPhone = appSettings?.company_phone || '+94 77 727 8282';

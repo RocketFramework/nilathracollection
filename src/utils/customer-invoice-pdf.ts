@@ -190,7 +190,7 @@ export const generateCustomerInvoicePdf = async (
         companyY += (splitAddr.length * 4.5);
     } else {
         doc.text("Nilathra Collection (Pvt) Ltd", col2X, companyY);
-        doc.text("145/1 Vajira Rd, Colombo 00500", col2X, companyY + 4.5);
+        doc.text("2nd Floor, No, Lotus Tower, 275 Nawala Rd, Sri Jayawardenepura Kotte 10250", col2X, companyY + 4.5);
         companyY += 9;
     }
     doc.text(`Email: concierge@nilathra.com`, col2X, companyY);

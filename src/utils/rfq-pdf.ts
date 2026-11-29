@@ -240,7 +240,7 @@ export const generateHotelRfqPdf = async (
         issuerY += (splitIssuer.length * 4.5);
     } else {
         doc.text("Nilathra Collection (Pvt) Ltd", col2X, issuerY);
-        doc.text("145/1 Vajira Rd, Colombo 00500", col2X, issuerY + 4.5);
+        doc.text("2nd Floor, No, Lotus Tower, 275 Nawala Rd, Sri Jayawardenepura Kotte 10250", col2X, issuerY + 4.5);
         issuerY += 9;
     }
     doc.text(`Agent Name: ${agentName}`, col2X, issuerY);

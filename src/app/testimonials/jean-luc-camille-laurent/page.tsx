@@ -58,10 +58,10 @@ export default async function JeanLucCamillePage() {
                                 "image": "https://www.nilathra.com/images/jean_luc_nimali.webp",
                                 "address": {
                                     "@type": "PostalAddress",
-                                    "streetAddress": "Level 26, East Tower, World Trade Center",
-                                    "addressLocality": "Colombo",
+                                    "streetAddress": "2nd Floor, No, Lotus Tower, 275 Nawala Rd",
+                                    "addressLocality": "Sri Jayawardenepura Kotte",
                                     "addressRegion": "Western Province",
-                                    "postalCode": "00100",
+                                    "postalCode": "10250",
                                     "addressCountry": "LK"
                                 }
                             },

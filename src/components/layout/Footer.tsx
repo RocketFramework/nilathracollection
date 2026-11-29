@@ -152,7 +152,7 @@ export default function Footer() {
                             <p className="font-serif text-sm font-bold text-brand-gold uppercase tracking-wider">Sri Lanka (HQ)</p>
                             <p className="text-white/70 flex items-start gap-2">
                                 <MapPin className="text-brand-gold shrink-0 mt-0.5" size={14} />
-                                <span>145/1 Vajira Rd, Colombo 00500, Sri Lanka</span>
+                                <span>2nd Floor, No, Lotus Tower, 275 Nawala Rd, Sri Jayawardenepura Kotte 10250</span>
                             </p>
                             <p className="text-white/70 flex items-center gap-2">
                                 <Phone className="text-brand-gold shrink-0" size={14} />

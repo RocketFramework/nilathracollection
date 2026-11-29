@@ -277,7 +277,7 @@ export const generateHotelPoPdf = async (
         issuerY += (splitIssuer.length * 4.5);
     } else {
         doc.text("Nilathra Collection (Pvt) Ltd", col2X, issuerY);
-        doc.text("145/1 Vajira Rd, Colombo 00500", col2X, issuerY + 4.5);
+        doc.text("2nd Floor, No, Lotus Tower, 275 Nawala Rd, Sri Jayawardenepura Kotte 10250", col2X, issuerY + 4.5);
         issuerY += 9;
     }
     doc.text(`Agent Name: ${agentName}`, col2X, issuerY);
@@ -771,7 +771,7 @@ export const generateTransportPoPdf = async (
         issuerY += splitIssuer.length * 4.5;
     } else {
         doc.text('Nilathra Collection (Pvt) Ltd', col2X, issuerY);
-        doc.text('145/1 Vajira Rd, Colombo 00500', col2X, issuerY + 4.5);
+        doc.text('2nd Floor, No, Lotus Tower, 275 Nawala Rd, Sri Jayawardenepura Kotte 10250', col2X, issuerY + 4.5);
         issuerY += 9;
     }
     doc.text(`Agent: ${agentName}`, col2X, issuerY);
@@ -1513,7 +1513,7 @@ export const generateDriverPoPdf = async (
         issuerY += splitIssuer.length * 4.5;
     } else {
         doc.text('Nilathra Collection (Pvt) Ltd', col2X, issuerY);
-        doc.text('145/1 Vajira Rd, Colombo 00500', col2X, issuerY + 4.5);
+        doc.text('2nd Floor, No, Lotus Tower, 275 Nawala Rd, Sri Jayawardenepura Kotte 10250', col2X, issuerY + 4.5);
         issuerY += 9;
     }
     doc.text(`Agent Name: ${agentName}`, col2X, issuerY);
@@ -1907,7 +1907,7 @@ export const generatePoPdfFromReportRow = async (
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(9);
     let issuerY = topY + 10;
-    doc.text('145/1 Vajira Rd, Colombo 00500, Sri Lanka', col2X, issuerY);
+    doc.text('2nd Floor, No, Lotus Tower, 275 Nawala Rd, Sri Jayawardenepura Kotte 10250', col2X, issuerY);
     doc.text('Email: concierge@nilathra.com', col2X, issuerY + 4.5);
     issuerY += 9;
     if (clientName) {
