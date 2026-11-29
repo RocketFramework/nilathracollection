@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import HrFinanceReportTab from "./HrFinanceReportTab";
 import {
     AlertCircle,
     Award,
@@ -22,6 +23,7 @@ import {
     Search,
     Send,
     ShieldCheck,
+    TrendingUp,
     Upload,
     UserCheck,
     Users,
@@ -139,7 +141,7 @@ export default function EmployeeHrWorkspace({ fullPage = false }: { fullPage?: b
     );
 
     const [activeTab, setActiveTab] = useState<
-        "directory" | "leaves" | "payroll" | "compensation"
+        "directory" | "leaves" | "payroll" | "compensation" | "finance_report"
     >("directory");
     const [initializedDefaultTab, setInitializedDefaultTab] = useState<boolean>(false);
 
@@ -1012,6 +1014,21 @@ export default function EmployeeHrWorkspace({ fullPage = false }: { fullPage?: b
                             ? "Salary Structure & Commissions"
                             : "My Salary & Commission Policy"}
                     </button>
+
+                    {currentUser.canManagePayroll && (
+                        <button
+                            type="button"
+                            onClick={() => setActiveTab("finance_report")}
+                            className={`py-3.5 text-xs font-bold uppercase tracking-wider border-b-2 transition-colors whitespace-nowrap cursor-pointer flex items-center gap-2 ${
+                                activeTab === "finance_report"
+                                    ? "border-[#D4AF37] text-[#2B2B2B]"
+                                    : "border-transparent text-neutral-500 hover:text-[#2B2B2B]"
+                            }`}
+                        >
+                            <TrendingUp className="w-4 h-4" />
+                            Finance Report
+                        </button>
+                    )}
                 </div>
 
                 {currentUser.isAdmin && (
@@ -2019,6 +2036,16 @@ export default function EmployeeHrWorkspace({ fullPage = false }: { fullPage?: b
                         </table>
                     </div>
                 </div>
+            )}
+
+            {/* TAB 5: HR FINANCE REPORT (Admin & Finance only) */}
+            {activeTab === "finance_report" && currentUser.canManagePayroll && (
+                <HrFinanceReportTab
+                    employees={workspace.employees}
+                    salaryPayments={workspace.salaryPayments}
+                    currentSalaryMonth={workspace.summary.currentSalaryMonth}
+                    onReloadWorkspace={() => loadWorkspace()}
+                />
             )}
 
             {/* MODAL 1: EMPLOYEE HR PROFILE & SETTINGS */}
