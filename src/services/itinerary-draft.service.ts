@@ -68,40 +68,50 @@ export class ItineraryDraftService {
             }
         }
 
-        // Otherwise create a new version snapshot
-        const { data: latest, error: fetchError } = await supabaseAdmin
-            .from('draft_itinerary_versions')
-            .select('version_number')
-            .eq('tour_id', tourId)
-            .order('version_number', { ascending: false })
-            .limit(1)
-            .maybeSingle();
+        // Otherwise create a new version snapshot (retry on 23505 in case of concurrent saves)
+        let lastError: any = null;
+        for (let attempt = 0; attempt < 3; attempt++) {
+            const { data: latest, error: fetchError } = await supabaseAdmin
+                .from('draft_itinerary_versions')
+                .select('version_number')
+                .eq('tour_id', tourId)
+                .order('version_number', { ascending: false })
+                .limit(1)
+                .maybeSingle();
 
-        if (fetchError) throw fetchError;
-        const nextVersion = latest ? latest.version_number + 1 : 1;
+            if (fetchError) throw fetchError;
+            const nextVersion = latest ? latest.version_number + 1 : 1;
 
-        const { data, error } = await supabaseAdmin
-            .from('draft_itinerary_versions')
-            .insert([{
-                tour_id: tourId,
-                version_number: nextVersion,
-                label,
-                itinerary_data: itineraryData,
-                created_by: userId,
-                parent_version_id: parentVersionId,
-                adults: counts?.adults ?? 2,
-                children: counts?.children ?? 0,
-                infants: counts?.infants ?? 0,
-                single_rooms: counts?.single_rooms ?? 0,
-                double_rooms: counts?.double_rooms ?? 0,
-                triple_rooms: counts?.triple_rooms ?? 0,
-                family_rooms: counts?.family_rooms ?? 0
-            }])
-            .select('*')
-            .single();
+            const { data, error } = await supabaseAdmin
+                .from('draft_itinerary_versions')
+                .insert([{
+                    tour_id: tourId,
+                    version_number: nextVersion,
+                    label,
+                    itinerary_data: itineraryData,
+                    created_by: userId,
+                    parent_version_id: parentVersionId,
+                    adults: counts?.adults ?? 2,
+                    children: counts?.children ?? 0,
+                    infants: counts?.infants ?? 0,
+                    single_rooms: counts?.single_rooms ?? 0,
+                    double_rooms: counts?.double_rooms ?? 0,
+                    triple_rooms: counts?.triple_rooms ?? 0,
+                    family_rooms: counts?.family_rooms ?? 0
+                }])
+                .select('*')
+                .single();
 
-        if (error) throw error;
-        return data as DraftItineraryVersion;
+            if (!error && data) {
+                return data as DraftItineraryVersion;
+            }
+            if ((error as any)?.code === '23505') {
+                lastError = error;
+                continue;
+            }
+            throw error;
+        }
+        throw lastError || new Error('Failed to save draft version after retries.');
     }
 
     // 3. Acquire a lock on an itinerary

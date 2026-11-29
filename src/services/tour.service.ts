@@ -778,14 +778,21 @@ export class TourService {
             }
         });
 
-        // Group the flat itinerary list by dayNumber
+        // Group the flat itinerary list by valid positive dayNumber (skip meta blocks like AI_RULES_META)
         const blocksByDay: Record<number, typeof tripData.itinerary> = {};
         for (const block of tripData.itinerary) {
-            if (!blocksByDay[block.dayNumber]) blocksByDay[block.dayNumber] = [];
-            blocksByDay[block.dayNumber].push(block);
+            if (!block || block.id === '__ai_rules_snapshot__' || (block.type as string) === 'AI_RULES_META') {
+                continue;
+            }
+            const dayNum = Math.round(Number(block.dayNumber));
+            if (!Number.isFinite(dayNum) || dayNum < 1) {
+                continue;
+            }
+            if (!blocksByDay[dayNum]) blocksByDay[dayNum] = [];
+            blocksByDay[dayNum].push(block);
         }
 
-        const days = Object.keys(blocksByDay).map(Number).sort((a, b) => a - b);
+        const days = Object.keys(blocksByDay).map(Number).filter(n => Number.isFinite(n) && n >= 1).sort((a, b) => a - b);
 
         let grandTotalCost = 0;
         const allActivitiesToUpsert: any[] = [];
@@ -796,8 +803,10 @@ export class TourService {
             let dayDate = null;
             if (tripData.profile?.arrivalDate) {
                 const dateObj = new Date(tripData.profile.arrivalDate);
-                dateObj.setDate(dateObj.getDate() + (day - 1));
-                dayDate = dateObj.toISOString().split('T')[0];
+                if (!isNaN(dateObj.getTime())) {
+                    dateObj.setDate(dateObj.getDate() + (day - 1));
+                    dayDate = dateObj.toISOString().split('T')[0];
+                }
             }
 
             // Look up the matching hotel for this day (nightIndex === day)
@@ -861,8 +870,26 @@ export class TourService {
                     }])
                     .select('id')
                     .single();
-                dbItin = data;
-                itinErr = error;
+
+                if (error && (error as any).code === '23505') {
+                    // Concurrent save already inserted (tour_id, day_number) — fall back to update
+                    const { data: updated, error: updErr } = await supabaseAdmin
+                        .from('tour_itineraries')
+                        .update({
+                            date: dayDate,
+                            title: `Day ${day}`,
+                            hotel_id: dbHotelId
+                        })
+                        .eq('tour_id', tourId)
+                        .eq('day_number', day)
+                        .select('id')
+                        .single();
+                    dbItin = updated;
+                    itinErr = updErr;
+                } else {
+                    dbItin = data;
+                    itinErr = error;
+                }
             }
 
             if (!dbItin) {
@@ -911,8 +938,9 @@ export class TourService {
                 }
 
                 // Auto-resolve vendor_activity_id and other critical activity identifiers
-                let vendorActivityId = b.vendorActivityId || null;
-                let activityId = b.activityId !== undefined && b.activityId !== null ? Number(b.activityId) : null;
+                let vendorActivityId = (b.vendorActivityId && isUuid(b.vendorActivityId)) ? b.vendorActivityId : null;
+                const parsedActivityId = b.activityId !== undefined && b.activityId !== null && String(b.activityId).trim() !== '' ? Number(b.activityId) : null;
+                let activityId = (parsedActivityId !== null && Number.isInteger(parsedActivityId) && parsedActivityId > 0) ? parsedActivityId : null;
 
                 if (!activityId && b.name && dbActivities && dbActivities.length > 0) {
                     const cleanWords = (str: string) => {
@@ -991,7 +1019,7 @@ export class TourService {
                     contracted_price: b.contractedPrice,
                     charged_unit_price: b.agreedPrice,
                     charged_total_price: b.agreedPrice,
-                    guide_id: (b.guideId && isUuid(b.guideId)) ? b.guideId : (tripData.defaultGuideId || null),
+                    guide_id: (b.guideId && isUuid(b.guideId)) ? b.guideId : ((tripData.defaultGuideId && isUuid(tripData.defaultGuideId)) ? tripData.defaultGuideId : null),
                     restaurant_id: (b.restaurantId && isUuid(b.restaurantId)) ? b.restaurantId : null,
                     hotel_id: (b.hotelId && isUuid(b.hotelId)) ? b.hotelId : null,
                     driver_meal_included: b.driverMealIncluded || false,
@@ -1025,7 +1053,7 @@ export class TourService {
                     basePayload.family_room_id = null;
                     basePayload.family_room_count = null;
                     
-                    basePayload.hotel_id = b.hotelId || null;
+                    basePayload.hotel_id = (b.hotelId && isUuid(b.hotelId)) ? b.hotelId : null;
 
                     const quantity = b.quantity || 1;
                     const contractedPrice = b.contractedPrice || 0;
@@ -1336,6 +1364,15 @@ export class TourService {
             await supabaseAdmin.from('tour_itineraries').delete().eq('tour_id', tourId);
         }
 
+        // Deduplicate IDs before delete/upsert so Postgres never throws 21000 (ON CONFLICT DO UPDATE twice)
+        const seenUpsertIds = new Set<string>();
+        for (const act of allActivitiesToUpsert) {
+            if (!act.id || !isUuid(act.id) || seenUpsertIds.has(act.id)) {
+                act.id = crypto.randomUUID();
+            }
+            seenUpsertIds.add(act.id);
+        }
+
         // D) Delete removed daily activities & upsert active ones
         const activeActivityIds = allActivitiesToUpsert.map(act => act.id).filter(Boolean);
         if (activeActivityIds.length > 0) {
@@ -1352,8 +1389,53 @@ export class TourService {
         }
 
         if (allActivitiesToUpsert.length > 0) {
+            // Batch-verify referenced FK IDs exist to prevent 23503 foreign key violations from stale/deleted records
+            const hotelIdSet = Array.from(new Set(allActivitiesToUpsert.map(a => a.hotel_id).filter((v): v is string => Boolean(v && isUuid(v)))));
+            const roomCols = ['hotel_room_id', 'single_room_id', 'double_room_id', 'twin_room_id', 'triple_room_id', 'family_room_id'] as const;
+            const roomIdSet = Array.from(new Set(allActivitiesToUpsert.flatMap(a => roomCols.map(c => a[c])).filter((v): v is string => Boolean(v && isUuid(v)))));
+            const vendorIdSet = Array.from(new Set(allActivitiesToUpsert.map(a => a.vendor_id).filter((v): v is string => Boolean(v && isUuid(v)))));
+            const restaurantIdSet = Array.from(new Set(allActivitiesToUpsert.map(a => a.restaurant_id).filter((v): v is string => Boolean(v && isUuid(v)))));
+            const guideIdSet = Array.from(new Set(allActivitiesToUpsert.map(a => a.guide_id).filter((v): v is string => Boolean(v && isUuid(v)))));
+            const vendorActIdSet = Array.from(new Set(allActivitiesToUpsert.map(a => a.vendor_activity_id).filter((v): v is string => Boolean(v && isUuid(v)))));
+
+            const [validHotels, validRooms, validVendors, validRestaurants, validGuides, validVendorActs] = await Promise.all([
+                hotelIdSet.length > 0 ? supabaseAdmin.from('hotels').select('id').in('id', hotelIdSet).then(r => new Set((r.data || []).map((x: any) => x.id))) : Promise.resolve(new Set<string>()),
+                roomIdSet.length > 0 ? supabaseAdmin.from('hotel_rooms').select('id').in('id', roomIdSet).then(r => new Set((r.data || []).map((x: any) => x.id))) : Promise.resolve(new Set<string>()),
+                vendorIdSet.length > 0 ? supabaseAdmin.from('vendors').select('id').in('id', vendorIdSet).then(r => new Set((r.data || []).map((x: any) => x.id))) : Promise.resolve(new Set<string>()),
+                restaurantIdSet.length > 0 ? supabaseAdmin.from('restaurants').select('id').in('id', restaurantIdSet).then(r => new Set((r.data || []).map((x: any) => x.id))) : Promise.resolve(new Set<string>()),
+                guideIdSet.length > 0 ? supabaseAdmin.from('tour_guides').select('id').in('id', guideIdSet).then(r => new Set((r.data || []).map((x: any) => x.id))) : Promise.resolve(new Set<string>()),
+                vendorActIdSet.length > 0 ? supabaseAdmin.from('vendor_activities').select('id').in('id', vendorActIdSet).then(r => new Set((r.data || []).map((x: any) => x.id))) : Promise.resolve(new Set<string>()),
+            ]);
+
+            const sanitizeTime = (val: any): string | null => {
+                if (val === undefined || val === null) return null;
+                const s = String(val).trim();
+                if (!s) return null;
+                const m24 = s.match(/^([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/);
+                if (m24) {
+                    return `${m24[1].padStart(2, '0')}:${m24[2]}${m24[3] ? `:${m24[3]}` : ''}`;
+                }
+                const m12 = s.match(/^(\d{1,2}):([0-5]\d)\s*(AM|PM)$/i);
+                if (m12) {
+                    let h = Number(m12[1]);
+                    const isPm = m12[3].toUpperCase() === 'PM';
+                    if (h === 12) h = isPm ? 12 : 0;
+                    else if (isPm) h += 12;
+                    if (h >= 0 && h <= 23) return `${String(h).padStart(2, '0')}:${m12[2]}`;
+                }
+                return null;
+            };
+
+            const sanitizeNumeric = (val: any): number | null => {
+                if (val === undefined || val === null || val === '') return null;
+                const num = Number(val);
+                return Number.isFinite(num) ? num : null;
+            };
+
             const integerFields = [
                 'quantity',
+                'distance',
+                'activity_id',
                 'single_room_count',
                 'double_room_count',
                 'twin_room_count',
@@ -1363,12 +1445,42 @@ export class TourService {
                 'children',
                 'infants'
             ];
+            const numericFields = [
+                'contracted_price',
+                'contracted_total_price',
+                'charged_unit_price',
+                'charged_total_price'
+            ];
+
             const sanitizedUpsert = allActivitiesToUpsert.map(act => {
                 const copy = { ...act };
+
+                // Non-null title safeguard
+                copy.title = (copy.title && String(copy.title).trim()) || copy.activity_type || 'Itinerary Item';
+
+                // Valid time_start / time_end safeguard
+                copy.time_start = sanitizeTime(copy.time_start);
+                copy.time_end = sanitizeTime(copy.time_end);
+
+                // FK existence safeguards
+                if (copy.hotel_id && !validHotels.has(copy.hotel_id)) copy.hotel_id = null;
+                for (const rc of roomCols) {
+                    if (copy[rc] && !validRooms.has(copy[rc])) copy[rc] = null;
+                }
+                if (copy.vendor_id && !validVendors.has(copy.vendor_id)) copy.vendor_id = null;
+                if (copy.restaurant_id && !validRestaurants.has(copy.restaurant_id)) copy.restaurant_id = null;
+                if (copy.guide_id && !validGuides.has(copy.guide_id)) copy.guide_id = null;
+                if (copy.vendor_activity_id && !validVendorActs.has(copy.vendor_activity_id)) copy.vendor_activity_id = null;
+
                 for (const field of integerFields) {
                     if (copy[field] !== undefined && copy[field] !== null) {
                         const num = Number(copy[field]);
-                        copy[field] = !isNaN(num) ? Math.round(num) : null;
+                        copy[field] = Number.isFinite(num) ? Math.round(num) : null;
+                    }
+                }
+                for (const field of numericFields) {
+                    if (copy[field] !== undefined) {
+                        copy[field] = sanitizeNumeric(copy[field]);
                     }
                 }
                 return copy;
