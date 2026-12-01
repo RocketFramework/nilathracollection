@@ -1,0 +1,118 @@
+import {
+  AiAgentAuthorityLevel,
+  AiAgentRunStatus,
+  AiModelProvider,
+} from '@/types/ai-workforce.type';
+
+export interface AiAgentDTO {
+  id: string;
+  slug: string;
+  name: string;
+  job_title: string;
+  department: string;
+  description: string | null;
+  persona_prompt: string;
+  responsibilities: string[];
+  authority_level: AiAgentAuthorityLevel;
+  allowed_tools: string[];
+  model_provider: AiModelProvider;
+  model_name: string;
+  monthly_budget_usd: number;
+  is_active: boolean;
+  created_at?: string;
+  updated_at?: string;
+  // Computed metrics for Hub display
+  knowledge_count?: number;
+  monthly_runs_count?: number;
+  monthly_spend_usd?: number;
+}
+
+export interface SaveAiAgentDTO {
+  id?: string;
+  slug: string;
+  name: string;
+  job_title: string;
+  department: string;
+  description?: string | null;
+  persona_prompt: string;
+  responsibilities: string[];
+  authority_level: AiAgentAuthorityLevel;
+  allowed_tools: string[];
+  model_provider: AiModelProvider;
+  model_name: string;
+  monthly_budget_usd: number;
+  is_active: boolean;
+}
+
+export interface AiAgentKnowledgeDTO {
+  id: string;
+  agent_id: string | null; // null = global shared KB
+  title: string;
+  category: string;
+  content: string;
+  is_active: boolean;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface SaveAiAgentKnowledgeDTO {
+  id?: string;
+  agent_id: string | null;
+  title: string;
+  category: string;
+  content: string;
+  is_active: boolean;
+}
+
+export interface BlogDraftOutputDTO {
+  title: string;
+  slug: string;
+  excerpt: string;
+  category: string;
+  readingTime: string;
+  image: string;
+  keywords: string[];
+  faq: Array<{ question: string; answer: string }>;
+  content: string;
+  editorNotes?: string;
+  suggestedImages?: Array<{ placement: string; prompt: string }>;
+}
+
+export interface BlogWriterBriefDTO {
+  topic: string;
+  targetAudience: string;
+  category: string;
+  tone?: string;
+  wordCount?: number;
+  destinations?: string;
+  mustInclude?: string;
+  heroImage?: string;
+}
+
+export interface AiAgentRunMessageDTO {
+  role: 'user' | 'assistant';
+  content: string;
+  timestamp: string;
+}
+
+export interface AiAgentRunDTO {
+  id: string;
+  agent_id: string;
+  initiated_by: string | null;
+  initiated_by_name: string | null;
+  title: string;
+  brief_json: Record<string, any>;
+  messages_json: AiAgentRunMessageDTO[];
+  output_json: BlogDraftOutputDTO | Record<string, any> | null;
+  status: AiAgentRunStatus;
+  error_message: string | null;
+  model_used: string | null;
+  prompt_tokens: number;
+  completion_tokens: number;
+  estimated_cost_usd: number;
+  published_entity_id: string | null;
+  approved_by: string | null;
+  approved_at: string | null;
+  created_at: string;
+  updated_at: string;
+}

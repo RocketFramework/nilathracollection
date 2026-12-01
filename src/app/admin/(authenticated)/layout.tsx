@@ -1,6 +1,6 @@
 import { ReactNode } from "react";
 import Link from "next/link";
-import { LayoutDashboard, Users, Settings, LogOut, MapPin, Database, UserPlus, Mail, LayoutTemplate, Inbox as InboxIcon, Shield, BarChart3, ListChecks, Building2, Receipt, CircleDollarSign } from "lucide-react";
+import { LayoutDashboard, Users, Settings, LogOut, MapPin, Database, UserPlus, Mail, LayoutTemplate, Inbox as InboxIcon, Shield, BarChart3, ListChecks, Building2, Receipt, CircleDollarSign, Bot } from "lucide-react";
 import { logoutAction } from "../../actions/auth";
 
 import { createClient } from "@/utils/supabase/server";
@@ -163,6 +163,10 @@ export default async function AdminLayout({ children }: { children: ReactNode })
 
                     {isAdmin && (
                         <>
+                            <Link href="/admin/ai-workforce" className="flex items-center gap-4 px-6 py-3 text-[#4B5563] hover:bg-[#F5F3EF] hover:text-[#2B2B2B] transition-colors rounded-r-full mr-4 group">
+                                <Bot size={20} className="text-[#6B7280] group-hover:text-[#D4AF37] transition-colors" />
+                                <span className="font-medium tracking-wide">AI Workforce</span>
+                            </Link>
                             <Link href="/admin/task-templates" className="flex items-center gap-4 px-6 py-3 text-[#4B5563] hover:bg-[#F5F3EF] hover:text-[#2B2B2B] transition-colors rounded-r-full mr-4 group">
                                 <ListChecks size={20} className="text-[#6B7280] group-hover:text-[#D4AF37] transition-colors" />
                                 <span className="font-medium tracking-wide">Task Templates</span>

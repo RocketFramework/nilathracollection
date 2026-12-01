@@ -5,9 +5,6 @@ const DISALLOWED = [
     '/admin-new/',
     '/tourist/',
     '/api/',
-    '/contact?*',
-    '/de/contact?*',
-    '/fr/contact?*',
 ];
 
 export default function robots(): MetadataRoute.Robots {

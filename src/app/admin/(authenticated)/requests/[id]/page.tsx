@@ -47,7 +47,9 @@ export default function RequestDetailsPage() {
                         agent:users!requests_admin_assigned_to_fkey(
                             email,
                             agent_profile:agent_profiles!agent_profiles_id_fkey(first_name, last_name),
-                            supervisor_profile:agent_supervisor_profiles!agent_supervisor_profiles_id_fkey(first_name, last_name)
+                            supervisor_profile:agent_supervisor_profiles!agent_supervisor_profiles_id_fkey(first_name, last_name),
+                            finance_profile:finance_profiles(first_name, last_name),
+                            admin_profile:admin_profiles(first_name, last_name)
                         )
                     `)
                     .eq('id', requestId)
@@ -171,7 +173,13 @@ export default function RequestDetailsPage() {
 
     const apRaw = request.agent?.agent_profile;
     const spRaw = request.agent?.supervisor_profile;
-    const agentProfile = (Array.isArray(apRaw) ? apRaw[0] : apRaw) || (Array.isArray(spRaw) ? spRaw[0] : spRaw);
+    const fpRaw = request.agent?.finance_profile;
+    const adpRaw = request.agent?.admin_profile;
+    const agentProfile =
+        (Array.isArray(apRaw) ? apRaw[0] : apRaw) ||
+        (Array.isArray(spRaw) ? spRaw[0] : spRaw) ||
+        (Array.isArray(fpRaw) ? fpRaw[0] : fpRaw) ||
+        (Array.isArray(adpRaw) ? adpRaw[0] : adpRaw);
     const agentName = agentProfile?.first_name
         ? `${agentProfile.first_name} ${agentProfile.last_name}`
         : request.agent?.email || 'Unassigned';

@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
-import { blogPosts } from "@/data/blog-posts";
+import { BlogService } from "@/services/blog.service";
 
 const BASE_URL = "https://www.nilathra.com";
 
-export const dynamic = "force-static";
+export const revalidate = 3600;
 
 function escapeXml(value: string): string {
     return value
@@ -22,7 +22,8 @@ function getMimeType(imagePath: string): string {
 }
 
 export async function GET() {
-    const items = blogPosts
+    const allPosts = await BlogService.getAllPublishedPosts();
+    const items = allPosts
         .map((post) => {
             const url = `${BASE_URL}/blog/${post.slug}`;
             const imageUrl = post.image.startsWith("http") ? post.image : `${BASE_URL}${post.image}`;

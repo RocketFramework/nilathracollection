@@ -1,0 +1,1577 @@
+'use client';
+
+import React, { useEffect, useMemo, useState } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import rehypeRaw from 'rehype-raw';
+import {
+  Bot,
+  Sparkles,
+  BookOpen,
+  Shield,
+  History,
+  Plus,
+  Send,
+  CheckCircle2,
+  XCircle,
+  Loader2,
+  ExternalLink,
+  Upload,
+  Trash2,
+  Pencil,
+  Save,
+  Eye,
+  Code2,
+  AlertCircle,
+  X,
+  FileText,
+  DollarSign,
+} from 'lucide-react';
+import {
+  AI_AGENT_AUTHORITY_LABELS,
+  AI_AGENT_AVAILABLE_TOOLS,
+  AI_MODEL_OPTIONS,
+  AiAgentAuthorityLevel,
+  AiModelProvider,
+} from '@/types/ai-workforce.type';
+import {
+  AiAgentDTO,
+  AiAgentKnowledgeDTO,
+  AiAgentRunDTO,
+  BlogDraftOutputDTO,
+  BlogWriterBriefDTO,
+  SaveAiAgentDTO,
+  SaveAiAgentKnowledgeDTO,
+} from '@/dtos/ai-workforce.dto';
+import {
+  listAiAgentsAction,
+  saveAiAgentAction,
+  deleteAiAgentAction,
+  getAgentWorkspaceDataAction,
+  saveAgentKnowledgeAction,
+  deleteAgentKnowledgeAction,
+  runBlogWriterDraftAction,
+  reviseBlogWriterRunAction,
+  saveRunDraftManuallyAction,
+  approveAndPublishBlogRunAction,
+  rejectAgentRunAction,
+  runGeneralAgentTaskAction,
+  uploadBlogAgentImageAction,
+} from '@/actions/ai-workforce.actions';
+
+interface Props {
+  initialAgents: AiAgentDTO[];
+  initialError: string | null;
+}
+
+const SITE_HERO_IMAGES = [
+  { label: 'Hatton Tea Estate Bungalow', url: '/images/hero/hatton-tea-estate.webp' },
+  { label: 'Central Highlands (Ella)', url: '/images/hero/central-highlands.webp' },
+  { label: 'Southern Coast Villa', url: '/images/hero/southern-coast.webp' },
+  { label: 'Wild Ceylon Leopard', url: '/images/hero/wild-ceylon.webp' },
+  { label: 'North Central & Elephants', url: '/images/hero/north-central.webp' },
+  { label: 'Castlereagh Bungalow', url: '/images/castlereach.webp' },
+  { label: 'Ceylon Tea Trails Mansion', url: '/images/ceylon_tea_trails_mansion_suv.webp' },
+  { label: 'Galle Villa Buyout', url: '/images/galle_villa_buyout.webp' },
+  { label: 'Private Chef Luxury Dining', url: '/images/private_chef_luxury_dining_1773073921412.avif' },
+  { label: 'Maldives Overwater Villa', url: '/images/maldives_luxury_villa.webp' },
+  { label: 'Shangri-La Colombo', url: '/images/shangri-la-colombo.webp' },
+];
+
+const AUTHORITY_BADGES: Record<AiAgentAuthorityLevel, string> = {
+  draft_only: 'bg-slate-100 text-slate-700 border-slate-200',
+  approve_to_execute: 'bg-amber-50 text-amber-800 border-amber-200',
+  autonomous: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+};
+
+const RUN_STATUS_BADGES: Record<string, string> = {
+  running: 'bg-sky-50 text-sky-700 border-sky-200',
+  awaiting_approval: 'bg-amber-50 text-amber-800 border-amber-200',
+  approved: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  published: 'bg-emerald-600 text-white border-emerald-600',
+  rejected: 'bg-rose-50 text-rose-700 border-rose-200',
+  failed: 'bg-red-50 text-red-700 border-red-200',
+};
+
+export default function AiWorkforceClient({ initialAgents, initialError }: Props) {
+  const [agents, setAgents] = useState<AiAgentDTO[]>(initialAgents);
+  const [selectedAgentId, setSelectedAgentId] = useState<string>(initialAgents[0]?.id || '');
+  const [activeTab, setActiveTab] = useState<'studio' | 'history' | 'knowledge' | 'authority'>('studio');
+
+  const [errorBanner, setErrorBanner] = useState<string | null>(initialError);
+  const [successBanner, setSuccessBanner] = useState<string | null>(null);
+
+  // Selected agent workspace data
+  const [knowledge, setKnowledge] = useState<AiAgentKnowledgeDTO[]>([]);
+  const [runs, setRuns] = useState<AiAgentRunDTO[]>([]);
+  const [loadingWorkspace, setLoadingWorkspace] = useState(false);
+
+  // Active run & draft editor state
+  const [activeRun, setActiveRun] = useState<AiAgentRunDTO | null>(null);
+  const [editableDraft, setEditableDraft] = useState<BlogDraftOutputDTO | null>(null);
+  const [viewMode, setViewMode] = useState<'preview' | 'edit'>('preview');
+
+  // Blog writer brief state
+  const [brief, setBrief] = useState<BlogWriterBriefDTO>({
+    topic: '',
+    targetAudience: 'UHNW & Luxury International Families',
+    category: 'Ultra VIP',
+    tone: 'Evocative, refined Condé Nast Traveler editorial',
+    wordCount: 1400,
+    destinations: '',
+    mustInclude: '',
+    heroImage: '/images/hero/hatton-tea-estate.webp',
+  });
+  const [generalTaskTitle, setGeneralTaskTitle] = useState('');
+  const [generalTaskPrompt, setGeneralTaskPrompt] = useState('');
+
+  // Action busy states
+  const [generating, setGenerating] = useState(false);
+  const [revising, setRevising] = useState(false);
+  const [revisionInput, setRevisionInput] = useState('');
+  const [publishing, setPublishing] = useState(false);
+  const [savingDraft, setSavingDraft] = useState(false);
+  const [uploadingImg, setUploadingImg] = useState(false);
+
+  // Knowledge modal state
+  const [kbModalOpen, setKbModalOpen] = useState(false);
+  const [kbForm, setKbForm] = useState<SaveAiAgentKnowledgeDTO>({
+    agent_id: null,
+    title: '',
+    category: 'Brand & SOP',
+    content: '',
+    is_active: true,
+  });
+  const [savingKb, setSavingKb] = useState(false);
+
+  // Hire / Edit Agent modal & settings state
+  const [hireModalOpen, setHireModalOpen] = useState(false);
+  const [agentForm, setAgentForm] = useState<SaveAiAgentDTO>({
+    slug: '',
+    name: '',
+    job_title: '',
+    department: 'Marketing & Editorial',
+    description: '',
+    persona_prompt: '',
+    responsibilities: [],
+    authority_level: 'approve_to_execute',
+    allowed_tools: ['read_knowledge_base'],
+    model_provider: 'gemini',
+    model_name: 'gemini-2.5-flash',
+    monthly_budget_usd: 20,
+    is_active: true,
+  });
+  const [responsibilitiesText, setResponsibilitiesText] = useState('');
+  const [savingAgent, setSavingAgent] = useState(false);
+
+  const selectedAgent = useMemo(
+    () => agents.find((a) => a.id === selectedAgentId) || null,
+    [agents, selectedAgentId]
+  );
+
+  const isBlogWriter = Boolean(
+    selectedAgent &&
+      (selectedAgent.slug === 'blog-writer' || selectedAgent.allowed_tools.includes('draft_blog_post'))
+  );
+
+  const notifySuccess = (msg: string) => {
+    setSuccessBanner(msg);
+    setTimeout(() => setSuccessBanner(null), 4500);
+  };
+
+  const refreshAgents = async () => {
+    const res = await listAiAgentsAction();
+    if (res.success) {
+      setAgents(res.agents);
+      if (!selectedAgentId && res.agents.length > 0) {
+        setSelectedAgentId(res.agents[0].id);
+      }
+    }
+  };
+
+  const loadWorkspace = async (agentId: string) => {
+    if (!agentId) return;
+    setLoadingWorkspace(true);
+    try {
+      const res = await getAgentWorkspaceDataAction(agentId);
+      if (res.success) {
+        setKnowledge(res.knowledge);
+        setRuns(res.runs);
+      } else {
+        setErrorBanner(res.error || 'Failed to load workspace.');
+      }
+    } finally {
+      setLoadingWorkspace(false);
+    }
+  };
+
+  useEffect(() => {
+    if (selectedAgent) {
+      setActiveRun(null);
+      setEditableDraft(null);
+      setAgentForm({
+        id: selectedAgent.id,
+        slug: selectedAgent.slug,
+        name: selectedAgent.name,
+        job_title: selectedAgent.job_title,
+        department: selectedAgent.department,
+        description: selectedAgent.description || '',
+        persona_prompt: selectedAgent.persona_prompt,
+        responsibilities: selectedAgent.responsibilities || [],
+        authority_level: selectedAgent.authority_level,
+        allowed_tools: selectedAgent.allowed_tools || [],
+        model_provider: selectedAgent.model_provider,
+        model_name: selectedAgent.model_name,
+        monthly_budget_usd: selectedAgent.monthly_budget_usd,
+        is_active: selectedAgent.is_active,
+      });
+      setResponsibilitiesText((selectedAgent.responsibilities || []).join('\n'));
+      loadWorkspace(selectedAgent.id);
+    }
+  }, [selectedAgentId]);
+
+  const openRun = (run: AiAgentRunDTO) => {
+    setActiveRun(run);
+    if (run.output_json && 'content' in run.output_json) {
+      setEditableDraft(run.output_json as BlogDraftOutputDTO);
+    } else {
+      setEditableDraft(null);
+    }
+    setActiveTab('studio');
+    setViewMode('preview');
+  };
+
+  const handleGenerateBlogDraft = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedAgent) return;
+    setErrorBanner(null);
+    setGenerating(true);
+    try {
+      const res = await runBlogWriterDraftAction(selectedAgent.id, brief);
+      if (!res.success || !res.run) {
+        setErrorBanner(res.error || 'Failed to generate draft.');
+        return;
+      }
+      setRuns((prev) => [res.run!, ...prev]);
+      openRun(res.run);
+      await refreshAgents();
+      notifySuccess(`Draft "${res.run.title}" generated and ready for review.`);
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  const handleRunGeneralTask = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedAgent || !generalTaskPrompt.trim()) return;
+    setErrorBanner(null);
+    setGenerating(true);
+    try {
+      const res = await runGeneralAgentTaskAction(selectedAgent.id, generalTaskTitle, generalTaskPrompt);
+      if (!res.success || !res.run) {
+        setErrorBanner(res.error || 'Failed to run task.');
+        return;
+      }
+      setRuns((prev) => [res.run!, ...prev]);
+      setActiveRun(res.run);
+      setGeneralTaskTitle('');
+      setGeneralTaskPrompt('');
+      await refreshAgents();
+      notifySuccess(`Task completed by ${selectedAgent.name}.`);
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  const handleReviseDraft = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeRun || !revisionInput.trim()) return;
+    setErrorBanner(null);
+    setRevising(true);
+    try {
+      const res = await reviseBlogWriterRunAction(activeRun.id, revisionInput);
+      if (!res.success || !res.run) {
+        setErrorBanner(res.error || 'Revision failed.');
+        return;
+      }
+      setActiveRun(res.run);
+      setEditableDraft(res.run.output_json as BlogDraftOutputDTO);
+      setRuns((prev) => prev.map((r) => (r.id === res.run!.id ? res.run! : r)));
+      setRevisionInput('');
+      await refreshAgents();
+      notifySuccess('Revision applied to draft.');
+    } finally {
+      setRevising(false);
+    }
+  };
+
+  const handleSaveManualDraft = async () => {
+    if (!activeRun || !editableDraft) return;
+    setSavingDraft(true);
+    try {
+      const res = await saveRunDraftManuallyAction(activeRun.id, editableDraft);
+      if (res.success && res.run) {
+        setActiveRun(res.run);
+        setRuns((prev) => prev.map((r) => (r.id === res.run!.id ? res.run! : r)));
+        notifySuccess('Manual edits saved to draft.');
+      } else {
+        setErrorBanner(res.error || 'Failed to save draft.');
+      }
+    } finally {
+      setSavingDraft(false);
+    }
+  };
+
+  const handleApproveAndPublish = async () => {
+    if (!activeRun || !editableDraft) return;
+    if (!confirm(`Approve and publish "${editableDraft.title}" live to /blog/${editableDraft.slug}?`)) return;
+    setErrorBanner(null);
+    setPublishing(true);
+    try {
+      const res = await approveAndPublishBlogRunAction(activeRun.id, editableDraft);
+      if (!res.success || !res.run) {
+        setErrorBanner(res.error || 'Publish failed.');
+        return;
+      }
+      setActiveRun(res.run);
+      setEditableDraft(res.run.output_json as BlogDraftOutputDTO);
+      setRuns((prev) => prev.map((r) => (r.id === res.run!.id ? res.run! : r)));
+      notifySuccess(`Published live at /blog/${res.slug} — sitemap, RSS feed, and llms-full.txt updated!`);
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  const handleRejectRun = async () => {
+    if (!activeRun) return;
+    if (!confirm('Mark this draft as rejected?')) return;
+    const res = await rejectAgentRunAction(activeRun.id);
+    if (res.success) {
+      const updated = { ...activeRun, status: 'rejected' as const };
+      setActiveRun(updated);
+      setRuns((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+      notifySuccess('Draft marked as rejected.');
+    }
+  };
+
+  const handleUploadHeroImage = async (file: File | null, target: 'brief' | 'draft') => {
+    if (!file) return;
+    setUploadingImg(true);
+    setErrorBanner(null);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await uploadBlogAgentImageAction(fd);
+      if (!res.success || !res.url) {
+        setErrorBanner(res.error || 'Image upload failed.');
+        return;
+      }
+      if (target === 'brief') {
+        setBrief((prev) => ({ ...prev, heroImage: res.url }));
+      } else if (editableDraft) {
+        setEditableDraft({ ...editableDraft, image: res.url });
+      }
+      notifySuccess('Image uploaded and optimized to WebP.');
+    } finally {
+      setUploadingImg(false);
+    }
+  };
+
+  const handleSaveKnowledge = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingKb(true);
+    setErrorBanner(null);
+    try {
+      const res = await saveAgentKnowledgeAction(kbForm);
+      if (!res.success) {
+        setErrorBanner(res.error || 'Failed to save knowledge entry.');
+        return;
+      }
+      setKbModalOpen(false);
+      if (selectedAgent) await loadWorkspace(selectedAgent.id);
+      await refreshAgents();
+      notifySuccess('Knowledge base updated.');
+    } finally {
+      setSavingKb(false);
+    }
+  };
+
+  const handleDeleteKnowledge = async (id: string) => {
+    if (!confirm('Delete this knowledge base entry?')) return;
+    const res = await deleteAgentKnowledgeAction(id);
+    if (res.success) {
+      setKnowledge((prev) => prev.filter((k) => k.id !== id));
+      await refreshAgents();
+      notifySuccess('Knowledge entry removed.');
+    }
+  };
+
+  const handleSaveAgentSettings = async (e: React.FormEvent, isNew = false) => {
+    e.preventDefault();
+    setSavingAgent(true);
+    setErrorBanner(null);
+    try {
+      const payload: SaveAiAgentDTO = {
+        ...agentForm,
+        id: isNew ? undefined : agentForm.id,
+        responsibilities: responsibilitiesText
+          .split(/\r?\n/)
+          .map((s) => s.trim())
+          .filter(Boolean),
+      };
+      const res = await saveAiAgentAction(payload);
+      if (!res.success || !res.agent) {
+        setErrorBanner(res.error || 'Failed to save virtual employee.');
+        return;
+      }
+      await refreshAgents();
+      setSelectedAgentId(res.agent.id);
+      setHireModalOpen(false);
+      notifySuccess(isNew ? `Hired "${res.agent.name}" into your AI Workforce.` : 'Virtual employee settings saved.');
+    } finally {
+      setSavingAgent(false);
+    }
+  };
+
+  const handleDeleteAgent = async (agent: AiAgentDTO) => {
+    if (agent.slug === 'blog-writer') {
+      alert('The primary Blog Writer agent cannot be deleted (you can pause or customize it).');
+      return;
+    }
+    if (!confirm(`Remove "${agent.name}" and its run history from your AI Workforce?`)) return;
+    const res = await deleteAiAgentAction(agent.id);
+    if (res.success) {
+      const remaining = agents.filter((a) => a.id !== agent.id);
+      setAgents(remaining);
+      setSelectedAgentId(remaining[0]?.id || '');
+      notifySuccess(`Removed "${agent.name}".`);
+    }
+  };
+
+  const seoMetrics = useMemo(() => {
+    if (!editableDraft) return null;
+    const internalLinks = (editableDraft.content.match(/\]\(\/[a-z0-9\-/]+\)/gi) || []).length;
+    const words = editableDraft.content.replace(/<[^>]+>/g, ' ').trim().split(/\s+/).filter(Boolean).length;
+    return {
+      excerptLen: editableDraft.excerpt.length,
+      keywordsCount: editableDraft.keywords.length,
+      faqCount: editableDraft.faq.length,
+      internalLinks,
+      words,
+    };
+  }, [editableDraft]);
+
+  return (
+    <div className="p-6 md:p-8 max-w-[1600px] mx-auto space-y-6">
+      {/* Top Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <div className="flex items-center gap-2.5">
+            <div className="p-2.5 rounded-xl bg-[#0F2421] text-[#D4AF37] shadow-sm">
+              <Bot size={22} />
+            </div>
+            <div>
+              <h1 className="text-2xl md:text-3xl font-bold font-playfair text-[#2B2B2B]">
+                AI Workforce Command Center
+              </h1>
+              <p className="text-xs md:text-sm text-[#6B7280]">
+                Specialized virtual employees with dedicated knowledge bases, scoped authority, and human-in-the-loop approvals.
+              </p>
+            </div>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            setAgentForm({
+              slug: '',
+              name: '',
+              job_title: '',
+              department: 'Marketing & Editorial',
+              description: '',
+              persona_prompt: 'You are a specialized virtual employee at Nilathra Collection...',
+              responsibilities: [],
+              authority_level: 'approve_to_execute',
+              allowed_tools: ['read_knowledge_base'],
+              model_provider: 'gemini',
+              model_name: 'gemini-2.5-flash',
+              monthly_budget_usd: 15,
+              is_active: true,
+            });
+            setResponsibilitiesText('');
+            setHireModalOpen(true);
+          }}
+          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0F2421] hover:bg-[#173631] text-[#E8C868] text-sm font-semibold transition-colors shadow-sm cursor-pointer"
+        >
+          <Plus size={16} />
+          Hire New AI Agent
+        </button>
+      </div>
+
+      {/* Banners */}
+      {errorBanner && (
+        <div className="flex items-start gap-3 p-4 rounded-xl bg-red-50 border border-red-200 text-red-800 text-sm">
+          <AlertCircle size={18} className="shrink-0 mt-0.5 text-red-600" />
+          <div className="flex-1">{errorBanner}</div>
+          <button type="button" onClick={() => setErrorBanner(null)} className="text-red-500 hover:text-red-700">
+            <X size={16} />
+          </button>
+        </div>
+      )}
+      {successBanner && (
+        <div className="flex items-center gap-2.5 p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm font-medium">
+          <CheckCircle2 size={18} className="text-emerald-600" />
+          <span>{successBanner}</span>
+        </div>
+      )}
+
+      {/* Main Split Grid: Virtual Employee Roster (Left) + Active Agent Workspace (Right) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left Roster */}
+        <aside className="lg:col-span-3 space-y-3">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-[#6B7280] px-1">
+            Virtual Employees ({agents.length})
+          </div>
+          {agents.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-[#E5E7EB] p-6 text-center text-xs text-[#6B7280]">
+              No agents registered yet. Run the SQL migration to seed the Blog Writer Agent, or click &ldquo;Hire New AI Agent&rdquo;.
+            </div>
+          ) : (
+            agents.map((agent) => {
+              const isSelected = agent.id === selectedAgentId;
+              const spendPct = agent.monthly_budget_usd > 0
+                ? Math.min(100, ((agent.monthly_spend_usd || 0) / agent.monthly_budget_usd) * 100)
+                : 0;
+              return (
+                <button
+                  key={agent.id}
+                  type="button"
+                  onClick={() => setSelectedAgentId(agent.id)}
+                  className={`w-full text-left rounded-2xl p-4 border transition-all cursor-pointer ${
+                    isSelected
+                      ? 'bg-[#0F2421] text-white border-[#D4AF37]/60 shadow-lg'
+                      : 'bg-white text-[#2B2B2B] border-[#E5E7EB] hover:border-[#D4AF37]/50 shadow-xs'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className={`h-2 w-2 rounded-full ${agent.is_active ? 'bg-emerald-400' : 'bg-gray-400'}`} />
+                        <span className={`font-semibold text-sm truncate ${isSelected ? 'text-[#E8C868]' : 'text-[#2B2B2B]'}`}>
+                          {agent.name}
+                        </span>
+                      </div>
+                      <p className={`text-xs mt-0.5 truncate ${isSelected ? 'text-white/80' : 'text-[#6B7280]'}`}>
+                        {agent.job_title}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="mt-3 flex flex-wrap gap-1.5">
+                    <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${isSelected ? 'bg-white/10 text-[#E8C868] border-[#D4AF37]/30' : AUTHORITY_BADGES[agent.authority_level]}`}>
+                      {agent.authority_level === 'approve_to_execute' ? 'Approve Gate' : agent.authority_level === 'draft_only' ? 'Draft Only' : 'Autonomous'}
+                    </span>
+                    <span className={`text-[10px] px-2 py-0.5 rounded-full ${isSelected ? 'bg-white/10 text-white/75' : 'bg-stone-100 text-stone-600'}`}>
+                      {agent.model_name}
+                    </span>
+                  </div>
+
+                  <div className="mt-3 pt-2.5 border-t border-current/10 space-y-1">
+                    <div className={`flex justify-between text-[10px] ${isSelected ? 'text-white/65' : 'text-[#6B7280]'}`}>
+                      <span>{agent.knowledge_count || 0} KB docs · {agent.monthly_runs_count || 0} runs/mo</span>
+                      <span>${(agent.monthly_spend_usd || 0).toFixed(3)} / ${agent.monthly_budget_usd}</span>
+                    </div>
+                    <div className={`h-1 rounded-full overflow-hidden ${isSelected ? 'bg-white/15' : 'bg-gray-100'}`}>
+                      <div className="h-full bg-[#D4AF37]" style={{ width: `${spendPct}%` }} />
+                    </div>
+                  </div>
+                </button>
+              );
+            })
+          )}
+        </aside>
+
+        {/* Right Workspace */}
+        <section className="lg:col-span-9 bg-white rounded-2xl border border-[#E5E7EB] shadow-xs overflow-hidden">
+          {!selectedAgent ? (
+            <div className="p-14 text-center text-[#6B7280]">
+              <Bot size={40} className="mx-auto text-gray-300 mb-3" />
+              <p className="font-semibold text-[#2B2B2B]">Select a virtual employee to open their workspace</p>
+            </div>
+          ) : (
+            <>
+              {/* Agent Banner + Tabs */}
+              <div className="bg-gradient-to-r from-[#0F2421] to-[#1A3B34] text-white px-6 pt-5 pb-0">
+                <div className="flex flex-wrap items-start justify-between gap-4 pb-4">
+                  <div>
+                    <span className="text-[10px] uppercase tracking-[0.25em] text-[#E8C868] font-bold">
+                      {selectedAgent.department}
+                    </span>
+                    <h2 className="text-xl md:text-2xl font-bold font-playfair mt-0.5">
+                      {selectedAgent.name} <span className="text-sm font-sans font-normal text-white/70">· {selectedAgent.job_title}</span>
+                    </h2>
+                    {selectedAgent.description && (
+                      <p className="text-xs text-white/75 mt-1 max-w-3xl">{selectedAgent.description}</p>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 text-xs">
+                    <span className="px-3 py-1 rounded-full bg-white/10 border border-[#D4AF37]/35 text-[#E8C868] font-medium">
+                      {AI_AGENT_AUTHORITY_LABELS[selectedAgent.authority_level]}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex gap-1 overflow-x-auto text-xs font-semibold">
+                  {(
+                    [
+                      { id: 'studio', label: isBlogWriter ? 'Draft Studio' : 'Task Workspace', icon: Sparkles },
+                      { id: 'history', label: `Run History (${runs.length})`, icon: History },
+                      { id: 'knowledge', label: `Knowledge Base (${knowledge.length})`, icon: BookOpen },
+                      { id: 'authority', label: 'Role, Authority & Budget', icon: Shield },
+                    ] as const
+                  ).map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setActiveTab(t.id)}
+                      className={`inline-flex items-center gap-2 px-4 py-3 border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
+                        activeTab === t.id
+                          ? 'border-[#E8C868] text-[#E8C868]'
+                          : 'border-transparent text-white/65 hover:text-white'
+                      }`}
+                    >
+                      <t.icon size={14} />
+                      <span>{t.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* TAB 1: STUDIO / WORKSPACE */}
+              {activeTab === 'studio' && (
+                <div className="p-6 space-y-6">
+                  {isBlogWriter ? (
+                    <>
+                      {/* Toggle between New Brief and Active Draft */}
+                      {!activeRun ? (
+                        <form onSubmit={handleGenerateBlogDraft} className="space-y-4">
+                          <div className="flex items-center justify-between">
+                            <div>
+                              <h3 className="font-semibold text-base text-[#2B2B2B]">Assign New Blog Article</h3>
+                              <p className="text-xs text-[#6B7280]">
+                                {selectedAgent.name} automatically reads your active Knowledge Base and existing published articles before drafting.
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            <div className="md:col-span-2">
+                              <label className="block text-xs font-semibold text-[#374151] mb-1">Topic / Working Title *</label>
+                              <input
+                                type="text"
+                                required
+                                value={brief.topic}
+                                onChange={(e) => setBrief({ ...brief, topic: e.target.value })}
+                                placeholder="e.g., Private Yacht & Tea Estate 10-Day Honeymoon in Sri Lanka"
+                                className="w-full px-3.5 py-2.5 rounded-xl border border-[#D1D5DB] text-sm focus:outline-none focus:ring-2 focus:ring-[#D4AF37]/40 focus:border-[#D4AF37]"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-semibold text-[#374151] mb-1">Target Audience</label>
+                              <input
+                                type="text"
+                                value={brief.targetAudience}
+                                onChange={(e) => setBrief({ ...brief, targetAudience: e.target.value })}
+                                placeholder="e.g., Dubai royal families, European honeymooners..."
+                                className="w-full px-3.5 py-2 rounded-xl border border-[#D1D5DB] text-sm focus:outline-none focus:ring-2 focus:ring-[#D4AF37]/40"
+                              />
+                            </div>
+                            <div className="grid grid-cols-2 gap-3">
+                              <div>
+                                <label className="block text-xs font-semibold text-[#374151] mb-1">Category</label>
+                                <select
+                                  value={brief.category}
+                                  onChange={(e) => setBrief({ ...brief, category: e.target.value })}
+                                  className="w-full px-3 py-2 rounded-xl border border-[#D1D5DB] text-sm bg-white"
+                                >
+                                  {['Ultra VIP', 'Luxury Travel', 'Wildlife', 'Gastronomy', 'Destinations', 'Culture', 'Wellness'].map((c) => (
+                                    <option key={c} value={c}>{c}</option>
+                                  ))}
+                                </select>
+                              </div>
+                              <div>
+                                <label className="block text-xs font-semibold text-[#374151] mb-1">Target Words</label>
+                                <input
+                                  type="number"
+                                  min={600}
+                                  max={3500}
+                                  step={100}
+                                  value={brief.wordCount || 1400}
+                                  onChange={(e) => setBrief({ ...brief, wordCount: Number(e.target.value) })}
+                                  className="w-full px-3 py-2 rounded-xl border border-[#D1D5DB] text-sm"
+                                />
+                              </div>
+                            </div>
+
+                            <div>
+                              <label className="block text-xs font-semibold text-[#374151] mb-1">Key Destinations / Route</label>
+                              <input
+                                type="text"
+                                value={brief.destinations || ''}
+                                onChange={(e) => setBrief({ ...brief, destinations: e.target.value })}
+                                placeholder="e.g., Hatton (4N), Yala (2N), Galle (3N)"
+                                className="w-full px-3.5 py-2 rounded-xl border border-[#D1D5DB] text-sm"
+                              />
+                            </div>
+
+                            <div>
+                              <label className="block text-xs font-semibold text-[#374151] mb-1">Cover Image</label>
+                              <div className="flex gap-2">
+                                <select
+                                  value={SITE_HERO_IMAGES.some((i) => i.url === brief.heroImage) ? brief.heroImage : '__custom__'}
+                                  onChange={(e) => {
+                                    if (e.target.value !== '__custom__') setBrief({ ...brief, heroImage: e.target.value });
+                                  }}
+                                  className="flex-1 px-3 py-2 rounded-xl border border-[#D1D5DB] text-sm bg-white"
+                                >
+                                  {SITE_HERO_IMAGES.map((img) => (
+                                    <option key={img.url} value={img.url}>{img.label}</option>
+                                  ))}
+                                  {!SITE_HERO_IMAGES.some((i) => i.url === brief.heroImage) && (
+                                    <option value="__custom__">Uploaded Custom Image</option>
+                                  )}
+                                </select>
+                                <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#D1D5DB] bg-[#FAF8F5] hover:bg-gray-100 text-xs font-semibold cursor-pointer">
+                                  {uploadingImg ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
+                                  <span>Upload</span>
+                                  <input
+                                    type="file"
+                                    accept="image/*"
+                                    className="hidden"
+                                    disabled={uploadingImg}
+                                    onChange={(e) => handleUploadHeroImage(e.target.files?.[0] || null, 'brief')}
+                                  />
+                                </label>
+                              </div>
+                            </div>
+
+                            <div className="md:col-span-2">
+                              <label className="block text-xs font-semibold text-[#374151] mb-1">Must-Include Details / Special Instructions</label>
+                              <textarea
+                                rows={3}
+                                value={brief.mustInclude || ''}
+                                onChange={(e) => setBrief({ ...brief, mustInclude: e.target.value })}
+                                placeholder="e.g., Mention MICHELIN Three-Key bungalows, private helicopter transfers, Halal private chefs, optional close protection..."
+                                className="w-full px-3.5 py-2.5 rounded-xl border border-[#D1D5DB] text-sm focus:outline-none focus:ring-2 focus:ring-[#D4AF37]/40"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="flex items-center justify-end pt-2">
+                            <button
+                              type="submit"
+                              disabled={generating}
+                              className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#0F2421] hover:bg-[#173631] text-[#E8C868] text-sm font-semibold shadow-sm disabled:opacity-60 cursor-pointer"
+                            >
+                              {generating ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
+                              {generating ? `${selectedAgent.name} is writing...` : 'Generate SEO Blog Draft'}
+                            </button>
+                          </div>
+                        </form>
+                      ) : editableDraft ? (
+                        <div className="space-y-5">
+                          {/* Active Draft Action Bar */}
+                          <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#E5E7EB]">
+                            <div className="flex items-center gap-2.5">
+                              <button
+                                type="button"
+                                onClick={() => { setActiveRun(null); setEditableDraft(null); }}
+                                className="text-xs font-semibold text-[#6B7280] hover:text-[#2B2B2B] underline cursor-pointer"
+                              >
+                                ← New Brief
+                              </button>
+                              <span className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${RUN_STATUS_BADGES[activeRun.status] || 'bg-gray-100'}`}>
+                                {activeRun.status.replace('_', ' ').toUpperCase()}
+                              </span>
+                              <span className="text-xs text-[#6B7280] font-mono">
+                                {(activeRun.prompt_tokens + activeRun.completion_tokens).toLocaleString()} tok · ${activeRun.estimated_cost_usd.toFixed(4)}
+                              </span>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2">
+                              <div className="inline-flex rounded-xl border border-[#D1D5DB] overflow-hidden text-xs font-semibold">
+                                <button
+                                  type="button"
+                                  onClick={() => setViewMode('preview')}
+                                  className={`px-3 py-1.5 inline-flex items-center gap-1 cursor-pointer ${viewMode === 'preview' ? 'bg-[#0F2421] text-[#E8C868]' : 'bg-white text-[#374151]'}`}
+                                >
+                                  <Eye size={13} /> Preview
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setViewMode('edit')}
+                                  className={`px-3 py-1.5 inline-flex items-center gap-1 cursor-pointer ${viewMode === 'edit' ? 'bg-[#0F2421] text-[#E8C868]' : 'bg-white text-[#374151]'}`}
+                                >
+                                  <Code2 size={13} /> Edit
+                                </button>
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={handleSaveManualDraft}
+                                disabled={savingDraft}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-[#D1D5DB] bg-white hover:bg-gray-50 text-xs font-semibold text-[#374151] cursor-pointer"
+                              >
+                                {savingDraft ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}
+                                Save Edits
+                              </button>
+
+                              {activeRun.status !== 'rejected' && (
+                                <button
+                                  type="button"
+                                  onClick={handleRejectRun}
+                                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold cursor-pointer"
+                                >
+                                  <XCircle size={13} /> Reject
+                                </button>
+                              )}
+
+                              <button
+                                type="button"
+                                onClick={handleApproveAndPublish}
+                                disabled={publishing}
+                                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold shadow-sm disabled:opacity-50 cursor-pointer"
+                              >
+                                {publishing ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />}
+                                {activeRun.status === 'published' ? 'Update Live Post' : 'Approve & Publish Live'}
+                              </button>
+
+                              {activeRun.status === 'published' && activeRun.published_entity_id && (
+                                <a
+                                  href={`/blog/${activeRun.published_entity_id}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#FAF8F5] border border-[#D4AF37]/50 text-xs font-semibold text-[#0F2421] hover:underline"
+                                >
+                                  View Live <ExternalLink size={12} />
+                                </a>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* SEO & GEO Quality Strip */}
+                          {seoMetrics && (
+                            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-xs">
+                              <div className="rounded-xl bg-[#FAF8F5] border border-[#E5E7EB] p-3">
+                                <div className="text-[10px] uppercase text-[#6B7280] font-semibold">Words</div>
+                                <div className="font-bold text-[#2B2B2B] mt-0.5">{seoMetrics.words.toLocaleString()}</div>
+                              </div>
+                              <div className="rounded-xl bg-[#FAF8F5] border border-[#E5E7EB] p-3">
+                                <div className="text-[10px] uppercase text-[#6B7280] font-semibold">Meta Excerpt</div>
+                                <div className={`font-bold mt-0.5 ${seoMetrics.excerptLen >= 130 && seoMetrics.excerptLen <= 280 ? 'text-emerald-700' : 'text-amber-700'}`}>
+                                  {seoMetrics.excerptLen} chars
+                                </div>
+                              </div>
+                              <div className="rounded-xl bg-[#FAF8F5] border border-[#E5E7EB] p-3">
+                                <div className="text-[10px] uppercase text-[#6B7280] font-semibold">Keywords</div>
+                                <div className="font-bold text-emerald-700 mt-0.5">{seoMetrics.keywordsCount}</div>
+                              </div>
+                              <div className="rounded-xl bg-[#FAF8F5] border border-[#E5E7EB] p-3">
+                                <div className="text-[10px] uppercase text-[#6B7280] font-semibold">FAQ Schema</div>
+                                <div className="font-bold text-emerald-700 mt-0.5">{seoMetrics.faqCount} pairs</div>
+                              </div>
+                              <div className="rounded-xl bg-[#FAF8F5] border border-[#E5E7EB] p-3">
+                                <div className="text-[10px] uppercase text-[#6B7280] font-semibold">Internal Links</div>
+                                <div className={`font-bold mt-0.5 ${seoMetrics.internalLinks >= 3 ? 'text-emerald-700' : 'text-amber-700'}`}>
+                                  {seoMetrics.internalLinks}
+                                </div>
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Conversational Revision Bar */}
+                          <form onSubmit={handleReviseDraft} className="rounded-2xl bg-[#0F2421]/5 border border-[#0F2421]/15 p-4 space-y-2.5">
+                            <div className="flex items-center justify-between text-xs font-semibold text-[#0F2421]">
+                              <span>Request Revision from {selectedAgent.name}</span>
+                              <span className="text-[11px] font-normal text-[#6B7280]">
+                                {activeRun.messages_json.length} turns in thread
+                              </span>
+                            </div>
+                            <div className="flex gap-2">
+                              <input
+                                type="text"
+                                value={revisionInput}
+                                onChange={(e) => setRevisionInput(e.target.value)}
+                                placeholder="e.g., Add a section on MICHELIN Three-Key bungalows in Hatton and make the opening punchier..."
+                                className="flex-1 px-3.5 py-2 rounded-xl bg-white border border-[#D1D5DB] text-sm focus:outline-none focus:ring-2 focus:ring-[#D4AF37]/40"
+                              />
+                              <button
+                                type="submit"
+                                disabled={revising || !revisionInput.trim()}
+                                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0F2421] hover:bg-[#173631] text-[#E8C868] text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                              >
+                                {revising ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
+                                Revise
+                              </button>
+                            </div>
+                            {editableDraft.editorNotes && (
+                              <p className="text-[11px] text-[#4B5563] italic">
+                                Editor note: {editableDraft.editorNotes}
+                              </p>
+                            )}
+                          </form>
+
+                          {/* Preview or Source Editor */}
+                          {viewMode === 'preview' ? (
+                            <div className="rounded-2xl border border-[#E5E7EB] p-6 md:p-8 space-y-6 bg-[#FDFCFA]">
+                              <div className="space-y-2 border-b border-[#E5E7EB] pb-5">
+                                <div className="flex flex-wrap items-center gap-2 text-xs">
+                                  <span className="px-2.5 py-0.5 rounded-full bg-[#0F2421] text-[#E8C868] font-semibold">
+                                    {editableDraft.category}
+                                  </span>
+                                  <span className="text-[#6B7280]">{editableDraft.readingTime}</span>
+                                  <span className="text-[#6B7280] font-mono text-[11px]">/blog/{editableDraft.slug}</span>
+                                </div>
+                                <h2 className="text-2xl md:text-3xl font-bold font-playfair text-[#2B2B2B]">
+                                  {editableDraft.title}
+                                </h2>
+                                <p className="text-sm text-[#4B5563] leading-relaxed">{editableDraft.excerpt}</p>
+                              </div>
+
+                              {editableDraft.image && (
+                                <img
+                                  src={editableDraft.image}
+                                  alt={editableDraft.title}
+                                  className="w-full h-64 object-cover rounded-xl shadow-sm"
+                                />
+                              )}
+
+                              <article className="prose prose-sm md:prose-base max-w-none prose-headings:font-playfair prose-headings:text-[#2B2B2B] prose-a:text-[#8A6D12]">
+                                <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw]}>
+                                  {editableDraft.content}
+                                </ReactMarkdown>
+                              </article>
+
+                              {editableDraft.faq.length > 0 && (
+                                <div className="pt-6 border-t border-[#E5E7EB] space-y-3">
+                                  <h4 className="font-bold text-sm uppercase tracking-wider text-[#2B2B2B]">
+                                    FAQPage JSON-LD ({editableDraft.faq.length})
+                                  </h4>
+                                  <div className="space-y-2.5">
+                                    {editableDraft.faq.map((f, i) => (
+                                      <div key={i} className="rounded-xl bg-white border border-[#E5E7EB] p-3.5">
+                                        <p className="font-semibold text-xs text-[#2B2B2B]">{f.question}</p>
+                                        <p className="text-xs text-[#4B5563] mt-1 leading-relaxed">{f.answer}</p>
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+
+                              {editableDraft.keywords.length > 0 && (
+                                <div className="pt-4 border-t border-[#E5E7EB]">
+                                  <p className="text-[10px] font-bold uppercase tracking-wider text-[#6B7280] mb-2">SEO Keywords</p>
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {editableDraft.keywords.map((kw, i) => (
+                                      <span key={i} className="px-2.5 py-0.5 rounded-full bg-white border border-[#E5E7EB] text-[11px] text-[#374151]">
+                                        {kw}
+                                      </span>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <div className="space-y-4">
+                              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <div>
+                                  <label className="block text-xs font-semibold text-[#374151] mb-1">Title</label>
+                                  <input
+                                    type="text"
+                                    value={editableDraft.title}
+                                    onChange={(e) => setEditableDraft({ ...editableDraft, title: e.target.value })}
+                                    className="w-full px-3 py-2 rounded-xl border border-[#D1D5DB] text-sm"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-xs font-semibold text-[#374151] mb-1">URL Slug</label>
+                                  <input
+                                    type="text"
+                                    value={editableDraft.slug}
+                                    onChange={(e) => setEditableDraft({ ...editableDraft, slug: e.target.value })}
+                                    className="w-full px-3 py-2 rounded-xl border border-[#D1D5DB] text-sm font-mono"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-xs font-semibold text-[#374151] mb-1">Category</label>
+                                  <input
+                                    type="text"
+                                    value={editableDraft.category}
+                                    onChange={(e) => setEditableDraft({ ...editableDraft, category: e.target.value })}
+                                    className="w-full px-3 py-2 rounded-xl border border-[#D1D5DB] text-sm"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-xs font-semibold text-[#374151] mb-1">Hero Image URL / Upload</label>
+                                  <div className="flex gap-2">
+                                    <input
+                                      type="text"
+                                      value={editableDraft.image}
+                                      onChange={(e) => setEditableDraft({ ...editableDraft, image: e.target.value })}
+                                      className="flex-1 px-3 py-2 rounded-xl border border-[#D1D5DB] text-xs font-mono"
+                                    />
+                                    <label className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-[#D1D5DB] bg-[#FAF8F5] text-xs font-semibold cursor-pointer">
+                                      <Upload size={13} />
+                                      <input
+                                        type="file"
+                                        accept="image/*"
+                                        className="hidden"
+                                        onChange={(e) => handleUploadHeroImage(e.target.files?.[0] || null, 'draft')}
+                                      />
+                                    </label>
+                                  </div>
+                                </div>
+                              </div>
+                              <div>
+                                <label className="block text-xs font-semibold text-[#374151] mb-1">Meta Excerpt</label>
+                                <textarea
+                                  rows={2}
+                                  value={editableDraft.excerpt}
+                                  onChange={(e) => setEditableDraft({ ...editableDraft, excerpt: e.target.value })}
+                                  className="w-full px-3 py-2 rounded-xl border border-[#D1D5DB] text-sm"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-xs font-semibold text-[#374151] mb-1">Keywords (comma-separated)</label>
+                                <input
+                                  type="text"
+                                  value={editableDraft.keywords.join(', ')}
+                                  onChange={(e) =>
+                                    setEditableDraft({
+                                      ...editableDraft,
+                                      keywords: e.target.value.split(',').map((s) => s.trim()).filter(Boolean),
+                                    })
+                                  }
+                                  className="w-full px-3 py-2 rounded-xl border border-[#D1D5DB] text-sm"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-xs font-semibold text-[#374151] mb-1">Markdown Content</label>
+                                <textarea
+                                  rows={18}
+                                  value={editableDraft.content}
+                                  onChange={(e) => setEditableDraft({ ...editableDraft, content: e.target.value })}
+                                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#D1D5DB] text-xs font-mono leading-relaxed"
+                                />
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      ) : null}
+                    </>
+                  ) : (
+                    /* Generic Virtual Employee Task Runner */
+                    <div className="space-y-5">
+                      <form onSubmit={handleRunGeneralTask} className="space-y-3">
+                        <h3 className="font-semibold text-base text-[#2B2B2B]">Assign Task to {selectedAgent.name}</h3>
+                        <input
+                          type="text"
+                          value={generalTaskTitle}
+                          onChange={(e) => setGeneralTaskTitle(e.target.value)}
+                          placeholder="Task title (optional)"
+                          className="w-full px-3.5 py-2 rounded-xl border border-[#D1D5DB] text-sm"
+                        />
+                        <textarea
+                          rows={4}
+                          required
+                          value={generalTaskPrompt}
+                          onChange={(e) => setGeneralTaskPrompt(e.target.value)}
+                          placeholder={`Describe the task for ${selectedAgent.name}...`}
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#D1D5DB] text-sm"
+                        />
+                        <button
+                          type="submit"
+                          disabled={generating}
+                          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#0F2421] text-[#E8C868] text-sm font-semibold cursor-pointer disabled:opacity-50"
+                        >
+                          {generating ? <Loader2 size={15} className="animate-spin" /> : <Sparkles size={15} />}
+                          Run Task
+                        </button>
+                      </form>
+
+                      {activeRun?.output_json && 'markdown' in activeRun.output_json && (
+                        <div className="rounded-2xl border border-[#E5E7EB] p-6 bg-[#FDFCFA]">
+                          <article className="prose prose-sm max-w-none">
+                            <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                              {String((activeRun.output_json as any).markdown || '')}
+                            </ReactMarkdown>
+                          </article>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* TAB 2: RUN HISTORY */}
+              {activeTab === 'history' && (
+                <div className="p-6">
+                  {loadingWorkspace ? (
+                    <div className="py-12 text-center text-sm text-[#6B7280]"><Loader2 className="animate-spin mx-auto mb-2" /> Loading runs...</div>
+                  ) : runs.length === 0 ? (
+                    <div className="py-12 text-center text-sm text-[#6B7280]">
+                      <FileText size={32} className="mx-auto text-gray-300 mb-2" />
+                      No runs recorded for {selectedAgent.name} yet.
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr className="bg-[#FAF8F5] border-b border-[#E5E7EB] text-[10px] uppercase tracking-wider text-[#6B7280]">
+                            <th className="py-3 px-3">Date</th>
+                            <th className="py-3 px-3">Title</th>
+                            <th className="py-3 px-3">Status</th>
+                            <th className="py-3 px-3">Model</th>
+                            <th className="py-3 px-3 text-right">Tokens</th>
+                            <th className="py-3 px-3 text-right">Cost</th>
+                            <th className="py-3 px-3 text-right">Action</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#F0EFEA]">
+                          {runs.map((r) => (
+                            <tr key={r.id} className="hover:bg-[#FAF8F5]/70">
+                              <td className="py-3 px-3 whitespace-nowrap text-[#6B7280]">
+                                {new Date(r.created_at).toLocaleDateString()}
+                              </td>
+                              <td className="py-3 px-3 font-semibold text-[#2B2B2B] max-w-xs truncate">{r.title}</td>
+                              <td className="py-3 px-3 whitespace-nowrap">
+                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${RUN_STATUS_BADGES[r.status] || 'bg-gray-100'}`}>
+                                  {r.status.replace('_', ' ')}
+                                </span>
+                              </td>
+                              <td className="py-3 px-3 text-[#6B7280] font-mono text-[11px]">{r.model_used || '—'}</td>
+                              <td className="py-3 px-3 text-right font-mono">{(r.prompt_tokens + r.completion_tokens).toLocaleString()}</td>
+                              <td className="py-3 px-3 text-right font-mono text-emerald-700">${r.estimated_cost_usd.toFixed(4)}</td>
+                              <td className="py-3 px-3 text-right whitespace-nowrap">
+                                <button
+                                  type="button"
+                                  onClick={() => openRun(r)}
+                                  className="px-2.5 py-1 rounded-lg bg-[#0F2421] text-[#E8C868] font-semibold hover:bg-[#173631] cursor-pointer"
+                                >
+                                  Open
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* TAB 3: KNOWLEDGE BASE */}
+              {activeTab === 'knowledge' && (
+                <div className="p-6 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h3 className="font-semibold text-base text-[#2B2B2B]">Knowledge Base</h3>
+                      <p className="text-xs text-[#6B7280]">
+                        Active documents (both Global Brand KB and Agent-specific KB) are injected into every prompt for {selectedAgent.name}.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setKbForm({
+                          agent_id: selectedAgent.id,
+                          title: '',
+                          category: 'Brand & SOP',
+                          content: '',
+                          is_active: true,
+                        });
+                        setKbModalOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0F2421] text-[#E8C868] text-xs font-semibold cursor-pointer"
+                    >
+                      <Plus size={14} /> Add Knowledge Doc
+                    </button>
+                  </div>
+
+                  <div className="space-y-3">
+                    {knowledge.map((doc) => (
+                      <div key={doc.id} className="rounded-2xl border border-[#E5E7EB] p-4 bg-[#FDFCFA] space-y-2">
+                        <div className="flex items-start justify-between gap-3">
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${doc.agent_id === null ? 'bg-indigo-50 text-indigo-700 border border-indigo-200' : 'bg-amber-50 text-amber-800 border border-amber-200'}`}>
+                                {doc.agent_id === null ? 'Global (All Agents)' : 'Agent Specific'}
+                              </span>
+                              <span className="text-[11px] text-[#6B7280]">{doc.category}</span>
+                              {!doc.is_active && <span className="text-[10px] px-2 py-0.5 rounded-full bg-gray-200 text-gray-600">Disabled</span>}
+                            </div>
+                            <h4 className="font-semibold text-sm text-[#2B2B2B] mt-1">{doc.title}</h4>
+                          </div>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setKbForm({
+                                  id: doc.id,
+                                  agent_id: doc.agent_id,
+                                  title: doc.title,
+                                  category: doc.category,
+                                  content: doc.content,
+                                  is_active: doc.is_active,
+                                });
+                                setKbModalOpen(true);
+                              }}
+                              className="p-1.5 rounded-lg text-[#6B7280] hover:bg-gray-100 cursor-pointer"
+                            >
+                              <Pencil size={14} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteKnowledge(doc.id)}
+                              className="p-1.5 rounded-lg text-red-500 hover:bg-red-50 cursor-pointer"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </div>
+                        </div>
+                        <p className="text-xs text-[#4B5563] whitespace-pre-wrap line-clamp-4">{doc.content}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 4: ROLE, AUTHORITY & BUDGET */}
+              {activeTab === 'authority' && (
+                <form onSubmit={(e) => handleSaveAgentSettings(e, false)} className="p-6 space-y-5">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-semibold text-[#374151] mb-1">Virtual Employee Name</label>
+                      <input
+                        type="text"
+                        required
+                        value={agentForm.name}
+                        onChange={(e) => setAgentForm({ ...agentForm, name: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl border border-[#D1D5DB] text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-[#374151] mb-1">Job Title</label>
+                      <input
+                        type="text"
+                        required
+                        value={agentForm.job_title}
+                        onChange={(e) => setAgentForm({ ...agentForm, job_title: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl border border-[#D1D5DB] text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-[#374151] mb-1">Department</label>
+                      <input
+                        type="text"
+                        value={agentForm.department}
+                        onChange={(e) => setAgentForm({ ...agentForm, department: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl border border-[#D1D5DB] text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-[#374151] mb-1">Authority Level</label>
+                      <select
+                        value={agentForm.authority_level}
+                        onChange={(e) => setAgentForm({ ...agentForm, authority_level: e.target.value as AiAgentAuthorityLevel })}
+                        className="w-full px-3 py-2 rounded-xl border border-[#D1D5DB] text-sm bg-white"
+                      >
+                        <option value="draft_only">Draft Only (Human Executes)</option>
+                        <option value="approve_to_execute">Approve to Execute (Human Gate)</option>
+                        <option value="autonomous">Autonomous (Auto-Execute)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-[#374151] mb-1">LLM Model</label>
+                      <select
+                        value={agentForm.model_name}
+                        onChange={(e) => {
+                          const spec = AI_MODEL_OPTIONS.find((m) => m.model === e.target.value);
+                          setAgentForm({
+                            ...agentForm,
+                            model_name: e.target.value,
+                            model_provider: (spec?.provider || 'gemini') as AiModelProvider,
+                          });
+                        }}
+                        className="w-full px-3 py-2 rounded-xl border border-[#D1D5DB] text-sm bg-white"
+                      >
+                        {AI_MODEL_OPTIONS.map((m) => (
+                          <option key={m.model} value={m.model}>{m.label}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-[#374151] mb-1">Monthly Spend Cap (USD)</label>
+                      <div className="relative">
+                        <DollarSign size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                        <input
+                          type="number"
+                          step="1"
+                          min="0"
+                          value={agentForm.monthly_budget_usd}
+                          onChange={(e) => setAgentForm({ ...agentForm, monthly_budget_usd: Number(e.target.value) })}
+                          className="w-full pl-8 pr-3 py-2 rounded-xl border border-[#D1D5DB] text-sm"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-[#374151] mb-1">Persona &amp; System Instructions</label>
+                    <textarea
+                      rows={5}
+                      required
+                      value={agentForm.persona_prompt}
+                      onChange={(e) => setAgentForm({ ...agentForm, persona_prompt: e.target.value })}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#D1D5DB] text-xs leading-relaxed"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-[#374151] mb-1">Responsibilities (one per line)</label>
+                    <textarea
+                      rows={4}
+                      value={responsibilitiesText}
+                      onChange={(e) => setResponsibilitiesText(e.target.value)}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#D1D5DB] text-xs leading-relaxed"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-[#374151] mb-2">Allowed Tools</label>
+                    <div className="flex flex-wrap gap-3">
+                      {AI_AGENT_AVAILABLE_TOOLS.map((tool) => {
+                        const checked = agentForm.allowed_tools.includes(tool.id);
+                        return (
+                          <label key={tool.id} className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-[#E5E7EB] bg-[#FAF8F5] text-xs cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(e) => {
+                                const next = e.target.checked
+                                  ? Array.from(new Set([...agentForm.allowed_tools, tool.id]))
+                                  : agentForm.allowed_tools.filter((id) => id !== tool.id);
+                                setAgentForm({ ...agentForm, allowed_tools: next });
+                              }}
+                            />
+                            <span>{tool.label}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between pt-4 border-t border-[#E5E7EB]">
+                    <div className="flex items-center gap-4">
+                      <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#374151] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={agentForm.is_active}
+                          onChange={(e) => setAgentForm({ ...agentForm, is_active: e.target.checked })}
+                        />
+                        Agent Active
+                      </label>
+                      {selectedAgent.slug !== 'blog-writer' && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteAgent(selectedAgent)}
+                          className="text-xs text-red-600 hover:underline cursor-pointer"
+                        >
+                          Remove Agent
+                        </button>
+                      )}
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={savingAgent}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#0F2421] text-[#E8C868] text-sm font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      {savingAgent ? <Loader2 size={15} className="animate-spin" /> : <Save size={15} />}
+                      Save Authority &amp; Settings
+                    </button>
+                  </div>
+                </form>
+              )}
+            </>
+          )}
+        </section>
+      </div>
+
+      {/* Knowledge Base Modal */}
+      {kbModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl w-full max-w-xl shadow-2xl border border-[#E5E7EB] overflow-hidden">
+            <div className="flex items-center justify-between px-6 py-4 bg-[#0F2421] text-white">
+              <h3 className="font-semibold font-playfair text-[#E8C868]">
+                {kbForm.id ? 'Edit Knowledge Entry' : 'Add Knowledge Base Document'}
+              </h3>
+              <button type="button" onClick={() => setKbModalOpen(false)} className="text-white/70 hover:text-white"><X size={18} /></button>
+            </div>
+            <form onSubmit={handleSaveKnowledge} className="p-6 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-[#374151] mb-1">Scope</label>
+                  <select
+                    value={kbForm.agent_id || '__global__'}
+                    onChange={(e) => setKbForm({ ...kbForm, agent_id: e.target.value === '__global__' ? null : e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-[#D1D5DB] text-sm bg-white"
+                  >
+                    <option value="__global__">Global (Shared by All Agents)</option>
+                    {selectedAgent && <option value={selectedAgent.id}>Only {selectedAgent.name}</option>}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#374151] mb-1">Category</label>
+                  <input
+                    type="text"
+                    value={kbForm.category}
+                    onChange={(e) => setKbForm({ ...kbForm, category: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-[#D1D5DB] text-sm"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#374151] mb-1">Title *</label>
+                <input
+                  type="text"
+                  required
+                  value={kbForm.title}
+                  onChange={(e) => setKbForm({ ...kbForm, title: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-[#D1D5DB] text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#374151] mb-1">Knowledge Content *</label>
+                <textarea
+                  rows={8}
+                  required
+                  value={kbForm.content}
+                  onChange={(e) => setKbForm({ ...kbForm, content: e.target.value })}
+                  placeholder="Enter SOPs, brand voice rules, verified facts, approved hotel lists, or guidelines..."
+                  className="w-full px-3 py-2 rounded-xl border border-[#D1D5DB] text-xs leading-relaxed"
+                />
+              </div>
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#374151] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={kbForm.is_active}
+                  onChange={(e) => setKbForm({ ...kbForm, is_active: e.target.checked })}
+                />
+                Active (injected into agent context)
+              </label>
+              <div className="flex justify-end gap-2 pt-3 border-t border-[#E5E7EB]">
+                <button type="button" onClick={() => setKbModalOpen(false)} className="px-4 py-2 rounded-xl border border-[#D1D5DB] text-xs font-semibold">Cancel</button>
+                <button type="submit" disabled={savingKb} className="px-5 py-2 rounded-xl bg-[#0F2421] text-[#E8C868] text-xs font-semibold">
+                  {savingKb ? 'Saving...' : 'Save Document'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Hire New AI Agent Modal */}
+      {hireModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl w-full max-w-2xl shadow-2xl border border-[#E5E7EB] my-8 overflow-hidden">
+            <div className="flex items-center justify-between px-6 py-4 bg-[#0F2421] text-white">
+              <h3 className="font-semibold font-playfair text-[#E8C868]">Hire New Virtual AI Employee</h3>
+              <button type="button" onClick={() => setHireModalOpen(false)} className="text-white/70 hover:text-white"><X size={18} /></button>
+            </div>
+            <form onSubmit={(e) => handleSaveAgentSettings(e, true)} className="p-6 space-y-4 max-h-[80vh] overflow-y-auto">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-[#374151] mb-1">Agent Name *</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g., Maya — Social Media Strategist"
+                    value={agentForm.name}
+                    onChange={(e) => setAgentForm({ ...agentForm, name: e.target.value, slug: e.target.value.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40) })}
+                    className="w-full px-3 py-2 rounded-xl border border-[#D1D5DB] text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#374151] mb-1">Job Title *</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g., Luxury Social & Newsletter Specialist"
+                    value={agentForm.job_title}
+                    onChange={(e) => setAgentForm({ ...agentForm, job_title: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-[#D1D5DB] text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#374151] mb-1">Department</label>
+                  <input
+                    type="text"
+                    value={agentForm.department}
+                    onChange={(e) => setAgentForm({ ...agentForm, department: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-[#D1D5DB] text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#374151] mb-1">Authority Level</label>
+                  <select
+                    value={agentForm.authority_level}
+                    onChange={(e) => setAgentForm({ ...agentForm, authority_level: e.target.value as AiAgentAuthorityLevel })}
+                    className="w-full px-3 py-2 rounded-xl border border-[#D1D5DB] text-sm bg-white"
+                  >
+                    <option value="draft_only">Draft Only</option>
+                    <option value="approve_to_execute">Approve to Execute</option>
+                    <option value="autonomous">Autonomous</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#374151] mb-1">Short Description</label>
+                <input
+                  type="text"
+                  value={agentForm.description || ''}
+                  onChange={(e) => setAgentForm({ ...agentForm, description: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-[#D1D5DB] text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#374151] mb-1">Persona &amp; System Prompt *</label>
+                <textarea
+                  rows={4}
+                  required
+                  value={agentForm.persona_prompt}
+                  onChange={(e) => setAgentForm({ ...agentForm, persona_prompt: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-[#D1D5DB] text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#374151] mb-1">Responsibilities (one per line)</label>
+                <textarea
+                  rows={3}
+                  value={responsibilitiesText}
+                  onChange={(e) => setResponsibilitiesText(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-[#D1D5DB] text-xs"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-3 border-t border-[#E5E7EB]">
+                <button type="button" onClick={() => setHireModalOpen(false)} className="px-4 py-2 rounded-xl border border-[#D1D5DB] text-xs font-semibold">Cancel</button>
+                <button type="submit" disabled={savingAgent} className="px-5 py-2 rounded-xl bg-[#0F2421] text-[#E8C868] text-xs font-semibold">
+                  {savingAgent ? 'Hiring...' : 'Hire AI Agent'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

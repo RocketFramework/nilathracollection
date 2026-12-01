@@ -1,8 +1,10 @@
-import { blogPosts } from "@/data/blog-posts";
+import { BlogService } from "@/services/blog.service";
 import { notFound } from "next/navigation";
 import BlogContent from "./BlogContent";
 import { Metadata } from "next";
 import { BASE_URL, getRequestLocale, languageAlternates, localizedUrl, ogLocale } from "@/utils/seo-i18n";
+
+export const dynamicParams = true;
 
 interface Props {
     params: Promise<{ slug: string }>;
@@ -28,12 +30,13 @@ function estimateWordCount(content: string): number {
 }
 
 export async function generateStaticParams() {
-    return blogPosts.map((post) => ({ slug: post.slug }));
+    const allPosts = await BlogService.getAllPublishedPosts();
+    return allPosts.map((post) => ({ slug: post.slug }));
 }
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
     const { slug } = await params;
-    const post = blogPosts.find((p) => p.slug === slug);
+    const post = await BlogService.getPostBySlug(slug);
 
     if (!post) {
         return {
@@ -104,7 +107,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export default async function BlogPostPage({ params }: Props) {
     const { slug } = await params;
-    const post = blogPosts.find((p) => p.slug === slug);
+    const post = await BlogService.getPostBySlug(slug);
 
     if (!post) {
         notFound();

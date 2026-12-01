@@ -388,18 +388,27 @@ export class AdminService {
 
         const callerRank = HIERARCHY_ROLE_RANK[effectiveRole] ?? 8;
 
-        const [{ data: allRoles }, { data: allUserRoles }, { data: agents, error: agentsError }, { data: supervisors, error: supError }] = await Promise.all([
+        const [
+            { data: allRoles },
+            { data: allUserRoles },
+            { data: agents, error: agentsError },
+            { data: supervisors, error: supError },
+            { data: financeProfiles },
+            { data: adminProfiles }
+        ] = await Promise.all([
             supabaseAdmin.from('roles').select('id, name'),
             supabaseAdmin.from('user_roles').select('user_id, role_id'),
             supabaseAdmin.from('agent_profiles').select('id, first_name, last_name, is_active').eq('is_active', true),
-            supabaseAdmin.from('agent_supervisor_profiles').select('id, first_name, last_name, is_active').eq('is_active', true)
+            supabaseAdmin.from('agent_supervisor_profiles').select('id, first_name, last_name, is_active').eq('is_active', true),
+            supabaseAdmin.from('finance_profiles').select('id, first_name, last_name, is_active').eq('is_active', true),
+            supabaseAdmin.from('admin_profiles').select('id, first_name, last_name, is_active').eq('is_active', true)
         ]);
 
         if (agentsError) throw agentsError;
         if (supError) throw supError;
 
         const userIdToOpRole = buildUserIdToOperationalRoleMap(allRoles, allUserRoles);
-        const candidates: Array<{
+        const candidatesById = new Map<string, {
             id: string;
             first_name: string;
             last_name: string;
@@ -407,40 +416,42 @@ export class AdminService {
             role: string;
             role_label: string;
             rank: number;
-        }> = [];
+        }>();
 
-        (agents || []).forEach((item: any) => {
-            const rName = userIdToOpRole.get(item.id) || 'agent';
-            const rank = HIERARCHY_ROLE_RANK[rName] || 1;
+        const addCandidate = (item: any, fallbackRole: string, fallbackRank: number, fallbackLabel: string) => {
+            if (!item?.id || candidatesById.has(item.id)) return;
+            const rName = userIdToOpRole.get(item.id) || fallbackRole;
+            const rank = HIERARCHY_ROLE_RANK[rName] || fallbackRank;
             if (rank < callerRank) {
-                candidates.push({
+                candidatesById.set(item.id, {
                     id: item.id,
                     first_name: item.first_name || '',
                     last_name: item.last_name || '',
-                    is_active: item.is_active,
+                    is_active: item.is_active !== false,
                     role: rName,
-                    role_label: ROLE_LABELS[rName] || 'Agent',
+                    role_label: ROLE_LABELS[rName] || fallbackLabel,
                     rank
                 });
             }
+        };
+
+        (agents || []).forEach((item: any) => addCandidate(item, 'agent', 1, 'Agent'));
+        (supervisors || []).forEach((item: any) => addCandidate(item, 'agent_supervisor', 4, 'Supervisor'));
+
+        // Include multi-role users whose primary profile is in finance_profiles or admin_profiles
+        // and who hold a secondary agent/supervisor role in user_roles
+        const extraProfileMap = new Map<string, any>();
+        (financeProfiles || []).forEach((p: any) => { if (p?.id) extraProfileMap.set(p.id, p); });
+        (adminProfiles || []).forEach((p: any) => { if (p?.id && !extraProfileMap.has(p.id)) extraProfileMap.set(p.id, p); });
+
+        userIdToOpRole.forEach((opRole, userId) => {
+            if (candidatesById.has(userId)) return;
+            const profile = extraProfileMap.get(userId);
+            if (!profile) return;
+            addCandidate(profile, opRole, HIERARCHY_ROLE_RANK[opRole] || 1, ROLE_LABELS[opRole] || 'Agent');
         });
 
-        (supervisors || []).forEach((item: any) => {
-            const rName = userIdToOpRole.get(item.id) || 'agent_supervisor';
-            const rank = HIERARCHY_ROLE_RANK[rName] || 4;
-            if (rank < callerRank) {
-                candidates.push({
-                    id: item.id,
-                    first_name: item.first_name || '',
-                    last_name: item.last_name || '',
-                    is_active: item.is_active,
-                    role: rName,
-                    role_label: ROLE_LABELS[rName] || 'Supervisor',
-                    rank
-                });
-            }
-        });
-
+        const candidates = Array.from(candidatesById.values());
         return candidates.sort((a, b) => a.rank - b.rank || `${a.first_name} ${a.last_name}`.localeCompare(`${b.first_name} ${b.last_name}`));
     }
 
@@ -462,23 +473,20 @@ export class AdminService {
 
         if (fetchError) throw fetchError;
 
-        let assignee: { first_name?: string; last_name?: string } | null = null;
-        const { data: agentProfile } = await supabaseAdmin
-            .from('agent_profiles')
-            .select('first_name, last_name')
-            .eq('id', agentId)
-            .maybeSingle();
+        const [
+            { data: agentProfile },
+            { data: supProfile },
+            { data: financeProfile },
+            { data: adminProfile }
+        ] = await Promise.all([
+            supabaseAdmin.from('agent_profiles').select('first_name, last_name').eq('id', agentId).maybeSingle(),
+            supabaseAdmin.from('agent_supervisor_profiles').select('first_name, last_name').eq('id', agentId).maybeSingle(),
+            supabaseAdmin.from('finance_profiles').select('first_name, last_name').eq('id', agentId).maybeSingle(),
+            supabaseAdmin.from('admin_profiles').select('first_name, last_name').eq('id', agentId).maybeSingle(),
+        ]);
 
-        if (agentProfile) {
-            assignee = agentProfile;
-        } else {
-            const { data: supProfile } = await supabaseAdmin
-                .from('agent_supervisor_profiles')
-                .select('first_name, last_name')
-                .eq('id', agentId)
-                .maybeSingle();
-            assignee = supProfile;
-        }
+        const assignee: { first_name?: string; last_name?: string } | null =
+            agentProfile || supProfile || financeProfile || adminProfile;
 
         if (!assignee) {
             throw new Error("Selected assignee profile was not found.");

@@ -1,5 +1,5 @@
 import BlogListingContent from "./BlogListingContent";
-import { blogPosts } from "@/data/blog-posts";
+import { BlogService } from "@/services/blog.service";
 import { Metadata } from "next";
 import { BASE_URL, getRequestLocale, languageAlternates, localizedUrl, ogLocale, SupportedLocale } from "@/utils/seo-i18n";
 
@@ -95,6 +95,7 @@ export default async function BlogListingPage() {
     const locale = await getRequestLocale();
     const copy = BLOG_COPY[locale];
     const canonical = localizedUrl("/blog", locale);
+    const allPosts = await BlogService.getAllPublishedPosts();
 
     const jsonLd = {
         "@context": "https://schema.org",
@@ -115,12 +116,12 @@ export default async function BlogListingPage() {
                         url: `${BASE_URL}/images/nilathra-logo.webp`,
                     },
                 },
-                blogPost: blogPosts.map((post) => ({
+                blogPost: allPosts.map((post) => ({
                     "@type": "BlogPosting",
                     headline: post.title,
                     description: post.excerpt,
                     url: localizedUrl(`/blog/${post.slug}`, locale),
-                    image: `${BASE_URL}${post.image}`,
+                    image: post.image.startsWith("http") ? post.image : `${BASE_URL}${post.image}`,
                     datePublished: new Date(post.date).toISOString(),
                     articleSection: post.category,
                     author: {
@@ -132,8 +133,8 @@ export default async function BlogListingPage() {
             {
                 "@type": "ItemList",
                 "@id": `${canonical}#itemlist`,
-                numberOfItems: blogPosts.length,
-                itemListElement: blogPosts.map((post, idx) => ({
+                numberOfItems: allPosts.length,
+                itemListElement: allPosts.map((post, idx) => ({
                     "@type": "ListItem",
                     position: idx + 1,
                     url: localizedUrl(`/blog/${post.slug}`, locale),
@@ -157,7 +158,7 @@ export default async function BlogListingPage() {
                 type="application/ld+json"
                 dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
             />
-            <BlogListingContent />
+            <BlogListingContent posts={allPosts} />
         </>
     );
 }

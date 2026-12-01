@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
-import { blogPosts } from "@/data/blog-posts";
+import { BlogService } from "@/services/blog.service";
 
 const BASE_URL = "https://www.nilathra.com";
 
-export const dynamic = "force-static";
+export const revalidate = 3600;
 
 function cleanMarkdownForLlm(content: string): string {
     return content
@@ -27,7 +27,8 @@ export async function GET() {
         "",
     ];
 
-    for (const post of blogPosts) {
+    const allPosts = await BlogService.getAllPublishedPosts();
+    for (const post of allPosts) {
         sections.push(`## ${post.title}`);
         sections.push(`- URL: ${BASE_URL}/blog/${post.slug}`);
         sections.push(`- Category: ${post.category}`);

@@ -1,7 +1,7 @@
 "use client";
 
 import MainLayout from "@/components/layout/MainLayout";
-import { blogPosts } from "@/data/blog-posts";
+import { blogPosts as staticBlogPosts, BlogPost } from "@/data/blog-posts";
 import { motion } from "framer-motion";
 import Image from "next/image";
 import Link from "next/link";
@@ -9,18 +9,19 @@ import { ArrowRight, Calendar, User, Clock } from "lucide-react";
 
 import { useState, useMemo } from "react";
 
-export default function BlogListingContent() {
+export default function BlogListingContent({ posts }: { posts?: BlogPost[] }) {
+    const allPosts = posts && posts.length > 0 ? posts : staticBlogPosts;
     const [activeCategory, setActiveCategory] = useState("All");
 
     const categories = useMemo(() => {
-        const uniqueCategories = Array.from(new Set(blogPosts.map(post => post.category)));
+        const uniqueCategories = Array.from(new Set(allPosts.map(post => post.category)));
         return ["All", ...uniqueCategories];
-    }, []);
+    }, [allPosts]);
 
     const filteredPosts = useMemo(() => {
-        if (activeCategory === "All") return blogPosts;
-        return blogPosts.filter(post => post.category === activeCategory);
-    }, [activeCategory]);
+        if (activeCategory === "All") return allPosts;
+        return allPosts.filter(post => post.category === activeCategory);
+    }, [activeCategory, allPosts]);
 
     return (
         <MainLayout>

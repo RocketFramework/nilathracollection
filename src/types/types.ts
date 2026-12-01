@@ -273,6 +273,16 @@ export interface TourConciergeItem {
 
 export type { ActivityBookingItem, ActivityBookingStatus } from './activity-booking.type';
 export type { ActivityBooking as CustomerActivityBooking } from './activity-booking.type';
+export {
+  AI_AGENT_AUTHORITY_LABELS,
+  AI_MODEL_OPTIONS,
+  AI_AGENT_AVAILABLE_TOOLS,
+} from './ai-workforce.type';
+export type {
+  AiAgentAuthorityLevel,
+  AiModelProvider,
+  AiAgentRunStatus,
+} from './ai-workforce.type';
 
 // ---- Task management ----
 export type TaskStatus = 'pending' | 'in_progress' | 'on_hold' | 'in_review' | 'completed' | 'cancelled';
