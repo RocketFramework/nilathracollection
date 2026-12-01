@@ -19,6 +19,12 @@ export interface AiAgentDTO {
   model_name: string;
   monthly_budget_usd: number;
   is_active: boolean;
+  autopilot_enabled?: boolean;
+  autopilot_frequency?: 'weekly' | 'biweekly' | 'monthly';
+  autopilot_day_of_week?: number; // 0=Sun..6=Sat
+  autopilot_notify_email?: string | null;
+  autopilot_focus_notes?: string | null;
+  autopilot_last_run_at?: string | null;
   created_at?: string;
   updated_at?: string;
   // Computed metrics for Hub display
@@ -42,6 +48,11 @@ export interface SaveAiAgentDTO {
   model_name: string;
   monthly_budget_usd: number;
   is_active: boolean;
+  autopilot_enabled?: boolean;
+  autopilot_frequency?: 'weekly' | 'biweekly' | 'monthly';
+  autopilot_day_of_week?: number;
+  autopilot_notify_email?: string | null;
+  autopilot_focus_notes?: string | null;
 }
 
 export interface AiAgentKnowledgeDTO {

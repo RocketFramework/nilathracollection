@@ -176,6 +176,12 @@ export class AiWorkforceService {
         model_name: a.model_name,
         monthly_budget_usd: Number(a.monthly_budget_usd || 0),
         is_active: a.is_active !== false,
+        autopilot_enabled: Boolean(a.autopilot_enabled),
+        autopilot_frequency: (a.autopilot_frequency || 'weekly') as 'weekly' | 'biweekly' | 'monthly',
+        autopilot_day_of_week: a.autopilot_day_of_week !== undefined && a.autopilot_day_of_week !== null ? Number(a.autopilot_day_of_week) : 1,
+        autopilot_notify_email: a.autopilot_notify_email ?? null,
+        autopilot_focus_notes: a.autopilot_focus_notes ?? null,
+        autopilot_last_run_at: a.autopilot_last_run_at ?? null,
         created_at: a.created_at,
         updated_at: a.updated_at,
         knowledge_count: agentKbCount + globalKbCount,
@@ -208,6 +214,11 @@ export class AiWorkforceService {
       model_name: dto.model_name,
       monthly_budget_usd: Math.max(0, Number(dto.monthly_budget_usd || 0)),
       is_active: dto.is_active,
+      ...(dto.autopilot_enabled !== undefined ? { autopilot_enabled: dto.autopilot_enabled } : {}),
+      ...(dto.autopilot_frequency ? { autopilot_frequency: dto.autopilot_frequency } : {}),
+      ...(dto.autopilot_day_of_week !== undefined ? { autopilot_day_of_week: Number(dto.autopilot_day_of_week) } : {}),
+      ...(dto.autopilot_notify_email !== undefined ? { autopilot_notify_email: dto.autopilot_notify_email?.trim() || null } : {}),
+      ...(dto.autopilot_focus_notes !== undefined ? { autopilot_focus_notes: dto.autopilot_focus_notes?.trim() || null } : {}),
       updated_at: new Date().toISOString(),
     };
 
@@ -711,5 +722,359 @@ export class AiWorkforceService {
 
     if (error) throw new Error(error.message);
     return { ...runRow, estimated_cost_usd: Number(runRow.estimated_cost_usd || 0) } as AiAgentRunDTO;
+  }
+
+  // ==================== AUTONOMOUS TREND-SENSING AUTO-PILOT ====================
+
+  private static readonly CURATED_HERO_IMAGES = [
+    { url: '/images/hero/hatton-tea-estate.webp', theme: 'Hatton tea-estate bungalows, MICHELIN Three-Key, Relais & Châteaux, highlands, private buyouts' },
+    { url: '/images/hero/central-highlands.webp', theme: 'Ella, Nine Arches Bridge, cloud forests, scenic rail, highland retreats' },
+    { url: '/images/hero/southern-coast.webp', theme: 'Galle, Tangalle, Weligama, beachfront villas, south coast luxury, ocean sunsets' },
+    { url: '/images/hero/wild-ceylon.webp', theme: 'Yala, Wilpattu, leopard safari, big-cat wildlife, luxury tented camps' },
+    { url: '/images/hero/north-central.webp', theme: 'Sigiriya, Minneriya, Cultural Triangle, wild elephant gathering, archaeological heritage' },
+    { url: '/images/maldives_luxury_villa.webp', theme: 'Twin-island Sri Lanka + Maldives overwater villas, Indian Ocean escapes' },
+    { url: '/images/private_chef_luxury_dining_1773073921412.avif', theme: 'Sri Lankan gastronomy, Halal private chefs, culinary luxury, spice masterclasses' },
+    { url: '/images/vip_family_arrival_bia.webp', theme: 'Private jet tarmac arrival, VIP family travel, Dubai/GCC families, helicopter transfers' },
+    { url: '/images/shangri-la-colombo.webp', theme: 'Colombo luxury hotels, shopping, sapphire curation, capital finale' },
+  ];
+
+  /**
+   * Uses Gemini with live Google Search Grounding (falling back cleanly if unavailable)
+   * to sense current seasonal & luxury travel trends and select a fresh non-duplicate topic.
+   */
+  private static async discoverTrendingBlogBrief(
+    agent: AiAgentDTO,
+    knowledgeContext: string,
+    existingCatalog: string
+  ): Promise<{
+    brief: BlogWriterBriefDTO;
+    trendRationale: string;
+    promptTokens: number;
+    completionTokens: number;
+  }> {
+    const todayStr = new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+    const heroCatalog = this.CURATED_HERO_IMAGES.map((h) => `- ${h.url} (${h.theme})`).join('\n');
+
+    const systemPrompt = [
+      'You are the Head of Editorial Strategy & Luxury Travel Trend Intelligence for Nilathra Collection (Sri Lanka & Maldives ultra-luxury DMC).',
+      `Today's date is ${todayStr}.`,
+      'Your job is to sense current luxury travel trends, upcoming seasonal booking windows (next 30-90 days), wildlife/weather calendars in Sri Lanka, GCC/Dubai & European high-net-worth travel waves, and pick ONE high-opportunity, non-duplicate blog article topic.',
+      '',
+      '## Brand Knowledge Base',
+      knowledgeContext || '(None)',
+      '',
+      agent.autopilot_focus_notes ? `## Director Focus Guidance\n${agent.autopilot_focus_notes}\n` : '',
+      '## Existing Published Articles (DO NOT DUPLICATE ANY OF THESE)',
+      existingCatalog || '(None)',
+      '',
+      '## Available Curated Hero Images (pick the single best matching URL)',
+      heroCatalog,
+    ].join('\n');
+
+    const userPrompt = [
+      `Identify the single best trending luxury Sri Lanka / Indian Ocean travel blog topic to publish today (${todayStr}) that will attract high-net-worth travelers from Google Search and AI assistants.`,
+      'Return ONLY a valid JSON object matching this exact schema:',
+      '{',
+      '  "topic": "Compelling, specific article title",',
+      '  "targetAudience": "Specific high-intent luxury audience",',
+      '  "category": "One of: Ultra VIP, Luxury Travel, Wildlife, Gastronomy, Destinations, Culture, Wellness",',
+      '  "tone": "Refined Condé Nast Traveler editorial",',
+      '  "wordCount": 1500,',
+      '  "destinations": "Key Sri Lanka / Maldives regions covered",',
+      '  "mustInclude": "Specific timely angles, properties, seasonal highlights, and Nilathra differentiators to weave in",',
+      '  "heroImage": "Exact URL chosen from Available Curated Hero Images",',
+      '  "trendRationale": "2-3 sentences explaining WHY this topic is trending right now and what search/seasonal demand it captures"',
+      '}',
+    ].join('\n');
+
+    let text = '';
+    let promptTokens = 0;
+    let completionTokens = 0;
+
+    // Try Gemini with live Google Search Grounding first
+    const geminiKey = process.env.GEMINI_API_KEY || process.env.NEXT_PUBLIC_GEMINI_API_KEY;
+    if (geminiKey) {
+      try {
+        const genAI = new GoogleGenerativeAI(geminiKey);
+        const groundedModel = genAI.getGenerativeModel({
+          model: 'gemini-2.5-flash',
+          systemInstruction: systemPrompt,
+          tools: [{ googleSearch: {} } as any],
+        });
+        const res = await groundedModel.generateContent(userPrompt);
+        text = res.response.text();
+        promptTokens = res.response.usageMetadata?.promptTokenCount || 0;
+        completionTokens = res.response.usageMetadata?.candidatesTokenCount || 0;
+      } catch (groundingErr) {
+        console.warn('Gemini Search Grounding unavailable, falling back to standard LLM:', groundingErr);
+      }
+    }
+
+    if (!text) {
+      const fallback = await this.callLlm({
+        provider: agent.model_provider,
+        modelName: agent.model_name,
+        systemPrompt,
+        userPrompt,
+        expectJson: true,
+      });
+      text = fallback.text;
+      promptTokens = fallback.promptTokens;
+      completionTokens = fallback.completionTokens;
+    }
+
+    const parsed = extractJsonObject(text);
+    const validHeroUrls = new Set(this.CURATED_HERO_IMAGES.map((h) => h.url));
+    const chosenHero = validHeroUrls.has(parsed.heroImage)
+      ? String(parsed.heroImage)
+      : '/images/hero/hatton-tea-estate.webp';
+
+    return {
+      brief: {
+        topic: String(parsed.topic || 'Seasonal Ultra-Luxury Escape in Sri Lanka').trim(),
+        targetAudience: String(parsed.targetAudience || 'UHNW International Travelers').trim(),
+        category: String(parsed.category || 'Luxury Travel').trim(),
+        tone: String(parsed.tone || 'Evocative, refined Condé Nast Traveler editorial').trim(),
+        wordCount: Number(parsed.wordCount) || 1500,
+        destinations: parsed.destinations ? String(parsed.destinations) : '',
+        mustInclude: parsed.mustInclude ? String(parsed.mustInclude) : '',
+        heroImage: chosenHero,
+      },
+      trendRationale: String(parsed.trendRationale || 'Selected based on seasonal Sri Lanka luxury travel demand.').trim(),
+      promptTokens,
+      completionTokens,
+    };
+  }
+
+  /**
+   * Executes a full autonomous cycle:
+   * 1) Sense live trends & pick a fresh topic
+   * 2) Draft complete SEO + GEO article
+   * 3) Auto-publish live if authority_level === 'autonomous' (otherwise hold for approval)
+   */
+  static async runAutonomousBlogCycle(
+    agentId: string,
+    triggeredBy?: { userId: string | null; name: string }
+  ): Promise<{ run: AiAgentRunDTO; publishedSlug: string | null; trendRationale: string }> {
+    const { agent, knowledgeContext } = await this.loadAgentAndVerifyBudget(agentId);
+    const existingPosts = await BlogService.getAllPublishedPosts();
+    const existingCatalog = existingPosts
+      .slice(0, 30)
+      .map((p) => `- "${p.title}" (/blog/${p.slug}) [${p.category}]`)
+      .join('\n');
+
+    // Step 1: Trend Sensing
+    const discovery = await this.discoverTrendingBlogBrief(agent, knowledgeContext, existingCatalog);
+
+    // Step 2: Article Generation
+    const systemPrompt = [
+      agent.persona_prompt,
+      '',
+      '## Your Responsibilities',
+      ...(agent.responsibilities || []).map((r) => `- ${r}`),
+      '',
+      '## Organization & Agent Knowledge Base',
+      knowledgeContext || '(No knowledge base documents attached yet.)',
+      '',
+      '## Existing Published Articles on Nilathra Journal (do not duplicate; link naturally where relevant)',
+      existingCatalog,
+      '',
+      '## Output Contract',
+      'Return ONLY a valid JSON object matching this exact schema:',
+      '{',
+      '  "title": "Compelling editorial headline",',
+      '  "slug": "url-friendly-kebab-case-slug",',
+      '  "excerpt": "160-240 character SEO meta description summarizing the article",',
+      '  "category": "Category name",',
+      '  "readingTime": "e.g. 9 min read",',
+      '  "keywords": ["12 to 16 high-intent SEO keywords"],',
+      '  "faq": [{ "question": "...", "answer": "..." }],',
+      '  "content": "Full Markdown article starting with # Title, clear ## H2 sections, bullet highlights, and 3-6 internal links to Nilathra routes like /custom-plan, /plans/ultra-vip, /destinations/yala, etc.",',
+      '  "editorNotes": "Brief summary of trend angle, SEO choices, and internal links included"',
+      '}',
+    ].join('\n');
+
+    const userPrompt = [
+      `Draft a complete, publication-ready luxury travel article for Nilathra Collection.`,
+      `- Topic: ${discovery.brief.topic}`,
+      `- Trend Rationale: ${discovery.trendRationale}`,
+      `- Target Audience: ${discovery.brief.targetAudience}`,
+      `- Category: ${discovery.brief.category}`,
+      `- Tone: ${discovery.brief.tone}`,
+      `- Target Length: ~${discovery.brief.wordCount || 1500} words`,
+      discovery.brief.destinations ? `- Key Destinations: ${discovery.brief.destinations}` : '',
+      discovery.brief.mustInclude ? `- Must-Include Angles: ${discovery.brief.mustInclude}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const llmRes = await this.callLlm({
+      provider: agent.model_provider,
+      modelName: agent.model_name,
+      systemPrompt,
+      userPrompt,
+      expectJson: true,
+    });
+
+    const parsed = extractJsonObject(llmRes.text);
+    const draft: BlogDraftOutputDTO = {
+      title: String(parsed.title || discovery.brief.topic).trim(),
+      slug: slugify(String(parsed.slug || parsed.title || discovery.brief.topic)),
+      excerpt: String(parsed.excerpt || '').trim(),
+      category: String(parsed.category || discovery.brief.category || 'Luxury Travel').trim(),
+      readingTime: String(parsed.readingTime || '9 min read').trim(),
+      image: discovery.brief.heroImage || '/images/hero/hatton-tea-estate.webp',
+      keywords: Array.isArray(parsed.keywords) ? parsed.keywords.map(String) : [],
+      faq: Array.isArray(parsed.faq)
+        ? parsed.faq
+            .filter((f: any) => f?.question && f?.answer)
+            .map((f: any) => ({ question: String(f.question), answer: String(f.answer) }))
+        : [],
+      content: String(parsed.content || '').trim(),
+      editorNotes: `Trend Signal: ${discovery.trendRationale}${parsed.editorNotes ? ` | ${parsed.editorNotes}` : ''}`,
+    };
+
+    const totalPromptTokens = discovery.promptTokens + llmRes.promptTokens;
+    const totalCompletionTokens = discovery.completionTokens + llmRes.completionTokens;
+    const totalCostUsd = estimateCostUsd(agent.model_name, totalPromptTokens, totalCompletionTokens);
+    const nowIso = new Date().toISOString();
+
+    const shouldAutoPublish = agent.authority_level === 'autonomous';
+    let publishedSlug: string | null = null;
+
+    const db = createAdminClient();
+    const { data: runRow, error: insertErr } = await db
+      .from('ai_agent_runs')
+      .insert({
+        agent_id: agent.id,
+        initiated_by: triggeredBy?.userId ?? null,
+        initiated_by_name: triggeredBy?.name || 'Autonomous Weekly Scheduler',
+        title: draft.title,
+        brief_json: { ...discovery.brief, trendRationale: discovery.trendRationale, autonomous: true },
+        messages_json: [
+          {
+            role: 'user',
+            content: `[Auto-Pilot Trend Sensing] ${discovery.trendRationale}`,
+            timestamp: nowIso,
+          },
+          {
+            role: 'assistant',
+            content: shouldAutoPublish
+              ? `Auto-drafted and published "${draft.title}" live.`
+              : `Auto-drafted "${draft.title}" and queued for your approval.`,
+            timestamp: nowIso,
+          },
+        ],
+        output_json: draft,
+        status: shouldAutoPublish ? 'published' : 'awaiting_approval',
+        model_used: `${agent.model_provider}:${agent.model_name}`,
+        prompt_tokens: totalPromptTokens,
+        completion_tokens: totalCompletionTokens,
+        estimated_cost_usd: totalCostUsd,
+        approved_at: shouldAutoPublish ? nowIso : null,
+      })
+      .select('*')
+      .single();
+
+    if (insertErr) throw new Error(insertErr.message);
+
+    if (shouldAutoPublish) {
+      const pub = await BlogService.publishPostFromDraft(draft, {
+        authorName: 'Nilathra Editorial',
+        sourceRunId: runRow.id,
+        authorAgentId: agent.id,
+      });
+      publishedSlug = pub.slug;
+
+      await db
+        .from('ai_agent_runs')
+        .update({
+          published_entity_id: pub.slug,
+          output_json: { ...draft, slug: pub.slug },
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', runRow.id);
+    }
+
+    // Record last auto-pilot run timestamp
+    await db
+      .from('ai_agents')
+      .update({ autopilot_last_run_at: nowIso, updated_at: nowIso })
+      .eq('id', agent.id);
+
+    return {
+      run: {
+        ...runRow,
+        published_entity_id: publishedSlug,
+        estimated_cost_usd: Number(runRow.estimated_cost_usd || 0),
+      } as AiAgentRunDTO,
+      publishedSlug,
+      trendRationale: discovery.trendRationale,
+    };
+  }
+
+  /**
+   * Called by /api/cron/ai-workforce daily. Runs every active agent whose
+   * weekly/biweekly/monthly schedule is due today.
+   */
+  static async runScheduledAutopilotSweep(): Promise<{
+    executed: number;
+    skipped: number;
+    publishedSlugs: string[];
+    results: Array<{ agentSlug: string; status: string; slug?: string | null; error?: string }>;
+  }> {
+    const db = createAdminClient();
+    const { data: agents, error } = await db
+      .from('ai_agents')
+      .select('*')
+      .eq('is_active', true)
+      .eq('autopilot_enabled', true);
+
+    if (error) throw new Error(error.message);
+
+    const now = new Date();
+    // Evaluate day-of-week in Asia/Colombo (UTC+5:30)
+    const lktNow = new Date(now.getTime() + 5.5 * 60 * 60 * 1000);
+    const todayDow = lktNow.getUTCDay();
+
+    let executed = 0;
+    let skipped = 0;
+    const publishedSlugs: string[] = [];
+    const results: Array<{ agentSlug: string; status: string; slug?: string | null; error?: string }> = [];
+
+    for (const a of agents || []) {
+      const targetDow = a.autopilot_day_of_week !== null && a.autopilot_day_of_week !== undefined ? Number(a.autopilot_day_of_week) : 1;
+      const minDaysBetween = a.autopilot_frequency === 'monthly' ? 27 : a.autopilot_frequency === 'biweekly' ? 13 : 6;
+      const lastRunMs = a.autopilot_last_run_at ? new Date(a.autopilot_last_run_at).getTime() : 0;
+      const daysSinceLast = lastRunMs ? (now.getTime() - lastRunMs) / (1000 * 60 * 60 * 24) : 999;
+
+      if (todayDow !== targetDow || daysSinceLast < minDaysBetween) {
+        skipped += 1;
+        results.push({ agentSlug: a.slug, status: 'skipped_not_due' });
+        continue;
+      }
+
+      try {
+        const res = await this.runAutonomousBlogCycle(a.id, {
+          userId: null,
+          name: 'Autonomous Weekly Cron',
+        });
+        executed += 1;
+        if (res.publishedSlug) publishedSlugs.push(res.publishedSlug);
+        results.push({
+          agentSlug: a.slug,
+          status: res.publishedSlug ? 'published' : 'drafted_for_approval',
+          slug: res.publishedSlug,
+        });
+      } catch (err: any) {
+        results.push({
+          agentSlug: a.slug,
+          status: 'failed',
+          error: err?.message || 'Unknown error',
+        });
+      }
+    }
+
+    return { executed, skipped, publishedSlugs, results };
   }
 }

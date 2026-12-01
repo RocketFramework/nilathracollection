@@ -57,6 +57,7 @@ import {
   rejectAgentRunAction,
   runGeneralAgentTaskAction,
   uploadBlogAgentImageAction,
+  triggerAutonomousBlogRunAction,
 } from '@/actions/ai-workforce.actions';
 
 interface Props {
@@ -127,6 +128,7 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
 
   // Action busy states
   const [generating, setGenerating] = useState(false);
+  const [runningAutopilot, setRunningAutopilot] = useState(false);
   const [revising, setRevising] = useState(false);
   const [revisionInput, setRevisionInput] = useState('');
   const [publishing, setPublishing] = useState(false);
@@ -171,7 +173,7 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
 
   const isBlogWriter = Boolean(
     selectedAgent &&
-      (selectedAgent.slug === 'blog-writer' || selectedAgent.allowed_tools.includes('draft_blog_post'))
+    (selectedAgent.slug === 'blog-writer' || selectedAgent.allowed_tools.includes('draft_blog_post'))
   );
 
   const notifySuccess = (msg: string) => {
@@ -224,6 +226,11 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
         model_name: selectedAgent.model_name,
         monthly_budget_usd: selectedAgent.monthly_budget_usd,
         is_active: selectedAgent.is_active,
+        autopilot_enabled: Boolean(selectedAgent.autopilot_enabled),
+        autopilot_frequency: selectedAgent.autopilot_frequency || 'weekly',
+        autopilot_day_of_week: selectedAgent.autopilot_day_of_week ?? 1,
+        autopilot_notify_email: selectedAgent.autopilot_notify_email || '',
+        autopilot_focus_notes: selectedAgent.autopilot_focus_notes || '',
       });
       setResponsibilitiesText((selectedAgent.responsibilities || []).join('\n'));
       loadWorkspace(selectedAgent.id);
@@ -258,6 +265,39 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
       notifySuccess(`Draft "${res.run.title}" generated and ready for review.`);
     } finally {
       setGenerating(false);
+    }
+  };
+
+  const handleTriggerAutopilotNow = async () => {
+    if (!selectedAgent) return;
+    const isAuto = selectedAgent.authority_level === 'autonomous';
+    if (
+      !confirm(
+        isAuto
+          ? `${selectedAgent.name} will sense live travel trends, pick a fresh topic, write the full SEO article, and PUBLISH it live immediately. Proceed?`
+          : `${selectedAgent.name} will sense live travel trends, pick a fresh topic, and draft the full SEO article for your approval. Proceed?`
+      )
+    ) {
+      return;
+    }
+    setErrorBanner(null);
+    setRunningAutopilot(true);
+    try {
+      const res = await triggerAutonomousBlogRunAction(selectedAgent.id);
+      if (!res.success || !res.run) {
+        setErrorBanner(res.error || 'Autonomous run failed.');
+        return;
+      }
+      setRuns((prev) => [res.run!, ...prev]);
+      openRun(res.run);
+      await refreshAgents();
+      notifySuccess(
+        res.publishedSlug
+          ? `Trend sensed & published live at /blog/${res.publishedSlug}!`
+          : `Trend sensed & draft "${res.run.title}" created for review.`
+      );
+    } finally {
+      setRunningAutopilot(false);
     }
   };
 
@@ -547,11 +587,10 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
                   key={agent.id}
                   type="button"
                   onClick={() => setSelectedAgentId(agent.id)}
-                  className={`w-full text-left rounded-2xl p-4 border transition-all cursor-pointer ${
-                    isSelected
+                  className={`w-full text-left rounded-2xl p-4 border transition-all cursor-pointer ${isSelected
                       ? 'bg-[#0F2421] text-white border-[#D4AF37]/60 shadow-lg'
                       : 'bg-white text-[#2B2B2B] border-[#E5E7EB] hover:border-[#D4AF37]/50 shadow-xs'
-                  }`}
+                    }`}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
@@ -571,6 +610,11 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
                     <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${isSelected ? 'bg-white/10 text-[#E8C868] border-[#D4AF37]/30' : AUTHORITY_BADGES[agent.authority_level]}`}>
                       {agent.authority_level === 'approve_to_execute' ? 'Approve Gate' : agent.authority_level === 'draft_only' ? 'Draft Only' : 'Autonomous'}
                     </span>
+                    {agent.autopilot_enabled && (
+                      <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${isSelected ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/30' : 'bg-emerald-50 text-emerald-700 border-emerald-200'}`}>
+                        Auto-Pilot ON
+                      </span>
+                    )}
                     <span className={`text-[10px] px-2 py-0.5 rounded-full ${isSelected ? 'bg-white/10 text-white/75' : 'bg-stone-100 text-stone-600'}`}>
                       {agent.model_name}
                     </span>
@@ -634,11 +678,10 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
                       key={t.id}
                       type="button"
                       onClick={() => setActiveTab(t.id)}
-                      className={`inline-flex items-center gap-2 px-4 py-3 border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
-                        activeTab === t.id
+                      className={`inline-flex items-center gap-2 px-4 py-3 border-b-2 transition-colors whitespace-nowrap cursor-pointer ${activeTab === t.id
                           ? 'border-[#E8C868] text-[#E8C868]'
                           : 'border-transparent text-white/65 hover:text-white'
-                      }`}
+                        }`}
                     >
                       <t.icon size={14} />
                       <span>{t.label}</span>
@@ -655,9 +698,38 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
                       {/* Toggle between New Brief and Active Draft */}
                       {!activeRun ? (
                         <form onSubmit={handleGenerateBlogDraft} className="space-y-4">
-                          <div className="flex items-center justify-between">
+                          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#FAF8F5] border border-[#D4AF37]/35 p-4">
                             <div>
-                              <h3 className="font-semibold text-base text-[#2B2B2B]">Assign New Blog Article</h3>
+                              <div className="flex items-center gap-2">
+                                <span className={`h-2 w-2 rounded-full ${selectedAgent.autopilot_enabled ? 'bg-emerald-500' : 'bg-gray-400'}`} />
+                                <span className="text-xs font-bold uppercase tracking-wider text-[#0F2421]">
+                                  Trend-Sensing Auto-Pilot {selectedAgent.autopilot_enabled ? `(${selectedAgent.autopilot_frequency || 'weekly'})` : '(Off)'}
+                                </span>
+                              </div>
+                              <p className="text-xs text-[#6B7280] mt-0.5">
+                                {selectedAgent.authority_level === 'autonomous'
+                                  ? 'Autonomous mode: senses live luxury travel trends, picks a fresh topic, writes & publishes live without approval.'
+                                  : 'Approval mode: senses trends & drafts automatically, then waits for your approval. Switch to Autonomous in Role & Authority to auto-publish.'}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={handleTriggerAutopilotNow}
+                              disabled={runningAutopilot || generating}
+                              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold shadow-sm disabled:opacity-50 cursor-pointer shrink-0"
+                            >
+                              {runningAutopilot ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
+                              {runningAutopilot
+                                ? 'Sensing Trends & Writing...'
+                                : selectedAgent.authority_level === 'autonomous'
+                                  ? 'Sense Trends & Auto-Publish Now'
+                                  : 'Sense Trends & Draft Now'}
+                            </button>
+                          </div>
+
+                          <div className="flex items-center justify-between pt-1">
+                            <div>
+                              <h3 className="font-semibold text-base text-[#2B2B2B]">Or Assign a Specific Blog Brief</h3>
                               <p className="text-xs text-[#6B7280]">
                                 {selectedAgent.name} automatically reads your active Knowledge Base and existing published articles before drafting.
                               </p>
@@ -1368,6 +1440,76 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
                           </label>
                         );
                       })}
+                    </div>
+                  </div>
+
+                  {/* Weekly Autonomous Auto-Pilot Schedule */}
+                  <div className="rounded-2xl border border-[#D4AF37]/40 bg-[#FAF8F5] p-5 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <h4 className="font-semibold text-sm text-[#0F2421]">Autonomous Weekly Auto-Pilot Schedule</h4>
+                        <p className="text-xs text-[#6B7280] mt-0.5">
+                          Automatically sense live luxury travel trends and publish fresh articles on schedule (09:00 AM LKT).
+                        </p>
+                      </div>
+                      <label className="inline-flex items-center gap-2 text-xs font-bold text-[#0F2421] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(agentForm.autopilot_enabled)}
+                          onChange={(e) => setAgentForm({ ...agentForm, autopilot_enabled: e.target.checked })}
+                        />
+                        Enable Auto-Pilot
+                      </label>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-xs font-semibold text-[#374151] mb-1">Frequency</label>
+                        <select
+                          value={agentForm.autopilot_frequency || 'weekly'}
+                          onChange={(e) => setAgentForm({ ...agentForm, autopilot_frequency: e.target.value as 'weekly' | 'biweekly' | 'monthly' })}
+                          className="w-full px-3 py-2 rounded-xl border border-[#D1D5DB] text-sm bg-white"
+                        >
+                          <option value="weekly">Every Week (1 article/wk)</option>
+                          <option value="biweekly">Every 2 Weeks</option>
+                          <option value="monthly">Once a Month</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-[#374151] mb-1">Publish Day (LKT)</label>
+                        <select
+                          value={agentForm.autopilot_day_of_week ?? 1}
+                          onChange={(e) => setAgentForm({ ...agentForm, autopilot_day_of_week: Number(e.target.value) })}
+                          className="w-full px-3 py-2 rounded-xl border border-[#D1D5DB] text-sm bg-white"
+                        >
+                          <option value={0}>Sunday</option>
+                          <option value={1}>Monday</option>
+                          <option value={2}>Tuesday</option>
+                          <option value={3}>Wednesday</option>
+                          <option value={4}>Thursday</option>
+                          <option value={5}>Friday</option>
+                          <option value={6}>Saturday</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-[#374151] mb-1">Last Auto-Pilot Run</label>
+                        <div className="px-3 py-2 rounded-xl border border-[#E5E7EB] bg-white text-xs text-[#6B7280]">
+                          {selectedAgent.autopilot_last_run_at
+                            ? new Date(selectedAgent.autopilot_last_run_at).toLocaleString()
+                            : 'Never run yet'}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-[#374151] mb-1">Trend-Sensing Focus Guidance</label>
+                      <textarea
+                        rows={2}
+                        value={agentForm.autopilot_focus_notes || ''}
+                        onChange={(e) => setAgentForm({ ...agentForm, autopilot_focus_notes: e.target.value })}
+                        placeholder="e.g., Prioritize GCC/Dubai families, European winter sun, MICHELIN Three-Key stays, private aviation, seasonal wildlife..."
+                        className="w-full px-3 py-2 rounded-xl border border-[#D1D5DB] text-xs bg-white"
+                      />
                     </div>
                   </div>
 

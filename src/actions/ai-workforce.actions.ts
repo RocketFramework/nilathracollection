@@ -139,3 +139,28 @@ export async function uploadBlogAgentImageAction(formData: FormData) {
     return { success: false, error: e?.message || 'Failed to upload blog image.' };
   }
 }
+
+export async function triggerAutonomousBlogRunAction(agentId: string) {
+  try {
+    const caller = await AiWorkforceService.assertAdminAccess();
+    const result = await AiWorkforceService.runAutonomousBlogCycle(agentId, {
+      userId: caller.userId,
+      name: `${caller.displayName} (Manual Auto-Pilot Run)`,
+    });
+    if (result.publishedSlug) {
+      revalidatePath('/blog');
+      revalidatePath(`/blog/${result.publishedSlug}`);
+      revalidatePath('/sitemap.xml');
+      revalidatePath('/blog/feed.xml');
+      revalidatePath('/llms-full.txt');
+    }
+    return {
+      success: true,
+      run: result.run,
+      publishedSlug: result.publishedSlug,
+      trendRationale: result.trendRationale,
+    };
+  } catch (e: any) {
+    return { success: false, error: e?.message || 'Autonomous trend-sensing run failed.' };
+  }
+}
