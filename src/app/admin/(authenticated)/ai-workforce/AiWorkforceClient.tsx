@@ -173,7 +173,7 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
 
   const isBlogWriter = Boolean(
     selectedAgent &&
-    (selectedAgent.slug === 'blog-writer' || selectedAgent.allowed_tools.includes('draft_blog_post'))
+      (selectedAgent.slug === 'blog-writer' || selectedAgent.allowed_tools.includes('draft_blog_post'))
   );
 
   const notifySuccess = (msg: string) => {
@@ -587,10 +587,11 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
                   key={agent.id}
                   type="button"
                   onClick={() => setSelectedAgentId(agent.id)}
-                  className={`w-full text-left rounded-2xl p-4 border transition-all cursor-pointer ${isSelected
+                  className={`w-full text-left rounded-2xl p-4 border transition-all cursor-pointer ${
+                    isSelected
                       ? 'bg-[#0F2421] text-white border-[#D4AF37]/60 shadow-lg'
                       : 'bg-white text-[#2B2B2B] border-[#E5E7EB] hover:border-[#D4AF37]/50 shadow-xs'
-                    }`}
+                  }`}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
@@ -678,10 +679,11 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
                       key={t.id}
                       type="button"
                       onClick={() => setActiveTab(t.id)}
-                      className={`inline-flex items-center gap-2 px-4 py-3 border-b-2 transition-colors whitespace-nowrap cursor-pointer ${activeTab === t.id
+                      className={`inline-flex items-center gap-2 px-4 py-3 border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
+                        activeTab === t.id
                           ? 'border-[#E8C868] text-[#E8C868]'
                           : 'border-transparent text-white/65 hover:text-white'
-                        }`}
+                      }`}
                     >
                       <t.icon size={14} />
                       <span>{t.label}</span>
