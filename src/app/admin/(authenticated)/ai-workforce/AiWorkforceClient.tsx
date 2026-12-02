@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeRaw from 'rehype-raw';
+import LinkedInStudioPanel from './LinkedInStudioPanel';
 import {
   Bot,
   Sparkles,
@@ -174,6 +175,11 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
   const isBlogWriter = Boolean(
     selectedAgent &&
       (selectedAgent.slug === 'blog-writer' || selectedAgent.allowed_tools.includes('draft_blog_post'))
+  );
+
+  const isLinkedInAgent = Boolean(
+    selectedAgent &&
+      (selectedAgent.slug === 'linkedin-publisher' || selectedAgent.allowed_tools.includes('draft_linkedin_post'))
   );
 
   const notifySuccess = (msg: string) => {
@@ -669,7 +675,7 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
                 <div className="flex gap-1 overflow-x-auto text-xs font-semibold">
                   {(
                     [
-                      { id: 'studio', label: isBlogWriter ? 'Draft Studio' : 'Task Workspace', icon: Sparkles },
+                      { id: 'studio', label: isBlogWriter ? 'Draft Studio' : isLinkedInAgent ? 'LinkedIn Studio' : 'Task Workspace', icon: Sparkles },
                       { id: 'history', label: `Run History (${runs.length})`, icon: History },
                       { id: 'knowledge', label: `Knowledge Base (${knowledge.length})`, icon: BookOpen },
                       { id: 'authority', label: 'Role, Authority & Budget', icon: Shield },
@@ -1143,6 +1149,19 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
                         </div>
                       ) : null}
                     </>
+                  ) : isLinkedInAgent ? (
+                    <LinkedInStudioPanel
+                      agent={selectedAgent}
+                      activeRun={activeRun}
+                      onRunCreatedOrUpdated={(run) => {
+                        setActiveRun(run);
+                        setRuns((prev) => (prev.some((r) => r.id === run.id) ? prev.map((r) => (r.id === run.id ? run : r)) : [run, ...prev]));
+                        refreshAgents();
+                      }}
+                      onClearActiveRun={() => setActiveRun(null)}
+                      onNotifySuccess={notifySuccess}
+                      onNotifyError={(msg) => setErrorBanner(msg)}
+                    />
                   ) : (
                     /* Generic Virtual Employee Task Runner */
                     <div className="space-y-5">

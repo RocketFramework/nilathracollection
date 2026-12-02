@@ -3,9 +3,12 @@
 import { revalidatePath } from 'next/cache';
 import { AiWorkforceService } from '@/services/ai-workforce.service';
 import { BlogService } from '@/services/blog.service';
+import { LinkedInPublisherService } from '@/services/linkedin-publisher.service';
 import {
   BlogDraftOutputDTO,
   BlogWriterBriefDTO,
+  LinkedInBriefDTO,
+  LinkedInPostDraftDTO,
   SaveAiAgentDTO,
   SaveAiAgentKnowledgeDTO,
 } from '@/dtos/ai-workforce.dto';
@@ -162,5 +165,59 @@ export async function triggerAutonomousBlogRunAction(agentId: string) {
     };
   } catch (e: any) {
     return { success: false, error: e?.message || 'Autonomous trend-sensing run failed.' };
+  }
+}
+
+export async function getLinkedInStatusAction() {
+  try {
+    await AiWorkforceService.assertAdminAccess();
+    return { success: true, status: LinkedInPublisherService.getConnectionStatus() };
+  } catch (e: any) {
+    return { success: false, error: e?.message || 'Failed to check LinkedIn status.' };
+  }
+}
+
+export async function runLinkedInDraftAction(agentId: string, brief: LinkedInBriefDTO) {
+  try {
+    const run = await AiWorkforceService.runLinkedInDraft(agentId, brief);
+    return { success: true, run };
+  } catch (e: any) {
+    return { success: false, error: e?.message || 'Failed to draft LinkedIn post.' };
+  }
+}
+
+export async function reviseLinkedInRunAction(runId: string, feedback: string) {
+  try {
+    const run = await AiWorkforceService.reviseLinkedInRun(runId, feedback);
+    return { success: true, run };
+  } catch (e: any) {
+    return { success: false, error: e?.message || 'Failed to revise LinkedIn post.' };
+  }
+}
+
+export async function publishLinkedInRunAction(runId: string, editedDraft?: LinkedInPostDraftDTO) {
+  try {
+    const result = await AiWorkforceService.approveAndPublishLinkedInRun(runId, editedDraft);
+    return { success: true, run: result.run, postUrn: result.postUrn, channel: result.channel };
+  } catch (e: any) {
+    return { success: false, error: e?.message || 'Failed to publish to LinkedIn Company Page.' };
+  }
+}
+
+export async function triggerAutonomousLinkedInRunAction(agentId: string) {
+  try {
+    const caller = await AiWorkforceService.assertAdminAccess();
+    const result = await AiWorkforceService.runAutonomousLinkedInCycle(agentId, {
+      userId: caller.userId,
+      name: `${caller.displayName} (Manual LinkedIn Auto-Pilot)`,
+    });
+    return {
+      success: true,
+      run: result.run,
+      publishedUrn: result.publishedUrn,
+      publishWarning: result.publishWarning,
+    };
+  } catch (e: any) {
+    return { success: false, error: e?.message || 'Autonomous LinkedIn cycle failed.' };
   }
 }

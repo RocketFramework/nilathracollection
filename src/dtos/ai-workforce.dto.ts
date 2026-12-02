@@ -100,6 +100,34 @@ export interface BlogWriterBriefDTO {
   heroImage?: string;
 }
 
+export interface LinkedInPostDraftDTO {
+  title: string;
+  hook: string;
+  body: string;
+  hashtags: string[];
+  linkUrl?: string;
+  linkTitle?: string;
+  imageUrl?: string;
+  sourceBlogSlug?: string | null;
+  editorNotes?: string;
+  postUrn?: string | null;
+}
+
+export interface LinkedInBriefDTO {
+  topic: string;
+  targetAudience?: string;
+  tone?: string;
+  linkUrl?: string;
+  mustInclude?: string;
+}
+
+export interface LinkedInConnectionStatusDTO {
+  directApiConfigured: boolean;
+  webhookConfigured: boolean;
+  organizationUrn: string | null;
+  mode: 'direct_api' | 'webhook' | 'draft_only';
+}
+
 export interface AiAgentRunMessageDTO {
   role: 'user' | 'assistant';
   content: string;

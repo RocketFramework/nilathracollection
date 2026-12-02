@@ -56,4 +56,6 @@ export const AI_AGENT_AVAILABLE_TOOLS = [
   { id: 'read_existing_blogs', label: 'Read Existing Blog Catalog' },
   { id: 'draft_blog_post', label: 'Draft & Revise Blog Articles' },
   { id: 'publish_blog_post', label: 'Publish Blog Articles (Gated by Authority)' },
+  { id: 'draft_linkedin_post', label: 'Draft & Revise LinkedIn Company Posts' },
+  { id: 'publish_linkedin_post', label: 'Publish to LinkedIn Company Page' },
 ] as const;

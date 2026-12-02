@@ -4,6 +4,7 @@ import { createClient } from '@/utils/supabase/server';
 import { createAdminClient } from '@/utils/supabase/admin';
 import { UserService } from '@/services/user.service';
 import { BlogService } from '@/services/blog.service';
+import { LinkedInPublisherService } from '@/services/linkedin-publisher.service';
 import {
   AI_MODEL_OPTIONS,
   AiAgentAuthorityLevel,
@@ -16,6 +17,8 @@ import {
   AiAgentRunMessageDTO,
   BlogDraftOutputDTO,
   BlogWriterBriefDTO,
+  LinkedInBriefDTO,
+  LinkedInPostDraftDTO,
   SaveAiAgentDTO,
   SaveAiAgentKnowledgeDTO,
 } from '@/dtos/ai-workforce.dto';
@@ -1055,17 +1058,34 @@ export class AiWorkforceService {
       }
 
       try {
-        const res = await this.runAutonomousBlogCycle(a.id, {
-          userId: null,
-          name: 'Autonomous Weekly Cron',
-        });
-        executed += 1;
-        if (res.publishedSlug) publishedSlugs.push(res.publishedSlug);
-        results.push({
-          agentSlug: a.slug,
-          status: res.publishedSlug ? 'published' : 'drafted_for_approval',
-          slug: res.publishedSlug,
-        });
+        const isLinkedInAgent =
+          a.slug === 'linkedin-publisher' ||
+          (Array.isArray(a.allowed_tools) && a.allowed_tools.includes('draft_linkedin_post'));
+
+        if (isLinkedInAgent) {
+          const res = await this.runAutonomousLinkedInCycle(a.id, {
+            userId: null,
+            name: 'Autonomous Weekly Cron',
+          });
+          executed += 1;
+          results.push({
+            agentSlug: a.slug,
+            status: res.publishedUrn ? 'published' : 'drafted_for_approval',
+            slug: res.publishedUrn,
+          });
+        } else {
+          const res = await this.runAutonomousBlogCycle(a.id, {
+            userId: null,
+            name: 'Autonomous Weekly Cron',
+          });
+          executed += 1;
+          if (res.publishedSlug) publishedSlugs.push(res.publishedSlug);
+          results.push({
+            agentSlug: a.slug,
+            status: res.publishedSlug ? 'published' : 'drafted_for_approval',
+            slug: res.publishedSlug,
+          });
+        }
       } catch (err: any) {
         results.push({
           agentSlug: a.slug,
@@ -1076,5 +1096,408 @@ export class AiWorkforceService {
     }
 
     return { executed, skipped, publishedSlugs, results };
+  }
+
+  // ==================== LINKEDIN COMPANY PAGE AGENT ====================
+
+  static async runLinkedInDraft(agentId: string, brief: LinkedInBriefDTO): Promise<AiAgentRunDTO> {
+    const caller = await this.assertAdminAccess();
+    const { agent, knowledgeContext } = await this.loadAgentAndVerifyBudget(agentId);
+
+    if (!brief.topic.trim()) {
+      throw new Error('Please enter a LinkedIn post topic or angle.');
+    }
+
+    const recentPosts = await BlogService.getAllPublishedPosts();
+    const blogCatalog = recentPosts
+      .slice(0, 12)
+      .map((p) => `- "${p.title}" (https://www.nilathra.com/blog/${p.slug})`)
+      .join('\n');
+
+    const systemPrompt = [
+      agent.persona_prompt,
+      '',
+      '## Your Responsibilities',
+      ...(agent.responsibilities || []).map((r) => `- ${r}`),
+      '',
+      '## Knowledge Base',
+      knowledgeContext || '(None)',
+      '',
+      '## Recent Nilathra Journal Articles (reference & link when relevant)',
+      blogCatalog,
+      '',
+      '## Output Contract',
+      'Return ONLY a valid JSON object matching this exact schema:',
+      '{',
+      '  "title": "Short internal title for this LinkedIn post",',
+      '  "hook": "1-2 crisp opening lines that stop the scroll on LinkedIn (no generic clichés)",',
+      '  "body": "Main LinkedIn post body (120-220 words) formatted with short executive paragraphs, blank lines between paragraphs, and a subtle CTA at the end",',
+      '  "hashtags": ["4 to 6 refined hashtags without # or with #"],',
+      '  "linkUrl": "Full https://www.nilathra.com/... URL to attach as the LinkedIn article card",',
+      '  "linkTitle": "Concise title for the LinkedIn link preview card",',
+      '  "imageUrl": "Best matching /images/... path from Nilathra assets",',
+      '  "editorNotes": "1-2 sentences explaining the positioning & hook choice"',
+      '}',
+    ].join('\n');
+
+    const userPrompt = [
+      'Write a polished LinkedIn Company Page post for Nilathra Collection.',
+      `- Topic / Angle: ${brief.topic}`,
+      brief.targetAudience ? `- Target Audience: ${brief.targetAudience}` : '',
+      brief.tone ? `- Tone: ${brief.tone}` : '',
+      brief.linkUrl ? `- Link URL to Feature: ${brief.linkUrl}` : '',
+      brief.mustInclude ? `- Must Include: ${brief.mustInclude}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const llmRes = await this.callLlm({
+      provider: agent.model_provider,
+      modelName: agent.model_name,
+      systemPrompt,
+      userPrompt,
+      expectJson: true,
+    });
+
+    const parsed = extractJsonObject(llmRes.text);
+    const draft: LinkedInPostDraftDTO = {
+      title: String(parsed.title || brief.topic).trim(),
+      hook: String(parsed.hook || '').trim(),
+      body: String(parsed.body || '').trim(),
+      hashtags: Array.isArray(parsed.hashtags)
+        ? parsed.hashtags.map((h: any) => String(h).replace(/^#/, '').trim()).filter(Boolean)
+        : ['SriLankaLuxury', 'UltraLuxuryTravel', 'NilathraCollection'],
+      linkUrl: String(parsed.linkUrl || brief.linkUrl || 'https://www.nilathra.com/blog').trim(),
+      linkTitle: String(parsed.linkTitle || parsed.title || 'Nilathra Collection').trim(),
+      imageUrl: String(parsed.imageUrl || '/images/hero/hatton-tea-estate.webp').trim(),
+      sourceBlogSlug: null,
+      editorNotes: parsed.editorNotes ? String(parsed.editorNotes) : undefined,
+      postUrn: null,
+    };
+
+    const costUsd = estimateCostUsd(agent.model_name, llmRes.promptTokens, llmRes.completionTokens);
+    const nowIso = new Date().toISOString();
+    const db = createAdminClient();
+
+    const { data: runRow, error } = await db
+      .from('ai_agent_runs')
+      .insert({
+        agent_id: agent.id,
+        initiated_by: caller.userId,
+        initiated_by_name: caller.displayName,
+        title: draft.title,
+        brief_json: brief,
+        messages_json: [
+          { role: 'user', content: `LinkedIn Brief: ${brief.topic}`, timestamp: nowIso },
+          { role: 'assistant', content: draft.editorNotes || `Drafted LinkedIn Company Page post "${draft.title}".`, timestamp: nowIso },
+        ],
+        output_json: draft,
+        status: 'awaiting_approval',
+        model_used: `${agent.model_provider}:${agent.model_name}`,
+        prompt_tokens: llmRes.promptTokens,
+        completion_tokens: llmRes.completionTokens,
+        estimated_cost_usd: costUsd,
+      })
+      .select('*')
+      .single();
+
+    if (error) throw new Error(error.message);
+    return { ...runRow, estimated_cost_usd: Number(runRow.estimated_cost_usd || 0) } as AiAgentRunDTO;
+  }
+
+  static async reviseLinkedInRun(runId: string, feedback: string): Promise<AiAgentRunDTO> {
+    await this.assertAdminAccess();
+    if (!feedback.trim()) throw new Error('Please enter revision instructions.');
+
+    const db = createAdminClient();
+    const { data: existingRun, error: runErr } = await db
+      .from('ai_agent_runs')
+      .select('*')
+      .eq('id', runId)
+      .single();
+
+    if (runErr || !existingRun) throw new Error('LinkedIn run not found.');
+
+    const { agent, knowledgeContext } = await this.loadAgentAndVerifyBudget(existingRun.agent_id);
+    const currentDraft = (existingRun.output_json || {}) as LinkedInPostDraftDTO;
+
+    const systemPrompt = [
+      agent.persona_prompt,
+      '',
+      '## Knowledge Base',
+      knowledgeContext || '(None)',
+      '',
+      'Revise the existing LinkedIn Company Page post based on director feedback. Return ONLY the complete updated JSON object (title, hook, body, hashtags, linkUrl, linkTitle, imageUrl, editorNotes).',
+    ].join('\n');
+
+    const userPrompt = [
+      '## Current LinkedIn Draft JSON',
+      JSON.stringify(currentDraft, null, 2),
+      '',
+      '## Revision Feedback',
+      feedback.trim(),
+    ].join('\n');
+
+    const llmRes = await this.callLlm({
+      provider: agent.model_provider,
+      modelName: agent.model_name,
+      systemPrompt,
+      userPrompt,
+      expectJson: true,
+    });
+
+    const parsed = extractJsonObject(llmRes.text);
+    const updatedDraft: LinkedInPostDraftDTO = {
+      title: String(parsed.title || currentDraft.title).trim(),
+      hook: String(parsed.hook || currentDraft.hook || '').trim(),
+      body: String(parsed.body || currentDraft.body || '').trim(),
+      hashtags: Array.isArray(parsed.hashtags)
+        ? parsed.hashtags.map((h: any) => String(h).replace(/^#/, '').trim()).filter(Boolean)
+        : (currentDraft.hashtags || []),
+      linkUrl: String(parsed.linkUrl || currentDraft.linkUrl || '').trim(),
+      linkTitle: String(parsed.linkTitle || currentDraft.linkTitle || '').trim(),
+      imageUrl: String(parsed.imageUrl || currentDraft.imageUrl || '/images/hero/hatton-tea-estate.webp').trim(),
+      sourceBlogSlug: currentDraft.sourceBlogSlug ?? null,
+      editorNotes: parsed.editorNotes ? String(parsed.editorNotes) : 'Updated per your feedback.',
+      postUrn: currentDraft.postUrn ?? null,
+    };
+
+    const addedCost = estimateCostUsd(agent.model_name, llmRes.promptTokens, llmRes.completionTokens);
+    const nowIso = new Date().toISOString();
+    const prevMsgs: AiAgentRunMessageDTO[] = Array.isArray(existingRun.messages_json) ? existingRun.messages_json : [];
+
+    const { data: updatedRow, error: updErr } = await db
+      .from('ai_agent_runs')
+      .update({
+        title: updatedDraft.title,
+        output_json: updatedDraft,
+        messages_json: [
+          ...prevMsgs,
+          { role: 'user', content: feedback.trim(), timestamp: nowIso },
+          { role: 'assistant', content: updatedDraft.editorNotes || 'Revision applied.', timestamp: nowIso },
+        ],
+        prompt_tokens: Number(existingRun.prompt_tokens || 0) + llmRes.promptTokens,
+        completion_tokens: Number(existingRun.completion_tokens || 0) + llmRes.completionTokens,
+        estimated_cost_usd: Number(existingRun.estimated_cost_usd || 0) + addedCost,
+        updated_at: nowIso,
+      })
+      .eq('id', runId)
+      .select('*')
+      .single();
+
+    if (updErr) throw new Error(updErr.message);
+    return { ...updatedRow, estimated_cost_usd: Number(updatedRow.estimated_cost_usd || 0) } as AiAgentRunDTO;
+  }
+
+  static async approveAndPublishLinkedInRun(
+    runId: string,
+    editedDraft?: LinkedInPostDraftDTO
+  ): Promise<{ run: AiAgentRunDTO; postUrn: string; channel: string }> {
+    const caller = await this.assertAdminAccess();
+    const db = createAdminClient();
+
+    const { data: existingRun, error: runErr } = await db
+      .from('ai_agent_runs')
+      .select('*')
+      .eq('id', runId)
+      .single();
+    if (runErr || !existingRun) throw new Error('LinkedIn run not found.');
+
+    const { data: agentRow } = await db
+      .from('ai_agents')
+      .select('id, name, authority_level')
+      .eq('id', existingRun.agent_id)
+      .single();
+
+    if (agentRow?.authority_level === 'draft_only') {
+      throw new Error(
+        `${agentRow.name} is set to "Draft Only". Change authority to "Approve to Execute" or "Autonomous" to publish to LinkedIn.`
+      );
+    }
+
+    const draft = (editedDraft || existingRun.output_json) as LinkedInPostDraftDTO;
+    const pub = await LinkedInPublisherService.publishToCompanyPage(draft);
+    const nowIso = new Date().toISOString();
+
+    const { data: updatedRun, error: updErr } = await db
+      .from('ai_agent_runs')
+      .update({
+        title: draft.title,
+        output_json: { ...draft, postUrn: pub.postUrn },
+        status: 'published',
+        published_entity_id: pub.postUrn,
+        approved_by: caller.userId,
+        approved_at: nowIso,
+        updated_at: nowIso,
+      })
+      .eq('id', runId)
+      .select('*')
+      .single();
+
+    if (updErr) throw new Error(updErr.message);
+    return {
+      run: { ...updatedRun, estimated_cost_usd: Number(updatedRun.estimated_cost_usd || 0) } as AiAgentRunDTO,
+      postUrn: pub.postUrn,
+      channel: pub.channel,
+    };
+  }
+
+  /**
+   * Autonomous periodic LinkedIn Company Page cycle:
+   * Picks the newest un-promoted Nilathra blog article (or a timely luxury trend),
+   * writes an executive LinkedIn post, and publishes to the Nilathra Company Page
+   * automatically if authority_level === 'autonomous' and LinkedIn is connected.
+   */
+  static async runAutonomousLinkedInCycle(
+    agentId: string,
+    triggeredBy?: { userId: string | null; name: string }
+  ): Promise<{ run: AiAgentRunDTO; publishedUrn: string | null; publishWarning?: string }> {
+    const { agent, knowledgeContext } = await this.loadAgentAndVerifyBudget(agentId);
+    const db = createAdminClient();
+
+    const [allPosts, pastRunsRes] = await Promise.all([
+      BlogService.getAllPublishedPosts(),
+      db
+        .from('ai_agent_runs')
+        .select('title, output_json')
+        .eq('agent_id', agentId)
+        .order('created_at', { ascending: false })
+        .limit(20),
+    ]);
+
+    const promotedSlugs = new Set<string>();
+    const recentTitles: string[] = [];
+    (pastRunsRes.data || []).forEach((r: any) => {
+      if (r.title) recentTitles.push(r.title);
+      if (r.output_json?.sourceBlogSlug) promotedSlugs.add(r.output_json.sourceBlogSlug);
+    });
+
+    // Prefer the newest published blog post not yet promoted on LinkedIn
+    const unpromotedBlog = allPosts.find((p) => !promotedSlugs.has(p.slug)) || null;
+    const todayStr = new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+
+    const systemPrompt = [
+      agent.persona_prompt,
+      '',
+      '## Knowledge Base',
+      knowledgeContext || '(None)',
+      '',
+      agent.autopilot_focus_notes ? `## Director Focus\n${agent.autopilot_focus_notes}\n` : '',
+      recentTitles.length > 0 ? `## Recently Posted LinkedIn Topics (DO NOT REPEAT)\n${recentTitles.map((t) => `- ${t}`).join('\n')}\n` : '',
+      '## Output Contract',
+      'Return ONLY a valid JSON object matching: { "title", "hook", "body", "hashtags": [...], "linkUrl", "linkTitle", "imageUrl", "editorNotes" }.',
+    ].join('\n');
+
+    const userPrompt = unpromotedBlog
+      ? [
+          `Today is ${todayStr}. Turn this newly published Nilathra Collection blog article into a high-trust executive LinkedIn Company Page post:`,
+          `- Article Title: ${unpromotedBlog.title}`,
+          `- URL: https://www.nilathra.com/blog/${unpromotedBlog.slug}`,
+          `- Category: ${unpromotedBlog.category}`,
+          `- Excerpt: ${unpromotedBlog.excerpt}`,
+          `- Hero Image: ${unpromotedBlog.image}`,
+          `- Key Content Snippet:\n${unpromotedBlog.content.slice(0, 2200)}`,
+        ].join('\n')
+      : [
+          `Today is ${todayStr}. Write a timely, trend-aware executive LinkedIn Company Page post for Nilathra Collection highlighting Sri Lanka & Maldives ultra-luxury travel for family offices, private travel advisors, and GCC/European travelers.`,
+          `Link to https://www.nilathra.com/custom-plan or https://www.nilathra.com/plans/ultra-vip.`,
+        ].join('\n');
+
+    const llmRes = await this.callLlm({
+      provider: agent.model_provider,
+      modelName: agent.model_name,
+      systemPrompt,
+      userPrompt,
+      expectJson: true,
+    });
+
+    const parsed = extractJsonObject(llmRes.text);
+    const draft: LinkedInPostDraftDTO = {
+      title: String(parsed.title || unpromotedBlog?.title || 'Nilathra Executive Insight').trim(),
+      hook: String(parsed.hook || '').trim(),
+      body: String(parsed.body || '').trim(),
+      hashtags: Array.isArray(parsed.hashtags)
+        ? parsed.hashtags.map((h: any) => String(h).replace(/^#/, '').trim()).filter(Boolean)
+        : ['SriLankaLuxury', 'UltraLuxuryTravel', 'NilathraCollection'],
+      linkUrl: String(
+        parsed.linkUrl ||
+          (unpromotedBlog ? `https://www.nilathra.com/blog/${unpromotedBlog.slug}` : 'https://www.nilathra.com/custom-plan')
+      ).trim(),
+      linkTitle: String(parsed.linkTitle || unpromotedBlog?.title || 'Nilathra Collection').trim(),
+      imageUrl: String(parsed.imageUrl || unpromotedBlog?.image || '/images/hero/hatton-tea-estate.webp').trim(),
+      sourceBlogSlug: unpromotedBlog?.slug || null,
+      editorNotes: parsed.editorNotes ? String(parsed.editorNotes) : (unpromotedBlog ? `Promotes /blog/${unpromotedBlog.slug}` : 'Seasonal thought-leadership post.'),
+      postUrn: null,
+    };
+
+    const costUsd = estimateCostUsd(agent.model_name, llmRes.promptTokens, llmRes.completionTokens);
+    const nowIso = new Date().toISOString();
+    const connStatus = LinkedInPublisherService.getConnectionStatus();
+    const canAutoPost = agent.authority_level === 'autonomous' && connStatus.mode !== 'draft_only';
+
+    let publishedUrn: string | null = null;
+    let publishWarning: string | undefined;
+
+    if (canAutoPost) {
+      try {
+        const pub = await LinkedInPublisherService.publishToCompanyPage(draft);
+        publishedUrn = pub.postUrn;
+        draft.postUrn = pub.postUrn;
+      } catch (pubErr: any) {
+        publishWarning = pubErr?.message || 'LinkedIn publish failed; saved as draft.';
+      }
+    } else if (agent.authority_level === 'autonomous' && connStatus.mode === 'draft_only') {
+      publishWarning = 'LinkedIn Company Page credentials not configured yet — post drafted and ready to copy or publish once connected.';
+    }
+
+    const { data: runRow, error: insErr } = await db
+      .from('ai_agent_runs')
+      .insert({
+        agent_id: agent.id,
+        initiated_by: triggeredBy?.userId ?? null,
+        initiated_by_name: triggeredBy?.name || 'Autonomous Weekly Scheduler',
+        title: draft.title,
+        brief_json: { autonomous: true, sourceBlogSlug: unpromotedBlog?.slug || null },
+        messages_json: [
+          {
+            role: 'user',
+            content: unpromotedBlog
+              ? `[Auto-Pilot] Promote latest blog "${unpromotedBlog.title}" on Nilathra LinkedIn Company Page.`
+              : '[Auto-Pilot] Create seasonal thought-leadership post for Nilathra LinkedIn Company Page.',
+            timestamp: nowIso,
+          },
+          {
+            role: 'assistant',
+            content: publishedUrn
+              ? `Published to Nilathra LinkedIn Company Page (${publishedUrn}).`
+              : publishWarning || `Drafted LinkedIn post "${draft.title}" for review.`,
+            timestamp: nowIso,
+          },
+        ],
+        output_json: draft,
+        status: publishedUrn ? 'published' : 'awaiting_approval',
+        error_message: publishWarning || null,
+        model_used: `${agent.model_provider}:${agent.model_name}`,
+        prompt_tokens: llmRes.promptTokens,
+        completion_tokens: llmRes.completionTokens,
+        estimated_cost_usd: costUsd,
+        published_entity_id: publishedUrn,
+        approved_at: publishedUrn ? nowIso : null,
+      })
+      .select('*')
+      .single();
+
+    if (insErr) throw new Error(insErr.message);
+
+    await db
+      .from('ai_agents')
+      .update({ autopilot_last_run_at: nowIso, updated_at: nowIso })
+      .eq('id', agent.id);
+
+    return {
+      run: { ...runRow, estimated_cost_usd: Number(runRow.estimated_cost_usd || 0) } as AiAgentRunDTO,
+      publishedUrn,
+      publishWarning,
+    };
   }
 }
