@@ -19,12 +19,36 @@ export class LinkedInPublisherService {
     };
   }
 
+  /**
+   * Converts ASCII letters and digits into Unicode Mathematical Sans-Serif Bold
+   * so hooks render bold natively on LinkedIn (which ignores Markdown/HTML).
+   */
+  static toLinkedInBold(text: string): string {
+    const cleaned = text.replace(/\*\*/g, '');
+    let out = '';
+    for (const ch of cleaned) {
+      const code = ch.codePointAt(0)!;
+      if (code >= 65 && code <= 90) {
+        out += String.fromCodePoint(0x1d5d4 + (code - 65)); // A-Z -> 𝗔-𝗭
+      } else if (code >= 97 && code <= 122) {
+        out += String.fromCodePoint(0x1d5ee + (code - 97)); // a-z -> 𝗮-𝘇
+      } else if (code >= 48 && code <= 57) {
+        out += String.fromCodePoint(0x1d7ec + (code - 48)); // 0-9 -> 𝟬-𝟵
+      } else {
+        out += ch;
+      }
+    }
+    return out;
+  }
+
   static buildFullCommentary(draft: LinkedInPostDraftDTO): string {
     const tags = (draft.hashtags || [])
       .map((t) => (t.startsWith('#') ? t : `#${t.replace(/\s+/g, '')}`))
       .join(' ');
 
-    return [draft.hook?.trim(), draft.body?.trim(), tags].filter(Boolean).join('\n\n').trim();
+    const boldHook = draft.hook?.trim() ? this.toLinkedInBold(draft.hook.trim()) : '';
+
+    return [boldHook, draft.body?.trim(), tags].filter(Boolean).join('\n\n').trim();
   }
 
   /**

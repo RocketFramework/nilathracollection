@@ -78,9 +78,22 @@ export default function LinkedInStudioPanel({
     }
   }, [activeRun]);
 
+  const toLinkedInBold = (text: string): string => {
+    const cleaned = text.replace(/\*\*/g, '');
+    let out = '';
+    for (const ch of cleaned) {
+      const code = ch.codePointAt(0)!;
+      if (code >= 65 && code <= 90) out += String.fromCodePoint(0x1d5d4 + (code - 65));
+      else if (code >= 97 && code <= 122) out += String.fromCodePoint(0x1d5ee + (code - 97));
+      else if (code >= 48 && code <= 57) out += String.fromCodePoint(0x1d7ec + (code - 48));
+      else out += ch;
+    }
+    return out;
+  };
+
   const fullPostText = editable
     ? [
-        editable.hook?.trim(),
+        editable.hook?.trim() ? toLinkedInBold(editable.hook.trim()) : '',
         editable.body?.trim(),
         (editable.hashtags || []).map((h) => (h.startsWith('#') ? h : `#${h}`)).join(' '),
       ]
