@@ -51,7 +51,7 @@ const HERO_SCENES = [
         caption: "Private Naturalist-Led Leopard & Elephant Safaris",
     },
     {
-        src: "/images/hero/north-central.webp",
+        src: "/images/hero/north-central-v2.webp",
         code: "07",
         region: "North Central",
         coords: "7.9570° N, 80.7603° E",
