@@ -87,6 +87,7 @@ import {
   Menu,
   Ticket,
   FileSpreadsheet,
+  Lock as LockIcon,
 } from 'lucide-react';
 import { TrackType, BasicStep, PrepareBasicSubStep, FinalStep, TravelStyle, Gender, RequestType, RequestStatus, TRAVEL_STYLES, GENDERS, REQUEST_TYPES, REQUEST_STATUSES, BINDABLE_BLOCK_TYPES, BindableBlockType, ITINERARY_BLOCK_TYPES, ItineraryBlockType, ItineraryBlockTypes, TierSettingDefinitions, RoomSizeName, GUIDE_RATE_KEYS, TravelStyleSettingKeys, Settings, VendorEmailStatus, VENDOR_EMAIL_STATUSES, TOUR_EXPENSE_CATEGORIES, TourExpenseCategory } from '../../types/types';
 import { TourExpenseDTO } from '@/dtos/tour-expense.dto';
@@ -21570,6 +21571,7 @@ ${chauffeurHtml}
                     appSettings={appSettings}
                     isLockedByOther={isLockedByOther}
                     lockOwnerName={lockOwnerName}
+                    hasGeneratedPOs={poBlocks.length > 0 || purchaseOrders.some((po: any) => po.status !== 'Cancelled')}
                     versions={draftVersions}
                     activeVersionId={activeVersionId}
                     onLoadVersion={handleLoadVersion}
@@ -26115,6 +26117,7 @@ interface AIItineraryBuilderProps {
   dayToItinIdMap?: Record<number, string>;
   activityDateMap?: Record<number, string>;
   proposedHotels?: TourProposedHotelDTO[];
+  hasGeneratedPOs?: boolean;
 }
 
 function AIItineraryBuilder({
@@ -26198,7 +26201,8 @@ function AIItineraryBuilder({
   setConciergeSearchQuery,
   dayToItinIdMap = {},
   activityDateMap = {},
-  proposedHotels = []
+  proposedHotels = [],
+  hasGeneratedPOs = false
 }: AIItineraryBuilderProps) {
   const [mounted, setMounted] = useState(false);
   useEffect(() => {
@@ -27542,6 +27546,18 @@ function AIItineraryBuilder({
   };
 
   const handleGenerateItinerary = async () => {
+    if (hasGeneratedPOs) {
+      const password = prompt(
+        "This tour is in the Final Track PO-generated state. Auto-generating the route will overwrite the current itinerary.\n\nEnter admin password to proceed:"
+      );
+      if (password === null) return;
+      const correctPassword = process.env.NEXT_PUBLIC_ADMIN_PASSWORD || 'admin123';
+      if (password !== correctPassword) {
+        alert("Incorrect admin password. Auto-Generate Route aborted.");
+        return;
+      }
+    }
+
     setIsGenerating(true);
     try {
       // 1. Save rules first to ensure DB is in sync
@@ -28514,6 +28530,7 @@ function AIItineraryBuilder({
           <button
             onClick={handleGenerateItinerary}
             disabled={isGenerating || isLockedByOther}
+            title={hasGeneratedPOs ? "Admin password required — Final Track POs have already been generated for this tour" : "Auto-Generate Route"}
             className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-800 to-teal-800 hover:from-emerald-700 hover:to-teal-700 text-white transition-all duration-300 text-xs font-bold uppercase tracking-wider disabled:opacity-40 disabled:cursor-not-allowed disabled:from-neutral-300 disabled:to-neutral-400 shadow-md hover:shadow-lg hover:shadow-emerald-800/10 active:scale-[0.98] shrink-0"
           >
             {isGenerating ? (
@@ -28523,7 +28540,7 @@ function AIItineraryBuilder({
               </>
             ) : (
               <>
-                <BrainCircuit className="w-4 h-4 animate-pulse" />
+                {hasGeneratedPOs ? <LockIcon className="w-3.5 h-3.5 text-amber-300" /> : <BrainCircuit className="w-4 h-4 animate-pulse" />}
                 <span>Auto-Generate Route</span>
               </>
             )}
