@@ -2186,10 +2186,10 @@ function PlannerWizardWorkspace() {
             selectedRooms: updatedSelectedRooms,
             ...(!hasMultiRooms
               ? {
-                  customContractedUnitPrice: unitPrice,
-                  customContractedTotalPrice: totalPrice,
-                  customRateNote: note
-                }
+                customContractedUnitPrice: unitPrice,
+                customContractedTotalPrice: totalPrice,
+                customRateNote: note
+              }
               : {})
           };
         }
@@ -2197,10 +2197,10 @@ function PlannerWizardWorkspace() {
           ...a,
           ...(!hasMultiRooms
             ? {
-                customContractedUnitPrice: isCurrentNight ? unitPrice : a.customContractedUnitPrice,
-                customContractedTotalPrice: isCurrentNight ? totalPrice : a.customContractedTotalPrice,
-                customRateNote: note
-              }
+              customContractedUnitPrice: isCurrentNight ? unitPrice : a.customContractedUnitPrice,
+              customContractedTotalPrice: isCurrentNight ? totalPrice : a.customContractedTotalPrice,
+              customRateNote: note
+            }
             : {})
         };
       })
@@ -2989,7 +2989,7 @@ function PlannerWizardWorkspace() {
         if (res.success && res.version) {
           setActiveVersionId(version.id);
           const rawBlocks = res.version.itinerary_data || [];
-          
+
           // Restore AI Rules snapshot if embedded in draft version
           const aiRulesBlock = rawBlocks.find((b: any) => b.id === '__ai_rules_snapshot__' || b.type === 'AI_RULES_META');
           if (aiRulesBlock && aiRulesBlock.internalNotes) {
@@ -5537,7 +5537,7 @@ function PlannerWizardWorkspace() {
     // Otherwise, match travel block from poBlocks
     const targetProviderId = po.transport_provider_id;
     const travelBlocks = (poBlocks || []).filter((b: any) => b.block_type === 'travel');
-    const matchedBlock = travelBlocks.find((b: any) => 
+    const matchedBlock = travelBlocks.find((b: any) =>
       (po.po_block_id && b.id === po.po_block_id) ||
       (targetProviderId && (b.transport_provider_id === targetProviderId || (b.name?.includes(' | ID: ') && b.name.split(' | ID: ')[1] === targetProviderId)))
     ) || (travelBlocks.length === 1 ? travelBlocks[0] : null);
@@ -7700,10 +7700,10 @@ ${chauffeurHtml}
 <div style="background-color:#F5F3EF; padding: 15px; border-radius: 8px; margin: 15px 0; border: 1px solid #E6E4E0;">
   <strong>Reservation Details:</strong><br />
   ${[
-    `${touristData?.profile?.first_name || ''} ${touristData?.profile?.last_name || ''}`.trim() ? `Guest Name: ${`${touristData?.profile?.first_name || ''} ${touristData?.profile?.last_name || ''}`.trim()}<br />` : '',
-    touristData?.profile?.passport_number ? `Passport Number: ${touristData.profile.passport_number}<br />` : '',
-    touristData?.profile?.email ? `Guest Email: ${touristData.profile.email}<br />` : ''
-  ].join('')}
+          `${touristData?.profile?.first_name || ''} ${touristData?.profile?.last_name || ''}`.trim() ? `Guest Name: ${`${touristData?.profile?.first_name || ''} ${touristData?.profile?.last_name || ''}`.trim()}<br />` : '',
+          touristData?.profile?.passport_number ? `Passport Number: ${touristData.profile.passport_number}<br />` : '',
+          touristData?.profile?.email ? `Guest Email: ${touristData.profile.email}<br />` : ''
+        ].join('')}
   Check-in: ${checkInDateFormatted}<br />
   Check-out: ${checkOutDateFormatted}<br />
   Nights: ${nightsCount}<br /><br />
@@ -8491,11 +8491,11 @@ ${chauffeurHtml}
     const poTransportDays = isTransportPo ? getTransportPoDays(po) : [];
     const agreedLkr: number | null = po.vendor_type === 'driver'
       ? (() => {
-          const rows = Object.values(dailyDriverAssignments || {}).flat().filter((r: any) => r.driver_id === po.driver_id);
-          return (rows.length > 0 && rows.every((r: any) => r.contracted_total_lkr != null))
-            ? rows.reduce((s: number, r: any) => s + Number(r.contracted_total_lkr), 0)
-            : null;
-        })()
+        const rows = Object.values(dailyDriverAssignments || {}).flat().filter((r: any) => r.driver_id === po.driver_id);
+        return (rows.length > 0 && rows.every((r: any) => r.contracted_total_lkr != null))
+          ? rows.reduce((s: number, r: any) => s + Number(r.contracted_total_lkr), 0)
+          : null;
+      })()
       : isTransportPo
         ? ((poTransportDays.length > 0 && poTransportDays.every((d: any) => d.lkr != null))
           ? poTransportDays.reduce((s: number, d: any) => s + Number(d.lkr), 0)
@@ -8503,11 +8503,11 @@ ${chauffeurHtml}
             ? (po.items || []).reduce((s: number, i: any) => s + Number(i.total_price_lkr), 0)
             : null))
         : (() => {
-            const poItemsForLkr: any[] = po.items || [];
-            return (poItemsForLkr.length > 0 && poItemsForLkr.every((i: any) => i.total_price_lkr != null))
-              ? poItemsForLkr.reduce((s: number, i: any) => s + Number(i.total_price_lkr), 0)
-              : null;
-          })();
+          const poItemsForLkr: any[] = po.items || [];
+          return (poItemsForLkr.length > 0 && poItemsForLkr.every((i: any) => i.total_price_lkr != null))
+            ? poItemsForLkr.reduce((s: number, i: any) => s + Number(i.total_price_lkr), 0)
+            : null;
+        })();
     const poAmtLKR = po.currency === 'USD' ? po.total_amount * rate : po.total_amount;
     const discrepancy = agreedLkr !== null
       ? (invoiceAmtLKR - agreedLkr)
@@ -10098,9 +10098,8 @@ ${chauffeurHtml}
       <div className="flex flex-1 overflow-hidden">
 
         {/* Sidebar Step Tracker */}
-        <aside className={`bg-white border-r border-neutral-200 flex flex-col shrink-0 overflow-y-auto transition-all duration-300 ${
-          isSidebarCollapsed ? 'w-16' : 'w-72 lg:w-80'
-        }`}>
+        <aside className={`bg-white border-r border-neutral-200 flex flex-col shrink-0 overflow-y-auto transition-all duration-300 ${isSidebarCollapsed ? 'w-16' : 'w-72 lg:w-80'
+          }`}>
           {/* Active Track Status Indicator */}
           <div className={`border-b border-neutral-100 bg-neutral-50/50 ${isSidebarCollapsed ? 'p-2.5 text-center' : 'p-4 sm:p-5'}`}>
             {!isSidebarCollapsed ? (
@@ -10177,16 +10176,14 @@ ${chauffeurHtml}
                   key={step.id}
                   onClick={() => handleStepClick(idx)}
                   title={`${idx + 1}. ${step.label}${step.description ? `: ${step.description}` : ''}`}
-                  className={`w-full flex items-start gap-3 rounded-xl transition-all text-left group ${
-                    isSidebarCollapsed ? 'p-2 justify-center' : 'p-2.5 sm:p-3'
-                  } ${isActive
+                  className={`w-full flex items-start gap-3 rounded-xl transition-all text-left group ${isSidebarCollapsed ? 'p-2 justify-center' : 'p-2.5 sm:p-3'
+                    } ${isActive
                       ? 'bg-neutral-50 border border-neutral-200 shadow-sm'
                       : 'hover:bg-neutral-50 border border-transparent'
                     }`}
                 >
-                  <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border transition-all ${
-                    isSidebarCollapsed ? '' : 'mt-0.5'
-                  } ${isActive
+                  <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border transition-all ${isSidebarCollapsed ? '' : 'mt-0.5'
+                    } ${isActive
                       ? 'bg-emerald-800 border-emerald-800 text-white shadow-md scale-105'
                       : isPast
                         ? 'bg-emerald-50 border-emerald-100 text-emerald-600'
@@ -10197,8 +10194,7 @@ ${chauffeurHtml}
                   </div>
                   {!isSidebarCollapsed && (
                     <div className="overflow-hidden">
-                      <span className={`text-xs font-bold block transition-colors leading-tight ${
-                        isActive
+                      <span className={`text-xs font-bold block transition-colors leading-tight ${isActive
                           ? 'text-emerald-800'
                           : 'text-neutral-600 group-hover:text-neutral-800'
                         }`}
@@ -10763,11 +10759,10 @@ ${chauffeurHtml}
                             {touristData.team.map((member) => (
                               <div
                                 key={member.id}
-                                className={`border rounded-2xl p-5 bg-white relative group transition-all hover:shadow-sm ${
-                                  editingMemberId === member.id
+                                className={`border rounded-2xl p-5 bg-white relative group transition-all hover:shadow-sm ${editingMemberId === member.id
                                     ? 'border-emerald-600 ring-1 ring-emerald-600/20'
                                     : 'border-neutral-200/70 hover:border-neutral-300'
-                                }`}
+                                  }`}
                               >
                                 <div className="absolute top-4 right-4 flex items-center gap-1">
                                   <button
@@ -10848,10 +10843,10 @@ ${chauffeurHtml}
                         (touristData?.preferences?.travel_route && touristData.preferences.travel_route.length > 0)
                           ? touristData.preferences.travel_route
                           : (touristData?.preferences?.travel_locations || []).map((loc, idx) => ({
-                              stop_order: idx + 1,
-                              location_name: loc,
-                              tour_date: '',
-                            }));
+                            stop_order: idx + 1,
+                            location_name: loc,
+                            tour_date: '',
+                          }));
                       if (routeStops.length === 0) return null;
                       return (
                         <div className="hidden sm:flex lg:col-span-12 bg-emerald-50/70 border border-emerald-200/70 rounded-xl px-3.5 py-2.5 text-xs text-emerald-900 font-medium flex-wrap items-center gap-1.5">
@@ -10975,14 +10970,14 @@ ${chauffeurHtml}
                                       <span
                                         className="inline-flex items-center cursor-help shrink-0"
                                         onMouseEnter={(e) => {
-                                        const rect = e.currentTarget.getBoundingClientRect();
-                                        const x = Math.min(Math.max(rect.left + rect.width / 2, 140), window.innerWidth - 140);
-                                        setHoveredActivityAlert({
-                                          text: `"${act.activity_name}" (${act.category}) is outside the tourist's preferred list of activities.`,
-                                          x,
-                                          y: rect.top - 8,
-                                        });
-                                      }}
+                                          const rect = e.currentTarget.getBoundingClientRect();
+                                          const x = Math.min(Math.max(rect.left + rect.width / 2, 140), window.innerWidth - 140);
+                                          setHoveredActivityAlert({
+                                            text: `"${act.activity_name}" (${act.category}) is outside the tourist's preferred list of activities.`,
+                                            x,
+                                            y: rect.top - 8,
+                                          });
+                                        }}
                                         onMouseLeave={() => setHoveredActivityAlert(null)}
                                       >
                                         <AlertCircle className="w-4 h-4 text-amber-600" />
@@ -11192,74 +11187,72 @@ ${chauffeurHtml}
                             const preferredCats = touristData?.preferences?.activity_preferences || [];
                             const isOutsidePref = preferredCats.length > 0 && !preferredCats.includes(act.category);
                             return (
-                            <div
-                              key={act.id}
-                              className={`flex items-center gap-3 p-3 rounded-2xl border transition-all relative group ${
-                                isOutsidePref
-                                  ? 'border-amber-300 bg-amber-50/30 hover:border-amber-400'
-                                  : 'border-neutral-200/80 bg-white hover:border-neutral-300'
-                              }`}
-                            >
-                              {/* Order Badge */}
-                              <div className={`w-6 h-6 rounded-lg border flex items-center justify-center text-xs font-bold shrink-0 ${
-                                isOutsidePref
-                                  ? 'bg-amber-100 text-amber-800 border-amber-200'
-                                  : 'bg-emerald-50 text-emerald-800 border-emerald-100/50'
-                              }`}>
-                                {index + 1}
-                              </div>
-
-                              {/* Details */}
-                              <div className="flex-1 min-w-0">
-                                <div className="flex items-center gap-1.5">
-                                  <h4 className="text-xs font-bold text-neutral-800 truncate">{act.activity_name}</h4>
-                                  {isOutsidePref && (
-                                    <span
-                                      className="inline-flex items-center cursor-help shrink-0"
-                                      onMouseEnter={(e) => {
-                                        const rect = e.currentTarget.getBoundingClientRect();
-                                        const x = Math.min(Math.max(rect.left + rect.width / 2, 140), window.innerWidth - 140);
-                                        setHoveredActivityAlert({
-                                          text: `"${act.activity_name}" (${act.category}) is outside the tourist's preferred list of activities.`,
-                                          x,
-                                          y: rect.top - 8,
-                                        });
-                                      }}
-                                      onMouseLeave={() => setHoveredActivityAlert(null)}
-                                    >
-                                      <AlertCircle className="w-3.5 h-3.5 text-amber-600" />
-                                    </span>
-                                  )}
+                              <div
+                                key={act.id}
+                                className={`flex items-center gap-3 p-3 rounded-2xl border transition-all relative group ${isOutsidePref
+                                    ? 'border-amber-300 bg-amber-50/30 hover:border-amber-400'
+                                    : 'border-neutral-200/80 bg-white hover:border-neutral-300'
+                                  }`}
+                              >
+                                {/* Order Badge */}
+                                <div className={`w-6 h-6 rounded-lg border flex items-center justify-center text-xs font-bold shrink-0 ${isOutsidePref
+                                    ? 'bg-amber-100 text-amber-800 border-amber-200'
+                                    : 'bg-emerald-50 text-emerald-800 border-emerald-100/50'
+                                  }`}>
+                                  {index + 1}
                                 </div>
-                                <span className="text-[10px] text-neutral-400 block truncate">{act.location_name} &bull; {act.duration_hours}h (+{activityTravelPrepTime}h travel/prep)</span>
-                                <div className="mt-1.5 flex items-center gap-1.5">
-                                  <span className="text-[9px] font-bold uppercase text-neutral-400">Date:</span>
-                                  <input
-                                    type="date"
-                                    min={touristData?.preferences?.arrival_date || undefined}
-                                    value={activityDateMap[act.id] || ''}
-                                    onChange={(e) =>
-                                      setActivityDateMap((prev) => ({
-                                        ...prev,
-                                        [act.id]: e.target.value,
-                                      }))
-                                    }
-                                    className="text-[10px] font-mono font-semibold text-neutral-700 bg-neutral-50 border border-neutral-200 rounded-md px-1.5 py-0.5 focus:outline-none focus:border-emerald-700"
-                                  />
+
+                                {/* Details */}
+                                <div className="flex-1 min-w-0">
+                                  <div className="flex items-center gap-1.5">
+                                    <h4 className="text-xs font-bold text-neutral-800 truncate">{act.activity_name}</h4>
+                                    {isOutsidePref && (
+                                      <span
+                                        className="inline-flex items-center cursor-help shrink-0"
+                                        onMouseEnter={(e) => {
+                                          const rect = e.currentTarget.getBoundingClientRect();
+                                          const x = Math.min(Math.max(rect.left + rect.width / 2, 140), window.innerWidth - 140);
+                                          setHoveredActivityAlert({
+                                            text: `"${act.activity_name}" (${act.category}) is outside the tourist's preferred list of activities.`,
+                                            x,
+                                            y: rect.top - 8,
+                                          });
+                                        }}
+                                        onMouseLeave={() => setHoveredActivityAlert(null)}
+                                      >
+                                        <AlertCircle className="w-3.5 h-3.5 text-amber-600" />
+                                      </span>
+                                    )}
+                                  </div>
+                                  <span className="text-[10px] text-neutral-400 block truncate">{act.location_name} &bull; {act.duration_hours}h (+{activityTravelPrepTime}h travel/prep)</span>
+                                  <div className="mt-1.5 flex items-center gap-1.5">
+                                    <span className="text-[9px] font-bold uppercase text-neutral-400">Date:</span>
+                                    <input
+                                      type="date"
+                                      min={touristData?.preferences?.arrival_date || undefined}
+                                      value={activityDateMap[act.id] || ''}
+                                      onChange={(e) =>
+                                        setActivityDateMap((prev) => ({
+                                          ...prev,
+                                          [act.id]: e.target.value,
+                                        }))
+                                      }
+                                      className="text-[10px] font-mono font-semibold text-neutral-700 bg-neutral-50 border border-neutral-200 rounded-md px-1.5 py-0.5 focus:outline-none focus:border-emerald-700"
+                                    />
+                                  </div>
+                                </div>
+
+                                {/* Controls (Remove) */}
+                                <div className="flex items-center shrink-0">
+                                  <button
+                                    onClick={() => handleRemoveActivity(act.id)}
+                                    className="p-1.5 hover:bg-red-50 rounded-xl text-neutral-400 hover:text-red-600 transition-all"
+                                    title="Remove"
+                                  >
+                                    <Trash2 className="w-4.5 h-4.5" />
+                                  </button>
                                 </div>
                               </div>
-
-                              {/* Controls (Remove) */}
-                              <div className="flex items-center shrink-0">
-                                <button
-                                  onClick={() => handleRemoveActivity(act.id)}
-                                  className="p-1.5 hover:bg-red-50 rounded-xl text-neutral-400 hover:text-red-600 transition-all"
-                                  title="Remove"
-                                >
-                                  <Trash2 className="w-4.5 h-4.5" />
-                                </button>
-                              </div>
-                            </div>
                             );
                           })}
 
@@ -11470,11 +11463,10 @@ ${chauffeurHtml}
                                       <span className="text-[10px] uppercase tracking-wider font-bold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-md">
                                         {item.category}
                                       </span>
-                                      <span className={`text-[10px] uppercase tracking-wider font-bold px-2 py-0.5 rounded-md border ${
-                                        (item.costing_basis || '').toLowerCase().includes('day') || (item.costing_basis || '').toLowerCase().includes('daily')
+                                      <span className={`text-[10px] uppercase tracking-wider font-bold px-2 py-0.5 rounded-md border ${(item.costing_basis || '').toLowerCase().includes('day') || (item.costing_basis || '').toLowerCase().includes('daily')
                                           ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
                                           : 'bg-blue-50 text-blue-700 border-blue-200/50'
-                                      }`}>
+                                        }`}>
                                         {(item.costing_basis || '').toLowerCase().includes('day') || (item.costing_basis || '').toLowerCase().includes('daily')
                                           ? '📅 Daily Recurring'
                                           : `🌐 ${item.costing_basis}`}
@@ -12712,6 +12704,7 @@ ${chauffeurHtml}
                                               }
                                               setGuestExtractInitialStay({
                                                 key: `block-${block.id}`,
+                                                poBlockId: block.id,
                                                 hotelId: hotel?.id,
                                                 hotelName: hotel?.name || firstItinBlock?.hotelName || firstStay?.title || 'Hotel',
                                                 hotelEmail: hotel?.reservation_email || hotel?.sales_email || hotel?.email || '',
@@ -12904,18 +12897,18 @@ ${chauffeurHtml}
                                           : null;
                                         const displayRooms = matchedSelRoomForSpec
                                           ? [{
-                                              category: matchedSelRoomForSpec.roomName || matchedSelRoomForSpec.room_name || singleRoomTypeForSpec || matchedSelRoomForSpec.roomStandard || 'Room',
-                                              mealPlan: matchedSelRoomForSpec.mealPlan || stay.meal_plan || itinBlock?.mealPlan || 'BB',
-                                              qty: Number(stay.quantity || matchedSelRoomForSpec.quantity || 1),
-                                              rate: matchedSelRoomForSpec.pricePerNight != null ? Number(matchedSelRoomForSpec.pricePerNight) : aiCharged.unit
-                                            }]
+                                            category: matchedSelRoomForSpec.roomName || matchedSelRoomForSpec.room_name || singleRoomTypeForSpec || matchedSelRoomForSpec.roomStandard || 'Room',
+                                            mealPlan: matchedSelRoomForSpec.mealPlan || stay.meal_plan || itinBlock?.mealPlan || 'BB',
+                                            qty: Number(stay.quantity || matchedSelRoomForSpec.quantity || 1),
+                                            rate: matchedSelRoomForSpec.pricePerNight != null ? Number(matchedSelRoomForSpec.pricePerNight) : aiCharged.unit
+                                          }]
                                           : (activeTypesForSpec.length > 1 && Array.isArray(selRooms) && selRooms.length > 0)
                                             ? selRooms.map((sr: any) => ({
-                                                category: sr.roomName || sr.room_name || sr.reqId || sr.roomStandard || 'Room',
-                                                mealPlan: sr.mealPlan || stay.meal_plan || itinBlock?.mealPlan || 'BB',
-                                                qty: Number(sr.quantity) || 1,
-                                                rate: sr.pricePerNight != null ? Number(sr.pricePerNight) : aiCharged.unit
-                                              }))
+                                              category: sr.roomName || sr.room_name || sr.reqId || sr.roomStandard || 'Room',
+                                              mealPlan: sr.mealPlan || stay.meal_plan || itinBlock?.mealPlan || 'BB',
+                                              qty: Number(sr.quantity) || 1,
+                                              rate: sr.pricePerNight != null ? Number(sr.pricePerNight) : aiCharged.unit
+                                            }))
                                             : fallbackRooms;
 
                                         return (
@@ -13271,11 +13264,13 @@ ${chauffeurHtml}
                                           <div key={emailId} className="border border-neutral-200 rounded-xl p-3 bg-neutral-50/50 shadow-sm space-y-2">
                                             <div className="flex items-center justify-between gap-2 flex-wrap">
                                               <div className="flex items-center gap-1.5 flex-wrap">
-                                                <span className={`px-2 py-0.5 text-[8px] font-bold rounded-full ${emailLog.logType === 'RFQ'
-                                                  ? 'bg-emerald-50 text-emerald-800 border border-emerald-100'
-                                                  : 'bg-amber-50 text-amber-800 border border-amber-100'
+                                                <span className={`px-2 py-0.5 text-[8px] font-bold rounded-full ${emailLog.vendor_type === 'Guest Details'
+                                                  ? 'bg-sky-50 text-sky-800 border border-sky-200'
+                                                  : emailLog.logType === 'RFQ'
+                                                    ? 'bg-emerald-50 text-emerald-800 border border-emerald-100'
+                                                    : 'bg-amber-50 text-amber-800 border border-amber-100'
                                                   }`}>
-                                                  {emailLog.logType === 'RFQ' ? 'RFQ' : 'RFP / PO'}
+                                                  {emailLog.vendor_type === 'Guest Details' ? 'GUEST DETAILS' : emailLog.logType === 'RFQ' ? 'RFQ' : 'RFP / PO'}
                                                 </span>
                                                 <span className="text-[9px] font-mono text-neutral-400">
                                                   Sent: {new Date(emailLog.sent_at).toLocaleString()}
@@ -13307,13 +13302,12 @@ ${chauffeurHtml}
                                                   const linkedPo = purchaseOrders.find((p: any) => p.id === emailLog.purchase_order_id);
                                                   if (!linkedPo) return null;
                                                   return (
-                                                    <span className={`px-2 py-0.5 text-[8px] font-bold rounded-full border ${
-                                                      linkedPo.status === 'Cancelled'
+                                                    <span className={`px-2 py-0.5 text-[8px] font-bold rounded-full border ${linkedPo.status === 'Cancelled'
                                                         ? 'bg-rose-100 text-rose-800 border-rose-200'
                                                         : linkedPo.status === 'Accepted'
                                                           ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
                                                           : 'bg-amber-100 text-amber-800 border-amber-200'
-                                                    }`}>
+                                                      }`}>
                                                       PO {linkedPo.po_number}: {linkedPo.status}
                                                     </span>
                                                   );
@@ -13343,37 +13337,37 @@ ${chauffeurHtml}
                                                     </button>
                                                   );
                                                 })()}
-                                              <button
-                                                type="button"
-                                                onClick={() => {
-                                                  if (isEmailBodyExpanded) {
-                                                    setExpandedEmailId(null);
-                                                    setEditingRfq(null);
-                                                  } else {
-                                                    setExpandedEmailId(emailId);
-                                                    setEditingRfq(emailLog);
-                                                    setEditRfqStatus((emailLog.status || 'Sent') as any);
-                                                    setEditRfqQuotedPrice(emailLog.quoted_price || 0);
-                                                    setEditRfqNotes(emailLog.notes || '');
-                                                    setEditRfqSelected(!!emailLog.selected_vendor);
-                                                    // Pre-populate PO outcome state for RFP emails
-                                                    if (emailLog.logType === 'RFP' && emailLog.purchase_order_id) {
-                                                      const linkedPo = purchaseOrders.find((p: any) => p.id === emailLog.purchase_order_id);
-                                                      if (linkedPo) {
-                                                        setPoOutcomeStatus(linkedPo.status as POStatus);
-                                                        setPoOutcomePaymentTerms(linkedPo.payment_terms || '');
-                                                        setPoOutcomeInternalNotes(linkedPo.internal_notes || '');
-                                                        setPoOutcomeVendorNotes(linkedPo.vendor_notes || '');
-                                                        setPoOutcomeInformedByName(linkedPo.informed_by_name || '');
-                                                        setPoOutcomeInformedDate(linkedPo.informed_date ? linkedPo.informed_date.split('T')[0] : new Date().toISOString().split('T')[0]);
+                                                <button
+                                                  type="button"
+                                                  onClick={() => {
+                                                    if (isEmailBodyExpanded) {
+                                                      setExpandedEmailId(null);
+                                                      setEditingRfq(null);
+                                                    } else {
+                                                      setExpandedEmailId(emailId);
+                                                      setEditingRfq(emailLog);
+                                                      setEditRfqStatus((emailLog.status || 'Sent') as any);
+                                                      setEditRfqQuotedPrice(emailLog.quoted_price || 0);
+                                                      setEditRfqNotes(emailLog.notes || '');
+                                                      setEditRfqSelected(!!emailLog.selected_vendor);
+                                                      // Pre-populate PO outcome state for RFP emails
+                                                      if (emailLog.logType === 'RFP' && emailLog.purchase_order_id) {
+                                                        const linkedPo = purchaseOrders.find((p: any) => p.id === emailLog.purchase_order_id);
+                                                        if (linkedPo) {
+                                                          setPoOutcomeStatus(linkedPo.status as POStatus);
+                                                          setPoOutcomePaymentTerms(linkedPo.payment_terms || '');
+                                                          setPoOutcomeInternalNotes(linkedPo.internal_notes || '');
+                                                          setPoOutcomeVendorNotes(linkedPo.vendor_notes || '');
+                                                          setPoOutcomeInformedByName(linkedPo.informed_by_name || '');
+                                                          setPoOutcomeInformedDate(linkedPo.informed_date ? linkedPo.informed_date.split('T')[0] : new Date().toISOString().split('T')[0]);
+                                                        }
                                                       }
                                                     }
-                                                  }
-                                                }}
-                                                className="text-[9px] text-emerald-800 font-bold hover:underline"
-                                              >
-                                                {isEmailBodyExpanded ? 'Hide Details' : 'Show Details'}
-                                              </button>
+                                                  }}
+                                                  className="text-[9px] text-emerald-800 font-bold hover:underline"
+                                                >
+                                                  {isEmailBodyExpanded ? 'Hide Details' : 'Show Details'}
+                                                </button>
                                               </div>
                                             </div>
 
@@ -13384,7 +13378,8 @@ ${chauffeurHtml}
 
                                             {isEmailBodyExpanded && (
                                               <div className="mt-3 pt-3 border-t border-neutral-150 space-y-4">
-                                                {/* Edit Form */}
+                                                {/* Edit Form (hidden for Guest Details emails) */}
+                                                {!isGuestDetailsEmail && (
                                                 <div className="bg-white p-4 rounded-xl border border-neutral-200 shadow-sm space-y-3">
                                                   <h6 className="text-[11px] font-bold text-neutral-700 uppercase tracking-wider block">
                                                     Edit Proposal / Bid Details
@@ -13487,6 +13482,7 @@ ${chauffeurHtml}
                                                     </button>
                                                   </div>
                                                 </div>
+                                                )}
 
                                                 {/* PO Outcome Panel — shown for RFP emails when status is Declined, Selected or Confirmed */}
                                                 {emailLog.logType === 'RFP' && emailLog.purchase_order_id && ([
@@ -15320,14 +15316,14 @@ ${chauffeurHtml}
                                       const blockVehicleIds = new Set(blockTransportsForDay.map((t: any) => t.vehicle_id).filter(Boolean));
 
                                       const assignedVehicles = (dailyVehicleAssignments[dayNum] || []).filter((vAss: any) => {
-                                         if (blockVehicleIds.size > 0) return blockVehicleIds.has(vAss.vehicle_id);
-                                         if (blockProviderId) {
-                                           const vObj = masterData.transportVehicles?.find((mv: any) => mv.id === vAss.vehicle_id) || vAss.vehicles || vAss.vehicle;
-                                           const provId = vAss.transport_provider_id || vObj?.transport_provider_id;
-                                           return provId === blockProviderId;
-                                         }
-                                         return false;
-                                       });
+                                        if (blockVehicleIds.size > 0) return blockVehicleIds.has(vAss.vehicle_id);
+                                        if (blockProviderId) {
+                                          const vObj = masterData.transportVehicles?.find((mv: any) => mv.id === vAss.vehicle_id) || vAss.vehicles || vAss.vehicle;
+                                          const provId = vAss.transport_provider_id || vObj?.transport_provider_id;
+                                          return provId === blockProviderId;
+                                        }
+                                        return false;
+                                      });
 
                                       // Pull saved KM distance from tour_itinerary_vehicles table (assignedVehicles)
                                       const vehicleSavedKm = assignedVehicles.reduce(
@@ -16271,11 +16267,13 @@ ${chauffeurHtml}
                                           <div key={emailId} className="border border-neutral-200 rounded-xl p-3 bg-neutral-50/50 shadow-sm space-y-2">
                                             <div className="flex items-center justify-between gap-2 flex-wrap">
                                               <div className="flex items-center gap-1.5 flex-wrap">
-                                                <span className={`px-2 py-0.5 text-[8px] font-bold rounded-full ${emailLog.logType === 'RFQ'
-                                                  ? 'bg-emerald-50 text-emerald-800 border border-emerald-100'
-                                                  : 'bg-amber-50 text-amber-800 border border-amber-100'
+                                                <span className={`px-2 py-0.5 text-[8px] font-bold rounded-full ${emailLog.vendor_type === 'Guest Details'
+                                                  ? 'bg-sky-50 text-sky-800 border border-sky-200'
+                                                  : emailLog.logType === 'RFQ'
+                                                    ? 'bg-emerald-50 text-emerald-800 border border-emerald-100'
+                                                    : 'bg-amber-50 text-amber-800 border border-amber-100'
                                                   }`}>
-                                                  {emailLog.logType === 'RFQ' ? 'RFQ' : 'RFP / PO'}
+                                                  {emailLog.vendor_type === 'Guest Details' ? 'GUEST DETAILS' : emailLog.logType === 'RFQ' ? 'RFQ' : 'RFP / PO'}
                                                 </span>
                                                 <span className="text-[9px] font-mono text-neutral-400">
                                                   Sent: {new Date(emailLog.sent_at).toLocaleString()}
@@ -16344,7 +16342,8 @@ ${chauffeurHtml}
 
                                             {isEmailBodyExpanded && (
                                               <div className="mt-3 pt-3 border-t border-neutral-150 space-y-4">
-                                                {/* Edit Form */}
+                                                {/* Edit Form (hidden for Guest Details emails) */}
+                                                {!isGuestDetailsEmail && (
                                                 <div className="bg-white p-4 rounded-xl border border-neutral-200 shadow-sm space-y-3">
                                                   <h6 className="text-[11px] font-bold text-neutral-700 uppercase tracking-wider block">
                                                     Edit Proposal / Bid Details
@@ -16447,6 +16446,7 @@ ${chauffeurHtml}
                                                     </button>
                                                   </div>
                                                 </div>
+                                                )}
 
                                                 {/* PO Outcome Panel — shown for RFP emails when status is Declined, Selected or Confirmed */}
                                                 {emailLog.logType === 'RFP' && emailLog.purchase_order_id && ([
@@ -17122,7 +17122,8 @@ ${chauffeurHtml}
 
                                             {isEmailBodyExpanded && (
                                               <div className="mt-3 pt-3 border-t border-neutral-150 space-y-4">
-                                                {/* Edit Form */}
+                                                {/* Edit Form (hidden for Guest Details emails) */}
+                                                {!isGuestDetailsEmail && (
                                                 <div className="bg-white p-4 rounded-xl border border-neutral-200 shadow-sm space-y-3">
                                                   <h6 className="text-[11px] font-bold text-neutral-700 uppercase tracking-wider block">
                                                     Edit Proposal / Bid Details
@@ -17225,6 +17226,7 @@ ${chauffeurHtml}
                                                     </button>
                                                   </div>
                                                 </div>
+                                                )}
 
                                                 {/* PO Outcome Panel — shown for RFP emails when status is Declined, Selected or Confirmed */}
                                                 {emailLog.logType === 'RFP' && emailLog.purchase_order_id && ([
@@ -17733,9 +17735,9 @@ ${chauffeurHtml}
                                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-emerald-300 bg-emerald-200 -mx-6 -mt-6 px-6 pt-5 pb-4 rounded-tr-3xl">
                                   <div>
                                     <div className="flex items-center gap-2">
-                                       <span className="text-sm font-bold text-neutral-855 font-mono">{po.po_number}</span>
-                                       <span className="text-sm font-semibold text-neutral-600">({po.vendor_name})</span>
-                                       <span className="px-2 py-0.5 text-[9px] font-bold rounded-full bg-emerald-800 text-white uppercase tracking-wider">{({ hotel: 'Hotel', transport: 'Transport', driver: 'Driver', vendor: 'Activity', restaurant: 'Restaurant', guide: 'Guide' } as Record<string, string>)[po.vendor_type] || po.vendor_type}</span>
+                                      <span className="text-sm font-bold text-neutral-855 font-mono">{po.po_number}</span>
+                                      <span className="text-sm font-semibold text-neutral-600">({po.vendor_name})</span>
+                                      <span className="px-2 py-0.5 text-[9px] font-bold rounded-full bg-emerald-800 text-white uppercase tracking-wider">{({ hotel: 'Hotel', transport: 'Transport', driver: 'Driver', vendor: 'Activity', restaurant: 'Restaurant', guide: 'Guide' } as Record<string, string>)[po.vendor_type] || po.vendor_type}</span>
                                       <span className={`px-2 py-0.5 text-[9px] font-bold rounded-full ${po.status === 'Completed' ? 'bg-green-105 text-green-800' :
                                         po.status === 'Sent' ? 'bg-blue-105 text-blue-800' :
                                           po.status === 'Accepted' ? 'bg-emerald-105 text-emerald-800' :
@@ -18864,13 +18866,12 @@ ${chauffeurHtml}
                                               <div>
                                                 <div className="flex flex-wrap items-center gap-2">
                                                   <span className="text-xs font-bold text-neutral-805">#{inv.invoice_number}</span>
-                                                  <span className={`px-2 py-0.5 text-[9px] font-bold rounded-full border ${
-                                                    inv.invoice_type === 'Pro Forma'
+                                                  <span className={`px-2 py-0.5 text-[9px] font-bold rounded-full border ${inv.invoice_type === 'Pro Forma'
                                                       ? 'bg-violet-50 border-violet-200 text-violet-800'
                                                       : inv.invoice_type === 'Signed Voucher'
                                                         ? 'bg-amber-50 border-amber-200 text-amber-800'
                                                         : 'bg-neutral-100 border-neutral-200 text-neutral-700'
-                                                  }`}>
+                                                    }`}>
                                                     {inv.invoice_type === 'Pro Forma' ? 'Pro Forma' : inv.invoice_type === 'Signed Voucher' ? 'Signed Voucher' : 'Final'}
                                                   </span>
                                                   {inv.invoice_type === 'Pro Forma' && (
@@ -20561,14 +20562,14 @@ ${chauffeurHtml}
                                               const durationDays = touristData?.preferences?.duration_days ?? 5;
 
                                               const selectedConciergesSum = Array.from(selectedTourConcierges.values()).filter(v => v.selected).reduce((sum, c) => {
-                                                 const costObj = availableConciergeCostItems.find(item => item.id === c.concierge_cost_item_id);
-                                                 const cost = Number(c.charged_cost || 0);
-                                                 const qty = Number(c.quantity || 1);
-                                                 const lineCost = cost * qty;
-                                                 const cb = (costObj?.costing_basis || '').toLowerCase();
-                                                 const isDaily = cb.includes('day') || cb.includes('daily');
-                                                 return sum + (isDaily && !c.tour_itinerary_id ? lineCost * durationDays : lineCost);
-                                               }, 0);
+                                                const costObj = availableConciergeCostItems.find(item => item.id === c.concierge_cost_item_id);
+                                                const cost = Number(c.charged_cost || 0);
+                                                const qty = Number(c.quantity || 1);
+                                                const lineCost = cost * qty;
+                                                const cb = (costObj?.costing_basis || '').toLowerCase();
+                                                const isDaily = cb.includes('day') || cb.includes('daily');
+                                                return sum + (isDaily && !c.tour_itinerary_id ? lineCost * durationDays : lineCost);
+                                              }, 0);
                                               const conciergeTotal = selectedTourConcierges.size > 0 && Array.from(selectedTourConcierges.values()).some(v => v.selected) ? selectedConciergesSum : (pax * conciergeCostPerHead * durationDays);
                                               const agencyFeePart = Math.max(0, item.amount - conciergeTotal);
 
@@ -20906,151 +20907,151 @@ ${chauffeurHtml}
                 ) : track === 'final' && canAccessFinanceSteps && currentStep.id === 'profit-loss' ? (
                   <div className="bg-white rounded-2xl sm:rounded-3xl p-4 sm:p-6 lg:p-8 border border-neutral-200 shadow-md animate-in fade-in slide-in-from-bottom-3 duration-300 space-y-8">
                     {/* Step Header */}
-                      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-neutral-100 pb-6">
-                        <div>
-                          <div className="flex flex-wrap items-center gap-3">
-                            <h3 className="text-2xl font-serif font-bold text-neutral-800 flex items-center gap-2">
-                              <TrendingUp className="w-6 h-6 text-emerald-800" />
-                              Profit & Loss Analysis
-                            </h3>
-                            <span className="inline-flex items-center gap-1.5 bg-emerald-50 text-emerald-900 border border-emerald-200 px-3 py-1 rounded-xl text-xs font-bold font-mono shadow-2xs">
-                              <Coins className="w-3.5 h-3.5 text-emerald-700" />
-                              1 USD = LKR {plRate.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                              <span className="text-[10px] text-emerald-700 font-normal ml-0.5">({tourLockedBuyingRate ? 'Tour Locked Bank Buying Rate' : 'Sri Lanka Bank TT Buying Rate'})</span>
-                            </span>
-                          </div>
-                          <p className="text-xs text-neutral-400 mt-1">
-                            Auditing actual revenue, vendor expenses, invoice differences, and transaction payslips. All USD figures converted using official Sri Lanka Bank USD TT buying rate.
-                          </p>
+                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-neutral-100 pb-6">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-3">
+                          <h3 className="text-2xl font-serif font-bold text-neutral-800 flex items-center gap-2">
+                            <TrendingUp className="w-6 h-6 text-emerald-800" />
+                            Profit & Loss Analysis
+                          </h3>
+                          <span className="inline-flex items-center gap-1.5 bg-emerald-50 text-emerald-900 border border-emerald-200 px-3 py-1 rounded-xl text-xs font-bold font-mono shadow-2xs">
+                            <Coins className="w-3.5 h-3.5 text-emerald-700" />
+                            1 USD = LKR {plRate.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            <span className="text-[10px] text-emerald-700 font-normal ml-0.5">({tourLockedBuyingRate ? 'Tour Locked Bank Buying Rate' : 'Sri Lanka Bank TT Buying Rate'})</span>
+                          </span>
                         </div>
-                        <div className="flex items-center gap-3">
-                          <label className="flex items-center gap-2 text-xs font-bold text-neutral-600 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={profitLossShowOnlyDiscrepancies}
-                              onChange={(e) => setProfitLossShowOnlyDiscrepancies(e.target.checked)}
-                              className="w-4 h-4 rounded text-emerald-800 focus:ring-emerald-800 border-neutral-350 cursor-pointer"
-                            />
-                            <span>Show Only Discrepancies / Delayed Invoices</span>
-                          </label>
+                        <p className="text-xs text-neutral-400 mt-1">
+                          Auditing actual revenue, vendor expenses, invoice differences, and transaction payslips. All USD figures converted using official Sri Lanka Bank USD TT buying rate.
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <label className="flex items-center gap-2 text-xs font-bold text-neutral-600 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={profitLossShowOnlyDiscrepancies}
+                            onChange={(e) => setProfitLossShowOnlyDiscrepancies(e.target.checked)}
+                            className="w-4 h-4 rounded text-emerald-800 focus:ring-emerald-800 border-neutral-350 cursor-pointer"
+                          />
+                          <span>Show Only Discrepancies / Delayed Invoices</span>
+                        </label>
+                      </div>
+                    </div>
+
+                    {/* Top Summary Cards */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 w-full">
+                      {/* Guest Revenue */}
+                      <div className="bg-emerald-50/20 border border-emerald-100 rounded-2xl p-5 shadow-sm space-y-3">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] uppercase font-bold tracking-wider text-emerald-800">Guest Revenue</span>
+                          <CircleDollarSign className="w-4 h-4 text-emerald-700" />
+                        </div>
+                        <div className="space-y-1">
+                          <span className="text-xs text-neutral-400 block">Actual Invoiced</span>
+                          <span className="text-2xl font-extrabold text-neutral-800 font-mono block">
+                            ${profitLossReport.plSummary.totalCustomerInvoiced.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          </span>
+                          <span className="text-xs text-emerald-800 font-bold font-mono block">
+                            ≈ {formatLkr(profitLossReport.plSummary.totalCustomerInvoiced)}
+                          </span>
+                        </div>
+                        <div className="text-[10px] text-neutral-500 space-y-1.5 border-t border-emerald-100/50 pt-2 flex flex-col font-mono">
+                          <div className="flex flex-col">
+                            <div className="flex justify-between">
+                              <span>Contracted Total:</span>
+                              <span className="font-bold">${profitLossReport.plSummary.totalSupplierAgreed.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                            </div>
+                            <span className="text-[9px] text-neutral-450 text-right">≈ {formatLkr(profitLossReport.plSummary.totalSupplierAgreed)}</span>
+                          </div>
+                          <div className="flex flex-col">
+                            <div className="flex justify-between">
+                              <span>Charged Total:</span>
+                              <span className="font-bold">${profitLossReport.plSummary.totalCustomerAgreed.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                            </div>
+                            <span className="text-[9px] text-neutral-450 text-right">≈ {formatLkr(profitLossReport.plSummary.totalCustomerAgreed)}</span>
+                          </div>
+                          <div className="flex flex-col">
+                            <div className="flex justify-between">
+                              <span>Actual Payments:</span>
+                              <span className="font-bold text-emerald-700">${profitLossReport.plSummary.totalCustomerPaid.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                            </div>
+                            <span className="text-[9px] text-emerald-700/80 font-bold text-right">≈ LKR {profitLossReport.plSummary.totalCustomerPaidLkr.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                          </div>
                         </div>
                       </div>
 
-                      {/* Top Summary Cards */}
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 w-full">
-                        {/* Guest Revenue */}
-                        <div className="bg-emerald-50/20 border border-emerald-100 rounded-2xl p-5 shadow-sm space-y-3">
-                          <div className="flex items-center justify-between">
-                            <span className="text-[10px] uppercase font-bold tracking-wider text-emerald-800">Guest Revenue</span>
-                            <CircleDollarSign className="w-4 h-4 text-emerald-700" />
-                          </div>
-                          <div className="space-y-1">
-                            <span className="text-xs text-neutral-400 block">Actual Invoiced</span>
-                            <span className="text-2xl font-extrabold text-neutral-800 font-mono block">
-                              ${profitLossReport.plSummary.totalCustomerInvoiced.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                            </span>
-                            <span className="text-xs text-emerald-800 font-bold font-mono block">
-                              ≈ {formatLkr(profitLossReport.plSummary.totalCustomerInvoiced)}
-                            </span>
-                          </div>
-                          <div className="text-[10px] text-neutral-500 space-y-1.5 border-t border-emerald-100/50 pt-2 flex flex-col font-mono">
-                            <div className="flex flex-col">
-                              <div className="flex justify-between">
-                                <span>Contracted Total:</span>
-                                <span className="font-bold">${profitLossReport.plSummary.totalSupplierAgreed.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                              </div>
-                              <span className="text-[9px] text-neutral-450 text-right">≈ {formatLkr(profitLossReport.plSummary.totalSupplierAgreed)}</span>
-                            </div>
-                            <div className="flex flex-col">
-                              <div className="flex justify-between">
-                                <span>Charged Total:</span>
-                                <span className="font-bold">${profitLossReport.plSummary.totalCustomerAgreed.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                              </div>
-                              <span className="text-[9px] text-neutral-450 text-right">≈ {formatLkr(profitLossReport.plSummary.totalCustomerAgreed)}</span>
-                            </div>
-                            <div className="flex flex-col">
-                              <div className="flex justify-between">
-                                <span>Actual Payments:</span>
-                                <span className="font-bold text-emerald-700">${profitLossReport.plSummary.totalCustomerPaid.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                              </div>
-                              <span className="text-[9px] text-emerald-700/80 font-bold text-right">≈ LKR {profitLossReport.plSummary.totalCustomerPaidLkr.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                            </div>
-                          </div>
+                      {/* Supplier Procurement */}
+                      <div className="bg-amber-50/15 border border-amber-100 rounded-2xl p-5 shadow-sm space-y-3">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] uppercase font-bold tracking-wider text-amber-800">Supplier Expenses</span>
+                          <Receipt className="w-4 h-4 text-amber-700" />
                         </div>
-
-                        {/* Supplier Procurement */}
-                        <div className="bg-amber-50/15 border border-amber-100 rounded-2xl p-5 shadow-sm space-y-3">
-                          <div className="flex items-center justify-between">
-                            <span className="text-[10px] uppercase font-bold tracking-wider text-amber-800">Supplier Expenses</span>
-                            <Receipt className="w-4 h-4 text-amber-700" />
-                          </div>
-                          <div className="space-y-1">
-                            <span className="text-xs text-neutral-400 block">Actual Invoiced</span>
-                            <span className="text-2xl font-extrabold text-neutral-800 font-mono block">
-                              ${profitLossReport.plSummary.totalSupplierInvoiced.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                            </span>
-                            <span className="text-xs text-amber-800 font-bold font-mono block">
-                              ≈ {formatLkr(profitLossReport.plSummary.totalSupplierInvoiced)}
-                            </span>
-                          </div>
-                          <div className="text-[10px] text-neutral-500 space-y-1.5 border-t border-amber-100/50 pt-2 flex flex-col font-mono">
-                            <div className="flex flex-col">
-                              <div className="flex justify-between">
-                                <span>Agreed Cost:</span>
-                                <span className="font-bold">${profitLossReport.plSummary.totalSupplierAgreed.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
-                              </div>
-                              <span className="text-[9px] text-neutral-450 text-right">≈ {formatLkr(profitLossReport.plSummary.totalSupplierAgreed)}</span>
-                            </div>
-                            <div className="flex flex-col">
-                              <div className="flex justify-between">
-                                <span>Actual Disbursements:</span>
-                                <span className="font-bold text-amber-700">${profitLossReport.plSummary.totalSupplierPaid.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
-                              </div>
-                              <span className="text-[9px] text-amber-700/80 font-bold text-right">≈ LKR {profitLossReport.plSummary.totalSupplierPaidLkr.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                            </div>
-                            <div className="flex flex-col">
-                              <div className="flex justify-between">
-                                <span>Misc. Expenses:</span>
-                                <span className="font-bold text-amber-700">${profitLossReport.plSummary.totalMiscExpenses.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
-                              </div>
-                              <span className="text-[9px] text-amber-700/80 font-bold text-right">≈ {formatLkr(profitLossReport.plSummary.totalMiscExpenses)}</span>
-                            </div>
-                          </div>
+                        <div className="space-y-1">
+                          <span className="text-xs text-neutral-400 block">Actual Invoiced</span>
+                          <span className="text-2xl font-extrabold text-neutral-800 font-mono block">
+                            ${profitLossReport.plSummary.totalSupplierInvoiced.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          </span>
+                          <span className="text-xs text-amber-800 font-bold font-mono block">
+                            ≈ {formatLkr(profitLossReport.plSummary.totalSupplierInvoiced)}
+                          </span>
                         </div>
-
-                        {/* Net Margins */}
-                        <div className="bg-blue-50/15 border border-blue-100 rounded-2xl p-5 shadow-sm space-y-3">
-                          <div className="flex items-center justify-between">
-                            <span className="text-[10px] uppercase font-bold tracking-wider text-blue-800">Net Profit</span>
-                            <TrendingUp className="w-4 h-4 text-blue-700" />
-                          </div>
-                          <div className="space-y-1">
-                            <span className="text-xs text-neutral-400 block">Actual Net Profit</span>
-                            <span className={`text-2xl font-extrabold font-mono block ${profitLossReport.plSummary.netActualProfit >= 0 ? 'text-green-700' : 'text-red-750'}`}>
-                              ${profitLossReport.plSummary.netActualProfit.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                            </span>
-                            <span className={`text-xs font-bold font-mono block ${profitLossReport.plSummary.netActualProfit >= 0 ? 'text-green-800' : 'text-red-700'}`}>
-                              ≈ {formatLkr(profitLossReport.plSummary.netActualProfit)}
-                            </span>
-                          </div>
-                          <div className="text-[10px] text-neutral-500 space-y-1.5 border-t border-blue-100/50 pt-2 flex flex-col font-mono">
-                            <div className="flex flex-col">
-                              <div className="flex justify-between">
-                                <span>Agreed Net Profit:</span>
-                                <span className="font-bold">${profitLossReport.plSummary.netAgreedProfit.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
-                              </div>
-                              <span className="text-[9px] text-neutral-450 text-right">≈ {formatLkr(profitLossReport.plSummary.netAgreedProfit)}</span>
-                            </div>
+                        <div className="text-[10px] text-neutral-500 space-y-1.5 border-t border-amber-100/50 pt-2 flex flex-col font-mono">
+                          <div className="flex flex-col">
                             <div className="flex justify-between">
-                              <span>Yield Rate (Actual):</span>
-                              <span className="font-bold text-blue-700">
-                                {profitLossReport.plSummary.totalCustomerPaid > 0
-                                  ? ((profitLossReport.plSummary.netActualProfit / profitLossReport.plSummary.totalCustomerPaid) * 100).toFixed(1) + '%'
-                                  : '0.0%'}
-                              </span>
+                              <span>Agreed Cost:</span>
+                              <span className="font-bold">${profitLossReport.plSummary.totalSupplierAgreed.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
                             </div>
+                            <span className="text-[9px] text-neutral-450 text-right">≈ {formatLkr(profitLossReport.plSummary.totalSupplierAgreed)}</span>
+                          </div>
+                          <div className="flex flex-col">
+                            <div className="flex justify-between">
+                              <span>Actual Disbursements:</span>
+                              <span className="font-bold text-amber-700">${profitLossReport.plSummary.totalSupplierPaid.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                            </div>
+                            <span className="text-[9px] text-amber-700/80 font-bold text-right">≈ LKR {profitLossReport.plSummary.totalSupplierPaidLkr.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                          </div>
+                          <div className="flex flex-col">
+                            <div className="flex justify-between">
+                              <span>Misc. Expenses:</span>
+                              <span className="font-bold text-amber-700">${profitLossReport.plSummary.totalMiscExpenses.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                            </div>
+                            <span className="text-[9px] text-amber-700/80 font-bold text-right">≈ {formatLkr(profitLossReport.plSummary.totalMiscExpenses)}</span>
                           </div>
                         </div>
+                      </div>
+
+                      {/* Net Margins */}
+                      <div className="bg-blue-50/15 border border-blue-100 rounded-2xl p-5 shadow-sm space-y-3">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] uppercase font-bold tracking-wider text-blue-800">Net Profit</span>
+                          <TrendingUp className="w-4 h-4 text-blue-700" />
+                        </div>
+                        <div className="space-y-1">
+                          <span className="text-xs text-neutral-400 block">Actual Net Profit</span>
+                          <span className={`text-2xl font-extrabold font-mono block ${profitLossReport.plSummary.netActualProfit >= 0 ? 'text-green-700' : 'text-red-750'}`}>
+                            ${profitLossReport.plSummary.netActualProfit.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          </span>
+                          <span className={`text-xs font-bold font-mono block ${profitLossReport.plSummary.netActualProfit >= 0 ? 'text-green-800' : 'text-red-700'}`}>
+                            ≈ {formatLkr(profitLossReport.plSummary.netActualProfit)}
+                          </span>
+                        </div>
+                        <div className="text-[10px] text-neutral-500 space-y-1.5 border-t border-blue-100/50 pt-2 flex flex-col font-mono">
+                          <div className="flex flex-col">
+                            <div className="flex justify-between">
+                              <span>Agreed Net Profit:</span>
+                              <span className="font-bold">${profitLossReport.plSummary.netAgreedProfit.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                            </div>
+                            <span className="text-[9px] text-neutral-450 text-right">≈ {formatLkr(profitLossReport.plSummary.netAgreedProfit)}</span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span>Yield Rate (Actual):</span>
+                            <span className="font-bold text-blue-700">
+                              {profitLossReport.plSummary.totalCustomerPaid > 0
+                                ? ((profitLossReport.plSummary.netActualProfit / profitLossReport.plSummary.totalCustomerPaid) * 100).toFixed(1) + '%'
+                                : '0.0%'}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
 
                       {/* Audit Status */}
                       {(() => {
@@ -22513,14 +22514,14 @@ ${chauffeurHtml}
                                                               });
                                                               return activeBlock
                                                                 ? propagateHotelNameWithinDay(
-                                                                    updatedTarget,
-                                                                    activeBlock.dayNumber,
-                                                                    activeAssignment.blockId,
-                                                                    roomOldHotelId,
-                                                                    roomOldHotelNames,
-                                                                    h.id,
-                                                                    h.name
-                                                                  )
+                                                                  updatedTarget,
+                                                                  activeBlock.dayNumber,
+                                                                  activeAssignment.blockId,
+                                                                  roomOldHotelId,
+                                                                  roomOldHotelNames,
+                                                                  h.id,
+                                                                  h.name
+                                                                )
                                                                 : updatedTarget;
                                                             });
 
@@ -26009,8 +26010,20 @@ ${chauffeurHtml}
         itinerary={itinerary}
         masterHotels={masterData.hotels || []}
         accommodations={tripData?.accommodations}
+        poBlocks={poBlocks}
         initialStay={guestExtractInitialStay}
         tourId={tourId}
+        onEmailSent={async () => {
+          if (!tourId) return;
+          try {
+            const res = await getRfqEmailsForTourAction(tourId);
+            if (res.success && res.emails) {
+              setRfqEmails(res.emails as TourRfqEmail[]);
+            }
+          } catch (err) {
+            console.error('Failed to refresh RFQ email history after guest details email:', err);
+          }
+        }}
       />
     </div>
   );
@@ -27084,8 +27097,8 @@ function AIItineraryBuilder({
           const actText =
             dayActs.length > 0
               ? dayActs
-                  .map((a) => `${a.activity_name}${a.duration_hours ? ` (${a.duration_hours}h)` : ''}`)
-                  .join('; ')
+                .map((a) => `${a.activity_name}${a.duration_hours ? ` (${a.duration_hours}h)` : ''}`)
+                .join('; ')
               : 'None planned';
 
           const hotelText = primaryProposal
@@ -27346,7 +27359,7 @@ function AIItineraryBuilder({
 
     const meals = dayMealBlocks.reduce((sum, b) => {
       const da = (dbActivities || []).find((a: any) => a.id === b.id || a.itinerary_id === b.id || a.title === b.name);
-      
+
       // Every priced meal counts (consistent with the invoice calculation), whether or not a
       // restaurant/hotel is linked.
 
@@ -28963,8 +28976,8 @@ function AIItineraryBuilder({
                     <div className="flex flex-wrap gap-1 mt-1">
                       {(dailyVehicleAssignments[activeDay] || []).map((ass, i) => {
                         const vObj = masterData.transportVehicles?.find((v: any) => v.id === ass.vehicle_id);
-                        const name = vObj 
-                          ? [vObj.make_and_model || [vObj.make, vObj.model].filter(Boolean).join(' '), vObj.vehicle_number ? `(${vObj.vehicle_number})` : ''].filter(Boolean).join(' ') 
+                        const name = vObj
+                          ? [vObj.make_and_model || [vObj.make, vObj.model].filter(Boolean).join(' '), vObj.vehicle_number ? `(${vObj.vehicle_number})` : ''].filter(Boolean).join(' ')
                           : 'Vehicle';
                         return (
                           <span key={i} className="inline-block bg-white border border-neutral-200 text-neutral-800 px-2 py-0.5 rounded-md font-medium shadow-2xs">
@@ -28990,448 +29003,76 @@ function AIItineraryBuilder({
           </div>
         </div>
 
-      {/* 1. Drivers Modal */}
-      {allocationModal === 'drivers' && mounted && createPortal((
-        <div className="fixed inset-0 bg-neutral-900/60 backdrop-blur-xs flex items-center justify-center z-[99999] p-4">
-          <div className="bg-white rounded-3xl border border-neutral-250 shadow-2xl w-full max-w-4xl max-h-[85vh] overflow-hidden flex flex-col animate-in fade-in zoom-in duration-200">
-            {/* Modal Header */}
-            <div className="px-6 py-4.5 border-b border-neutral-100 flex items-center justify-between bg-neutral-50/50">
-              <div>
-                <h3 className="text-sm font-black text-neutral-800 uppercase tracking-wider">Manage Chauffeurs / Drivers - Day {activeDay}</h3>
-                <p className="text-[10px] text-neutral-400 font-semibold mt-0.5">Assign one or more drivers for this day</p>
-              </div>
-              <button
-                onClick={() => setAllocationModal(null)}
-                className="text-neutral-400 hover:text-neutral-600 p-1.5 hover:bg-neutral-100 rounded-lg transition-colors cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Modal Body */}
-            <div className="p-6 overflow-y-auto space-y-5 flex-1">
-              {/* Add New Driver Form */}
-              <div className="bg-neutral-50 border border-neutral-200/60 p-4 rounded-2xl flex items-center gap-3">
-                <div className="flex-1">
-                  <label className="text-[9px] font-black text-neutral-400 uppercase tracking-wider block mb-1">Add Driver</label>
-                  <select
-                    onChange={(e) => {
-                      addDriverToTemp(e.target.value);
-                      e.target.value = ''; // Reset select
-                    }}
-                    className="w-full text-xs border border-neutral-200 rounded-xl px-3 py-2 bg-white text-neutral-800 font-bold focus:outline-none focus:ring-2 focus:ring-emerald-800/10 transition-all cursor-pointer"
-                  >
-                    <option value="">Select a driver to add...</option>
-                    {masterData.drivers?.map((d: any) => (
-                      <option key={d.id} value={d.id}>
-                        {d.first_name} {d.last_name || ''} (${Number(d.per_day_rate || 15).toFixed(2)}/day)
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              {/* List of Assigned Drivers */}
-              <div className="space-y-4">
-                {tempDrivers.length === 0 ? (
-                  <div className="text-center py-8 text-neutral-400 italic text-xs">
-                    No drivers allocated for Day {activeDay}. Select a driver above to add.
-                  </div>
-                ) : (
-                  tempDrivers.map((driver, index) => {
-                    const driverObj = masterData.drivers?.find((d: any) => d.id === driver.driver_id);
-                    const name = driverObj ? `${driverObj.first_name} ${driverObj.last_name || ''}`.trim() : 'Driver';
-                    return (
-                      <div key={index} className="border border-neutral-200 rounded-2xl p-4.5 bg-white shadow-xs space-y-3.5 relative">
-                        <button
-                          onClick={() => setTempDrivers(prev => prev.filter((_, idx) => idx !== index))}
-                          className="absolute top-4 right-4 text-neutral-400 hover:text-red-600 transition-colors p-1.5 hover:bg-neutral-50 rounded-lg cursor-pointer"
-                          title="Remove driver assignment"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-
-                        <div className="flex items-center gap-2 mb-2 pr-8 flex-wrap">
-                          <UserCircle className="w-5 h-5 text-emerald-850" />
-                          <span className="text-xs font-black text-neutral-800">{name}</span>
-                          <span className="text-[10px] text-neutral-400 font-semibold font-mono mr-2">(${Number(driver.contracted_per_day_rate ?? driver.per_day_rate ?? 0).toFixed(2)} Base Rate)</span>
-                          <div className="flex items-center gap-1">
-                            <span className="text-[10px] text-neutral-400 font-bold">Scope:</span>
-                            <select
-                              value={driver.applyScope || 'current'}
-                              onChange={(e) => updateTempDriverField(index, 'applyScope', e.target.value as 'current' | 'all')}
-                              className="text-[10px] border border-neutral-200 rounded-lg px-2 py-0.5 bg-neutral-50 text-neutral-700 font-bold focus:outline-none transition-all cursor-pointer"
-                            >
-                              <option value="current">Only Day {activeDay}</option>
-                              <option value="all">All Days of Tour</option>
-                            </select>
-                          </div>
-                        </div>
-
-                        {/* Contracted Cost Block */}
-                        <div className="bg-neutral-50 rounded-xl p-3 border border-neutral-200/50 space-y-2">
-                          <span className="text-[9px] font-extrabold text-neutral-500 uppercase tracking-wider block">Contracted Cost (Buying Price)</span>
-                          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                            <div>
-                              <label className="text-[9px] font-bold text-neutral-400 uppercase tracking-wider block mb-1 font-semibold">Rate ($)</label>
-                              <input
-                                type="number"
-                                value={driver.contracted_per_day_rate ?? driver.per_day_rate ?? 0}
-                                onChange={(e) => updateTempDriverField(index, 'contracted_per_day_rate', Number(e.target.value) || 0)}
-                                className="w-full text-xs border border-neutral-200 rounded-xl px-3 py-1.5 bg-white text-neutral-800 font-bold focus:outline-none focus:ring-2 focus:ring-emerald-800/10 focus:border-emerald-800 transition-all"
-                              />
-                            </div>
-                            <div>
-                              <label className="text-[9px] font-bold text-neutral-400 uppercase tracking-wider block mb-1">Accommodation ($)</label>
-                              <input
-                                type="number"
-                                value={driver.contracted_accommodation_cost ?? driver.accommodation_cost ?? 0}
-                                onChange={(e) => updateTempDriverField(index, 'contracted_accommodation_cost', Number(e.target.value) || 0)}
-                                className="w-full text-xs border border-neutral-200 rounded-xl px-3 py-1.5 bg-white text-neutral-800 font-bold focus:outline-none focus:ring-2 focus:ring-emerald-800/10 focus:border-emerald-800 transition-all"
-                              />
-                            </div>
-                            <div>
-                              <label className="text-[9px] font-bold text-neutral-400 uppercase tracking-wider block mb-1">Meals ($)</label>
-                              <input
-                                type="number"
-                                value={driver.contracted_meal_cost ?? driver.meal_cost ?? 0}
-                                onChange={(e) => updateTempDriverField(index, 'contracted_meal_cost', Number(e.target.value) || 0)}
-                                className="w-full text-xs border border-neutral-200 rounded-xl px-3 py-1.5 bg-white text-neutral-800 font-bold focus:outline-none focus:ring-2 focus:ring-emerald-800/10 focus:border-emerald-800 transition-all"
-                              />
-                            </div>
-                            <div>
-                              <label className="text-[9px] font-bold text-neutral-400 uppercase tracking-wider block mb-1">Other Allowance ($)</label>
-                              <input
-                                type="number"
-                                value={driver.contracted_other_allowance ?? driver.other_allowance ?? 0}
-                                onChange={(e) => updateTempDriverField(index, 'contracted_other_allowance', Number(e.target.value) || 0)}
-                                className="w-full text-xs border border-neutral-200 rounded-xl px-3 py-1.5 bg-white text-neutral-800 font-bold focus:outline-none focus:ring-2 focus:ring-emerald-800/10 focus:border-emerald-800 transition-all"
-                              />
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Charged Cost Block */}
-                        <div className="bg-emerald-50/30 rounded-xl p-3 border border-emerald-100 space-y-2">
-                          <span className="text-[9px] font-extrabold text-emerald-800 uppercase tracking-wider block">Charged Cost (Selling Price)</span>
-                          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                            <div>
-                              <label className="text-[9px] font-bold text-emerald-850 uppercase tracking-wider block mb-1 font-semibold">Rate ($)</label>
-                              <input
-                                type="number"
-                                value={driver.charged_per_day_rate ?? driver.contracted_per_day_rate ?? driver.per_day_rate ?? 0}
-                                onChange={(e) => updateTempDriverField(index, 'charged_per_day_rate', Number(e.target.value) || 0)}
-                                className="w-full text-xs border border-emerald-250 rounded-xl px-3 py-1.5 bg-white text-emerald-950 font-bold focus:outline-none focus:ring-2 focus:ring-emerald-800/20 focus:border-emerald-800 transition-all"
-                              />
-                            </div>
-                            <div>
-                              <label className="text-[9px] font-bold text-emerald-850 uppercase tracking-wider block mb-1 font-semibold">Accommodation ($)</label>
-                              <input
-                                type="number"
-                                value={driver.charged_accommodation_cost ?? driver.contracted_accommodation_cost ?? driver.accommodation_cost ?? 0}
-                                onChange={(e) => updateTempDriverField(index, 'charged_accommodation_cost', Number(e.target.value) || 0)}
-                                className="w-full text-xs border border-emerald-250 rounded-xl px-3 py-1.5 bg-white text-emerald-950 font-bold focus:outline-none focus:ring-2 focus:ring-emerald-800/20 focus:border-emerald-800 transition-all"
-                              />
-                            </div>
-                            <div>
-                              <label className="text-[9px] font-bold text-emerald-850 uppercase tracking-wider block mb-1 font-semibold">Meals ($)</label>
-                              <input
-                                type="number"
-                                value={driver.charged_meal_cost ?? driver.contracted_meal_cost ?? driver.meal_cost ?? 0}
-                                onChange={(e) => updateTempDriverField(index, 'charged_meal_cost', Number(e.target.value) || 0)}
-                                className="w-full text-xs border border-emerald-250 rounded-xl px-3 py-1.5 bg-white text-emerald-950 font-bold focus:outline-none focus:ring-2 focus:ring-emerald-800/20 focus:border-emerald-800 transition-all"
-                              />
-                            </div>
-                            <div>
-                              <label className="text-[9px] font-bold text-emerald-850 uppercase tracking-wider block mb-1 font-semibold">Other Allowance ($)</label>
-                              <input
-                                type="number"
-                                value={driver.charged_other_allowance ?? driver.contracted_other_allowance ?? driver.other_allowance ?? 0}
-                                onChange={(e) => updateTempDriverField(index, 'charged_other_allowance', Number(e.target.value) || 0)}
-                                className="w-full text-xs border border-emerald-250 rounded-xl px-3 py-1.5 bg-white text-emerald-950 font-bold focus:outline-none focus:ring-2 focus:ring-emerald-800/20 focus:border-emerald-800 transition-all"
-                              />
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Notes */}
-                        <div>
-                          <label className="text-[9px] font-bold text-neutral-400 uppercase tracking-wider block mb-1">Notes / Instructions</label>
-                          <input
-                            type="text"
-                            placeholder="Add notes for this driver's assignment on Day ..."
-                            value={driver.notes || ''}
-                            onChange={(e) => updateTempDriverField(index, 'notes', e.target.value)}
-                            className="w-full text-xs border border-neutral-200 rounded-xl px-3 py-2 bg-white text-neutral-800 font-bold focus:outline-none focus:ring-2 focus:ring-emerald-800/10 focus:border-emerald-800 transition-all"
-                          />
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </div>
-
-            {/* Modal Footer */}
-            <div className="px-6 py-4 border-t border-neutral-100 flex items-center justify-end gap-2 bg-neutral-50/50">
-              <button
-                onClick={() => setAllocationModal(null)}
-                className="px-4 py-2 border border-neutral-200 hover:bg-neutral-50 text-neutral-500 rounded-xl text-xs font-bold transition-all cursor-pointer shadow-xs"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={saveDriversModal}
-                className="px-5 py-2 bg-emerald-850 hover:bg-emerald-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer shadow-xs"
-              >
-                Save Changes
-              </button>
-            </div>
-          </div>
-        </div>
-      ), document.body)}
-
-      {/* 2. Transports Modal */}
-      {allocationModal === 'transports' && mounted && createPortal((
-        <div className="fixed inset-0 bg-neutral-900/60 backdrop-blur-xs flex items-center justify-center z-[99999] p-4">
-          <div className="bg-white rounded-3xl border border-neutral-250 shadow-2xl w-full max-w-4xl max-h-[85vh] overflow-hidden flex flex-col animate-in fade-in zoom-in duration-200">
-            {/* Modal Header */}
-            <div className="px-6 py-4.5 border-b border-neutral-100 flex items-center justify-between bg-neutral-50/50">
-              <div>
-                <h3 className="text-sm font-black text-neutral-800 uppercase tracking-wider">Manage Transport Providers - Day {activeDay}</h3>
-                <p className="text-[10px] text-neutral-400 font-semibold mt-0.5">Assign one or more transport providers for this day</p>
-              </div>
-              <button
-                onClick={() => setAllocationModal(null)}
-                className="text-neutral-400 hover:text-neutral-600 p-1.5 hover:bg-neutral-100 rounded-lg transition-colors cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Modal Body */}
-            <div className="p-6 overflow-y-auto space-y-5 flex-1">
-              {/* Add New Provider Form */}
-              <div className="bg-neutral-50 border border-neutral-200/60 p-4 rounded-2xl flex items-center gap-3">
-                <div className="flex-1">
-                  <label className="text-[9px] font-black text-neutral-400 uppercase tracking-wider block mb-1">Add Transport Provider</label>
-                  <select
-                    onChange={(e) => {
-                      addTransportToTemp(e.target.value);
-                      e.target.value = ''; // Reset select
-                    }}
-                    className="w-full text-xs border border-neutral-200 rounded-xl px-3 py-2 bg-white text-neutral-800 font-bold focus:outline-none focus:ring-2 focus:ring-emerald-800/10 transition-all cursor-pointer"
-                  >
-                    <option value="">Select a transport provider to add...</option>
-                    {masterData.transportProviders?.map((p: any) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              {/* List of Assigned Providers */}
-              <div className="space-y-4">
-                {tempTransports.length === 0 ? (
-                  <div className="text-center py-8 text-neutral-400 italic text-xs">
-                    No transport providers allocated for Day {activeDay}. Select a provider above to add.
-                  </div>
-                ) : (
-                  tempTransports.map((transport, index) => {
-                    const tpObj = masterData.transportProviders?.find((p: any) => p.id === transport.transport_provider_id);
-                    const name = tpObj ? tpObj.name : 'Transport Provider';
-                    const providerVehicles = (masterData.transportVehicles || []).filter(
-                      (v: any) => v.provider_id === transport.transport_provider_id || v.transport_provider_id === transport.transport_provider_id
-                    );
-
-                    return (
-                      <div key={index} className="border border-neutral-200 rounded-2xl p-4.5 bg-white shadow-xs space-y-3.5 relative">
-                        <button
-                          onClick={() => setTempTransports(prev => prev.filter((_, idx) => idx !== index))}
-                          className="absolute top-4 right-4 text-neutral-400 hover:text-red-600 transition-colors p-1.5 hover:bg-neutral-50 rounded-lg cursor-pointer"
-                          title="Remove provider assignment"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-
-                        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pr-8 flex-wrap">
-                          <div className="flex items-center gap-2">
-                            <UserCircle className="w-5 h-5 text-emerald-855" />
-                            <span className="text-xs font-black text-neutral-800">{name}</span>
-                          </div>
-
-                          <div className="flex items-center gap-4 flex-wrap">
-                            <div className="flex items-center gap-2">
-                              <span className="text-[10px] font-bold text-neutral-500 uppercase tracking-wider">Vehicle:</span>
-                              <select
-                                value={transport.vehicle_id || ''}
-                                onChange={(e) => updateTempTransportField(index, 'vehicle_id', e.target.value || null)}
-                                className="text-xs border border-neutral-200 rounded-xl px-3 py-1.5 bg-white text-neutral-800 font-bold focus:outline-none focus:ring-2 focus:ring-emerald-800/10 transition-all cursor-pointer max-w-[200px]"
-                              >
-                                <option value="">No Vehicle Selected</option>
-                                {providerVehicles.map((v: any) => {
-                                  const vLabel = [v.make_and_model || [v.make, v.model].filter(Boolean).join(' '), v.vehicle_number ? `(${v.vehicle_number})` : ''].filter(Boolean).join(' ');
-                                  return (
-                                    <option key={v.id} value={v.id}>
-                                      {vLabel || `Vehicle ${v.id}`}
-                                    </option>
-                                  );
-                                })}
-                              </select>
-                            </div>
-
-                            <div className="flex items-center gap-1.5">
-                              <span className="text-[10px] text-neutral-400 font-bold">Scope:</span>
-                              <select
-                                value={transport.applyScope || 'current'}
-                                onChange={(e) => updateTempTransportField(index, 'applyScope', e.target.value as 'current' | 'all')}
-                                className="text-[10px] border border-neutral-200 rounded-lg px-2 py-0.5 bg-neutral-50 text-neutral-700 font-bold focus:outline-none transition-all cursor-pointer"
-                              >
-                                <option value="current">Only Day {activeDay}</option>
-                                <option value="all">All Days of Tour</option>
-                              </select>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </div>
-
-            {/* Modal Footer */}
-            <div className="px-6 py-4 border-t border-neutral-100 flex items-center justify-end gap-2 bg-neutral-50/50">
-              <button
-                onClick={() => setAllocationModal(null)}
-                className="px-4 py-2 border border-neutral-200 hover:bg-neutral-50 text-neutral-500 rounded-xl text-xs font-bold transition-all cursor-pointer shadow-xs"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={saveTransportsModal}
-                className="px-5 py-2 bg-emerald-850 hover:bg-emerald-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer shadow-xs"
-              >
-                Save Changes
-              </button>
-            </div>
-          </div>
-        </div>
-      ), document.body)}
-
-      {/* 3. Vehicles Modal */}
-      {allocationModal === 'vehicles' && mounted && createPortal((() => {
-        const allVehicles = masterData.transportVehicles || [];
-        const filteredVehicles = allVehicles.filter((v: any) => {
-          if (!vehicleProviderSearch) return true;
-          const tp = masterData.transportProviders?.find((p: any) => p.id === v.provider_id);
-          const providerName = tp ? tp.name.toLowerCase() : '';
-          const vehicleName = (v.make_and_model || [v.make, v.model].filter(Boolean).join(' ')).toLowerCase();
-          const vehicleNo = (v.vehicle_number || '').toLowerCase();
-          const query = vehicleProviderSearch.toLowerCase();
-          return providerName.includes(query) || vehicleName.includes(query) || vehicleNo.includes(query);
-        });
-
-        return (
+        {/* 1. Drivers Modal */}
+        {allocationModal === 'drivers' && mounted && createPortal((
           <div className="fixed inset-0 bg-neutral-900/60 backdrop-blur-xs flex items-center justify-center z-[99999] p-4">
             <div className="bg-white rounded-3xl border border-neutral-250 shadow-2xl w-full max-w-4xl max-h-[85vh] overflow-hidden flex flex-col animate-in fade-in zoom-in duration-200">
               {/* Modal Header */}
               <div className="px-6 py-4.5 border-b border-neutral-100 flex items-center justify-between bg-neutral-50/50">
                 <div>
-                  <h3 className="text-sm font-black text-neutral-800 uppercase tracking-wider">Manage Vehicles & Fleet - Day {activeDay}</h3>
-                  <p className="text-[10px] text-neutral-400 font-semibold mt-0.5">Assign one or more vehicles for this day</p>
+                  <h3 className="text-sm font-black text-neutral-800 uppercase tracking-wider">Manage Chauffeurs / Drivers - Day {activeDay}</h3>
+                  <p className="text-[10px] text-neutral-400 font-semibold mt-0.5">Assign one or more drivers for this day</p>
                 </div>
-                <div className="flex items-center gap-3">
-                  <div className="bg-emerald-50 border border-emerald-200/80 rounded-xl px-3 py-1.5 flex items-center gap-2">
-                    <span className="text-[10px] font-bold text-emerald-800 uppercase tracking-wider">Total Day Distance:</span>
-                    <span className="text-xs font-black text-emerald-950">{getDayTotalKmFromActivities(activeDay)} km</span>
-                  </div>
-                  <button
-                    onClick={() => setAllocationModal(null)}
-                    className="text-neutral-400 hover:text-neutral-600 p-1.5 hover:bg-neutral-100 rounded-lg transition-colors cursor-pointer"
-                  >
-                    <X className="w-5 h-5" />
-                  </button>
-                </div>
+                <button
+                  onClick={() => setAllocationModal(null)}
+                  className="text-neutral-400 hover:text-neutral-600 p-1.5 hover:bg-neutral-100 rounded-lg transition-colors cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
               </div>
 
               {/* Modal Body */}
               <div className="p-6 overflow-y-auto space-y-5 flex-1">
-                {/* Add New Vehicle Form */}
-                <div className="bg-neutral-50 border border-neutral-200/60 p-4 rounded-2xl flex flex-col md:flex-row gap-4">
+                {/* Add New Driver Form */}
+                <div className="bg-neutral-50 border border-neutral-200/60 p-4 rounded-2xl flex items-center gap-3">
                   <div className="flex-1">
-                    <label className="text-[9px] font-black text-neutral-400 uppercase tracking-wider block mb-1">Search Transport Provider / Vehicle</label>
-                    <div className="relative">
-                      <input
-                        type="text"
-                        placeholder="Search by provider name, vehicle, etc..."
-                        value={vehicleProviderSearch}
-                        onChange={(e) => setVehicleProviderSearch(e.target.value)}
-                        className="w-full text-xs border border-neutral-200 rounded-xl pl-9 pr-3 py-2 bg-white text-neutral-800 font-bold focus:outline-none focus:ring-2 focus:ring-emerald-800/10 transition-all"
-                      />
-                      <Search className="w-4 h-4 text-neutral-400 absolute left-3 top-2.5" />
-                    </div>
-                  </div>
-                  <div className="flex-1">
-                    <label className="text-[9px] font-black text-neutral-400 uppercase tracking-wider block mb-1">Select Vehicle to Add</label>
+                    <label className="text-[9px] font-black text-neutral-400 uppercase tracking-wider block mb-1">Add Driver</label>
                     <select
                       onChange={(e) => {
-                        addVehicleToTemp(e.target.value);
+                        addDriverToTemp(e.target.value);
                         e.target.value = ''; // Reset select
                       }}
                       className="w-full text-xs border border-neutral-200 rounded-xl px-3 py-2 bg-white text-neutral-800 font-bold focus:outline-none focus:ring-2 focus:ring-emerald-800/10 transition-all cursor-pointer"
                     >
-                      <option value="">
-                        {filteredVehicles.length === 0 
-                          ? "No matching vehicles found..." 
-                          : `Select a vehicle (${filteredVehicles.length} options)...`}
-                      </option>
-                      {filteredVehicles.map((v: any) => {
-                        const tp = masterData.transportProviders?.find((p: any) => p.id === v.provider_id);
-                        const providerName = tp ? tp.name : 'Unknown Provider';
-                        const displayName = `${v.make_and_model || [v.make, v.model].filter(Boolean).join(' ')} ${v.vehicle_number ? `(${v.vehicle_number})` : ''} [${providerName}]`;
-                        return (
-                          <option key={v.id} value={v.id}>
-                            {displayName} (${Number(v.day_rate || 0).toFixed(2)}/day)
-                          </option>
-                        );
-                      })}
+                      <option value="">Select a driver to add...</option>
+                      {masterData.drivers?.map((d: any) => (
+                        <option key={d.id} value={d.id}>
+                          {d.first_name} {d.last_name || ''} (${Number(d.per_day_rate || 15).toFixed(2)}/day)
+                        </option>
+                      ))}
                     </select>
                   </div>
                 </div>
 
-                {/* List of Assigned Vehicles */}
+                {/* List of Assigned Drivers */}
                 <div className="space-y-4">
-                  {tempVehicles.length === 0 ? (
+                  {tempDrivers.length === 0 ? (
                     <div className="text-center py-8 text-neutral-400 italic text-xs">
-                      No vehicles allocated for Day {activeDay}. Select a vehicle above to add.
+                      No drivers allocated for Day {activeDay}. Select a driver above to add.
                     </div>
                   ) : (
-                    tempVehicles.map((vehicle, index) => {
-                      const vObj = masterData.transportVehicles?.find((v: any) => v.id === vehicle.vehicle_id);
-                      const name = vObj 
-                        ? [vObj.make_and_model || [vObj.make, vObj.model].filter(Boolean).join(' '), vObj.vehicle_number ? `(${vObj.vehicle_number})` : ''].filter(Boolean).join(' ') 
-                        : 'Vehicle';
+                    tempDrivers.map((driver, index) => {
+                      const driverObj = masterData.drivers?.find((d: any) => d.id === driver.driver_id);
+                      const name = driverObj ? `${driverObj.first_name} ${driverObj.last_name || ''}`.trim() : 'Driver';
                       return (
                         <div key={index} className="border border-neutral-200 rounded-2xl p-4.5 bg-white shadow-xs space-y-3.5 relative">
                           <button
-                            onClick={() => setTempVehicles(prev => prev.filter((_, idx) => idx !== index))}
-                            className="absolute top-4 right-4 text-neutral-400 hover:text-red-650 transition-colors p-1.5 hover:bg-neutral-50 rounded-lg cursor-pointer"
-                            title="Remove vehicle assignment"
+                            onClick={() => setTempDrivers(prev => prev.filter((_, idx) => idx !== index))}
+                            className="absolute top-4 right-4 text-neutral-400 hover:text-red-600 transition-colors p-1.5 hover:bg-neutral-50 rounded-lg cursor-pointer"
+                            title="Remove driver assignment"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
 
                           <div className="flex items-center gap-2 mb-2 pr-8 flex-wrap">
-                            <UserCircle className="w-5 h-5 text-emerald-855" />
+                            <UserCircle className="w-5 h-5 text-emerald-850" />
                             <span className="text-xs font-black text-neutral-800">{name}</span>
-                            <div className="flex items-center gap-1.5 ml-2">
+                            <span className="text-[10px] text-neutral-400 font-semibold font-mono mr-2">(${Number(driver.contracted_per_day_rate ?? driver.per_day_rate ?? 0).toFixed(2)} Base Rate)</span>
+                            <div className="flex items-center gap-1">
                               <span className="text-[10px] text-neutral-400 font-bold">Scope:</span>
                               <select
-                                value={vehicle.applyScope || 'current'}
-                                onChange={(e) => updateTempVehicleField(index, 'applyScope', e.target.value as 'current' | 'all')}
+                                value={driver.applyScope || 'current'}
+                                onChange={(e) => updateTempDriverField(index, 'applyScope', e.target.value as 'current' | 'all')}
                                 className="text-[10px] border border-neutral-200 rounded-lg px-2 py-0.5 bg-neutral-50 text-neutral-700 font-bold focus:outline-none transition-all cursor-pointer"
                               >
                                 <option value="current">Only Day {activeDay}</option>
@@ -29448,17 +29089,26 @@ function AIItineraryBuilder({
                                 <label className="text-[9px] font-bold text-neutral-400 uppercase tracking-wider block mb-1 font-semibold">Rate ($)</label>
                                 <input
                                   type="number"
-                                  value={vehicle.contracted_per_day_rate ?? vehicle.per_day_rate ?? 0}
-                                  onChange={(e) => updateTempVehicleField(index, 'contracted_per_day_rate', Number(e.target.value) || 0)}
+                                  value={driver.contracted_per_day_rate ?? driver.per_day_rate ?? 0}
+                                  onChange={(e) => updateTempDriverField(index, 'contracted_per_day_rate', Number(e.target.value) || 0)}
                                   className="w-full text-xs border border-neutral-200 rounded-xl px-3 py-1.5 bg-white text-neutral-800 font-bold focus:outline-none focus:ring-2 focus:ring-emerald-800/10 focus:border-emerald-800 transition-all"
                                 />
                               </div>
                               <div>
-                                <label className="text-[9px] font-bold text-neutral-400 uppercase tracking-wider block mb-1">Excess Mileage ($)</label>
+                                <label className="text-[9px] font-bold text-neutral-400 uppercase tracking-wider block mb-1">Accommodation ($)</label>
                                 <input
                                   type="number"
-                                  value={vehicle.contracted_excess_mileage_cost ?? vehicle.excess_mileage_cost ?? 0}
-                                  onChange={(e) => updateTempVehicleField(index, 'contracted_excess_mileage_cost', Number(e.target.value) || 0)}
+                                  value={driver.contracted_accommodation_cost ?? driver.accommodation_cost ?? 0}
+                                  onChange={(e) => updateTempDriverField(index, 'contracted_accommodation_cost', Number(e.target.value) || 0)}
+                                  className="w-full text-xs border border-neutral-200 rounded-xl px-3 py-1.5 bg-white text-neutral-800 font-bold focus:outline-none focus:ring-2 focus:ring-emerald-800/10 focus:border-emerald-800 transition-all"
+                                />
+                              </div>
+                              <div>
+                                <label className="text-[9px] font-bold text-neutral-400 uppercase tracking-wider block mb-1">Meals ($)</label>
+                                <input
+                                  type="number"
+                                  value={driver.contracted_meal_cost ?? driver.meal_cost ?? 0}
+                                  onChange={(e) => updateTempDriverField(index, 'contracted_meal_cost', Number(e.target.value) || 0)}
                                   className="w-full text-xs border border-neutral-200 rounded-xl px-3 py-1.5 bg-white text-neutral-800 font-bold focus:outline-none focus:ring-2 focus:ring-emerald-800/10 focus:border-emerald-800 transition-all"
                                 />
                               </div>
@@ -29466,20 +29116,8 @@ function AIItineraryBuilder({
                                 <label className="text-[9px] font-bold text-neutral-400 uppercase tracking-wider block mb-1">Other Allowance ($)</label>
                                 <input
                                   type="number"
-                                  value={vehicle.contracted_other_allowance ?? vehicle.other_allowance ?? 0}
-                                  onChange={(e) => updateTempVehicleField(index, 'contracted_other_allowance', Number(e.target.value) || 0)}
-                                  className="w-full text-xs border border-neutral-200 rounded-xl px-3 py-1.5 bg-white text-neutral-800 font-bold focus:outline-none focus:ring-2 focus:ring-emerald-800/10 focus:border-emerald-800 transition-all"
-                                />
-                              </div>
-                              <div>
-                                <div className="flex items-center justify-between mb-1">
-                                  <label className="text-[9px] font-bold text-neutral-400 uppercase tracking-wider block">Distance (km)</label>
-                                  <span className="text-[9px] font-black text-emerald-700">Calc: {getDayTotalKmFromActivities(activeDay)} km</span>
-                                </div>
-                                <input
-                                  type="number"
-                                  value={vehicle.distance_km ?? getDayTotalKmFromActivities(activeDay)}
-                                  onChange={(e) => updateTempVehicleField(index, 'distance_km', Number(e.target.value) || 0)}
+                                  value={driver.contracted_other_allowance ?? driver.other_allowance ?? 0}
+                                  onChange={(e) => updateTempDriverField(index, 'contracted_other_allowance', Number(e.target.value) || 0)}
                                   className="w-full text-xs border border-neutral-200 rounded-xl px-3 py-1.5 bg-white text-neutral-800 font-bold focus:outline-none focus:ring-2 focus:ring-emerald-800/10 focus:border-emerald-800 transition-all"
                                 />
                               </div>
@@ -29491,29 +29129,38 @@ function AIItineraryBuilder({
                             <span className="text-[9px] font-extrabold text-emerald-800 uppercase tracking-wider block">Charged Cost (Selling Price)</span>
                             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                               <div>
-                                <label className="text-[9px] font-bold text-emerald-855 uppercase tracking-wider block mb-1 font-semibold">Rate ($)</label>
+                                <label className="text-[9px] font-bold text-emerald-850 uppercase tracking-wider block mb-1 font-semibold">Rate ($)</label>
                                 <input
                                   type="number"
-                                  value={vehicle.charged_per_day_rate ?? vehicle.contracted_per_day_rate ?? vehicle.per_day_rate ?? 0}
-                                  onChange={(e) => updateTempVehicleField(index, 'charged_per_day_rate', Number(e.target.value) || 0)}
+                                  value={driver.charged_per_day_rate ?? driver.contracted_per_day_rate ?? driver.per_day_rate ?? 0}
+                                  onChange={(e) => updateTempDriverField(index, 'charged_per_day_rate', Number(e.target.value) || 0)}
                                   className="w-full text-xs border border-emerald-250 rounded-xl px-3 py-1.5 bg-white text-emerald-950 font-bold focus:outline-none focus:ring-2 focus:ring-emerald-800/20 focus:border-emerald-800 transition-all"
                                 />
                               </div>
                               <div>
-                                <label className="text-[9px] font-bold text-emerald-855 uppercase tracking-wider block mb-1 font-semibold">Excess Mileage ($)</label>
+                                <label className="text-[9px] font-bold text-emerald-850 uppercase tracking-wider block mb-1 font-semibold">Accommodation ($)</label>
                                 <input
                                   type="number"
-                                  value={vehicle.charged_excess_mileage_cost ?? vehicle.contracted_excess_mileage_cost ?? vehicle.excess_mileage_cost ?? 0}
-                                  onChange={(e) => updateTempVehicleField(index, 'charged_excess_mileage_cost', Number(e.target.value) || 0)}
+                                  value={driver.charged_accommodation_cost ?? driver.contracted_accommodation_cost ?? driver.accommodation_cost ?? 0}
+                                  onChange={(e) => updateTempDriverField(index, 'charged_accommodation_cost', Number(e.target.value) || 0)}
                                   className="w-full text-xs border border-emerald-250 rounded-xl px-3 py-1.5 bg-white text-emerald-950 font-bold focus:outline-none focus:ring-2 focus:ring-emerald-800/20 focus:border-emerald-800 transition-all"
                                 />
                               </div>
                               <div>
-                                <label className="text-[9px] font-bold text-emerald-855 uppercase tracking-wider block mb-1 font-semibold">Other Allowance ($)</label>
+                                <label className="text-[9px] font-bold text-emerald-850 uppercase tracking-wider block mb-1 font-semibold">Meals ($)</label>
                                 <input
                                   type="number"
-                                  value={vehicle.charged_other_allowance ?? vehicle.contracted_other_allowance ?? vehicle.other_allowance ?? 0}
-                                  onChange={(e) => updateTempVehicleField(index, 'charged_other_allowance', Number(e.target.value) || 0)}
+                                  value={driver.charged_meal_cost ?? driver.contracted_meal_cost ?? driver.meal_cost ?? 0}
+                                  onChange={(e) => updateTempDriverField(index, 'charged_meal_cost', Number(e.target.value) || 0)}
+                                  className="w-full text-xs border border-emerald-250 rounded-xl px-3 py-1.5 bg-white text-emerald-950 font-bold focus:outline-none focus:ring-2 focus:ring-emerald-800/20 focus:border-emerald-800 transition-all"
+                                />
+                              </div>
+                              <div>
+                                <label className="text-[9px] font-bold text-emerald-850 uppercase tracking-wider block mb-1 font-semibold">Other Allowance ($)</label>
+                                <input
+                                  type="number"
+                                  value={driver.charged_other_allowance ?? driver.contracted_other_allowance ?? driver.other_allowance ?? 0}
+                                  onChange={(e) => updateTempDriverField(index, 'charged_other_allowance', Number(e.target.value) || 0)}
                                   className="w-full text-xs border border-emerald-250 rounded-xl px-3 py-1.5 bg-white text-emerald-950 font-bold focus:outline-none focus:ring-2 focus:ring-emerald-800/20 focus:border-emerald-800 transition-all"
                                 />
                               </div>
@@ -29525,9 +29172,9 @@ function AIItineraryBuilder({
                             <label className="text-[9px] font-bold text-neutral-400 uppercase tracking-wider block mb-1">Notes / Instructions</label>
                             <input
                               type="text"
-                              placeholder="Add notes for this vehicle assignment on Day ..."
-                              value={vehicle.notes || ''}
-                              onChange={(e) => updateTempVehicleField(index, 'notes', e.target.value)}
+                              placeholder="Add notes for this driver's assignment on Day ..."
+                              value={driver.notes || ''}
+                              onChange={(e) => updateTempDriverField(index, 'notes', e.target.value)}
                               className="w-full text-xs border border-neutral-200 rounded-xl px-3 py-2 bg-white text-neutral-800 font-bold focus:outline-none focus:ring-2 focus:ring-emerald-800/10 focus:border-emerald-800 transition-all"
                             />
                           </div>
@@ -29547,143 +29194,509 @@ function AIItineraryBuilder({
                   Cancel
                 </button>
                 <button
-                  onClick={saveVehiclesModal}
-                  className="px-5 py-2 bg-emerald-855 hover:bg-emerald-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer shadow-xs"
+                  onClick={saveDriversModal}
+                  className="px-5 py-2 bg-emerald-850 hover:bg-emerald-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer shadow-xs"
                 >
                   Save Changes
                 </button>
               </div>
             </div>
           </div>
-        );
-      })(), document.body)}
+        ), document.body)}
+
+        {/* 2. Transports Modal */}
+        {allocationModal === 'transports' && mounted && createPortal((
+          <div className="fixed inset-0 bg-neutral-900/60 backdrop-blur-xs flex items-center justify-center z-[99999] p-4">
+            <div className="bg-white rounded-3xl border border-neutral-250 shadow-2xl w-full max-w-4xl max-h-[85vh] overflow-hidden flex flex-col animate-in fade-in zoom-in duration-200">
+              {/* Modal Header */}
+              <div className="px-6 py-4.5 border-b border-neutral-100 flex items-center justify-between bg-neutral-50/50">
+                <div>
+                  <h3 className="text-sm font-black text-neutral-800 uppercase tracking-wider">Manage Transport Providers - Day {activeDay}</h3>
+                  <p className="text-[10px] text-neutral-400 font-semibold mt-0.5">Assign one or more transport providers for this day</p>
+                </div>
+                <button
+                  onClick={() => setAllocationModal(null)}
+                  className="text-neutral-400 hover:text-neutral-600 p-1.5 hover:bg-neutral-100 rounded-lg transition-colors cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Modal Body */}
+              <div className="p-6 overflow-y-auto space-y-5 flex-1">
+                {/* Add New Provider Form */}
+                <div className="bg-neutral-50 border border-neutral-200/60 p-4 rounded-2xl flex items-center gap-3">
+                  <div className="flex-1">
+                    <label className="text-[9px] font-black text-neutral-400 uppercase tracking-wider block mb-1">Add Transport Provider</label>
+                    <select
+                      onChange={(e) => {
+                        addTransportToTemp(e.target.value);
+                        e.target.value = ''; // Reset select
+                      }}
+                      className="w-full text-xs border border-neutral-200 rounded-xl px-3 py-2 bg-white text-neutral-800 font-bold focus:outline-none focus:ring-2 focus:ring-emerald-800/10 transition-all cursor-pointer"
+                    >
+                      <option value="">Select a transport provider to add...</option>
+                      {masterData.transportProviders?.map((p: any) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {/* List of Assigned Providers */}
+                <div className="space-y-4">
+                  {tempTransports.length === 0 ? (
+                    <div className="text-center py-8 text-neutral-400 italic text-xs">
+                      No transport providers allocated for Day {activeDay}. Select a provider above to add.
+                    </div>
+                  ) : (
+                    tempTransports.map((transport, index) => {
+                      const tpObj = masterData.transportProviders?.find((p: any) => p.id === transport.transport_provider_id);
+                      const name = tpObj ? tpObj.name : 'Transport Provider';
+                      const providerVehicles = (masterData.transportVehicles || []).filter(
+                        (v: any) => v.provider_id === transport.transport_provider_id || v.transport_provider_id === transport.transport_provider_id
+                      );
+
+                      return (
+                        <div key={index} className="border border-neutral-200 rounded-2xl p-4.5 bg-white shadow-xs space-y-3.5 relative">
+                          <button
+                            onClick={() => setTempTransports(prev => prev.filter((_, idx) => idx !== index))}
+                            className="absolute top-4 right-4 text-neutral-400 hover:text-red-600 transition-colors p-1.5 hover:bg-neutral-50 rounded-lg cursor-pointer"
+                            title="Remove provider assignment"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+
+                          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pr-8 flex-wrap">
+                            <div className="flex items-center gap-2">
+                              <UserCircle className="w-5 h-5 text-emerald-855" />
+                              <span className="text-xs font-black text-neutral-800">{name}</span>
+                            </div>
+
+                            <div className="flex items-center gap-4 flex-wrap">
+                              <div className="flex items-center gap-2">
+                                <span className="text-[10px] font-bold text-neutral-500 uppercase tracking-wider">Vehicle:</span>
+                                <select
+                                  value={transport.vehicle_id || ''}
+                                  onChange={(e) => updateTempTransportField(index, 'vehicle_id', e.target.value || null)}
+                                  className="text-xs border border-neutral-200 rounded-xl px-3 py-1.5 bg-white text-neutral-800 font-bold focus:outline-none focus:ring-2 focus:ring-emerald-800/10 transition-all cursor-pointer max-w-[200px]"
+                                >
+                                  <option value="">No Vehicle Selected</option>
+                                  {providerVehicles.map((v: any) => {
+                                    const vLabel = [v.make_and_model || [v.make, v.model].filter(Boolean).join(' '), v.vehicle_number ? `(${v.vehicle_number})` : ''].filter(Boolean).join(' ');
+                                    return (
+                                      <option key={v.id} value={v.id}>
+                                        {vLabel || `Vehicle ${v.id}`}
+                                      </option>
+                                    );
+                                  })}
+                                </select>
+                              </div>
+
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-[10px] text-neutral-400 font-bold">Scope:</span>
+                                <select
+                                  value={transport.applyScope || 'current'}
+                                  onChange={(e) => updateTempTransportField(index, 'applyScope', e.target.value as 'current' | 'all')}
+                                  className="text-[10px] border border-neutral-200 rounded-lg px-2 py-0.5 bg-neutral-50 text-neutral-700 font-bold focus:outline-none transition-all cursor-pointer"
+                                >
+                                  <option value="current">Only Day {activeDay}</option>
+                                  <option value="all">All Days of Tour</option>
+                                </select>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+
+              {/* Modal Footer */}
+              <div className="px-6 py-4 border-t border-neutral-100 flex items-center justify-end gap-2 bg-neutral-50/50">
+                <button
+                  onClick={() => setAllocationModal(null)}
+                  className="px-4 py-2 border border-neutral-200 hover:bg-neutral-50 text-neutral-500 rounded-xl text-xs font-bold transition-all cursor-pointer shadow-xs"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={saveTransportsModal}
+                  className="px-5 py-2 bg-emerald-850 hover:bg-emerald-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer shadow-xs"
+                >
+                  Save Changes
+                </button>
+              </div>
+            </div>
+          </div>
+        ), document.body)}
+
+        {/* 3. Vehicles Modal */}
+        {allocationModal === 'vehicles' && mounted && createPortal((() => {
+          const allVehicles = masterData.transportVehicles || [];
+          const filteredVehicles = allVehicles.filter((v: any) => {
+            if (!vehicleProviderSearch) return true;
+            const tp = masterData.transportProviders?.find((p: any) => p.id === v.provider_id);
+            const providerName = tp ? tp.name.toLowerCase() : '';
+            const vehicleName = (v.make_and_model || [v.make, v.model].filter(Boolean).join(' ')).toLowerCase();
+            const vehicleNo = (v.vehicle_number || '').toLowerCase();
+            const query = vehicleProviderSearch.toLowerCase();
+            return providerName.includes(query) || vehicleName.includes(query) || vehicleNo.includes(query);
+          });
+
+          return (
+            <div className="fixed inset-0 bg-neutral-900/60 backdrop-blur-xs flex items-center justify-center z-[99999] p-4">
+              <div className="bg-white rounded-3xl border border-neutral-250 shadow-2xl w-full max-w-4xl max-h-[85vh] overflow-hidden flex flex-col animate-in fade-in zoom-in duration-200">
+                {/* Modal Header */}
+                <div className="px-6 py-4.5 border-b border-neutral-100 flex items-center justify-between bg-neutral-50/50">
+                  <div>
+                    <h3 className="text-sm font-black text-neutral-800 uppercase tracking-wider">Manage Vehicles & Fleet - Day {activeDay}</h3>
+                    <p className="text-[10px] text-neutral-400 font-semibold mt-0.5">Assign one or more vehicles for this day</p>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <div className="bg-emerald-50 border border-emerald-200/80 rounded-xl px-3 py-1.5 flex items-center gap-2">
+                      <span className="text-[10px] font-bold text-emerald-800 uppercase tracking-wider">Total Day Distance:</span>
+                      <span className="text-xs font-black text-emerald-950">{getDayTotalKmFromActivities(activeDay)} km</span>
+                    </div>
+                    <button
+                      onClick={() => setAllocationModal(null)}
+                      className="text-neutral-400 hover:text-neutral-600 p-1.5 hover:bg-neutral-100 rounded-lg transition-colors cursor-pointer"
+                    >
+                      <X className="w-5 h-5" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Modal Body */}
+                <div className="p-6 overflow-y-auto space-y-5 flex-1">
+                  {/* Add New Vehicle Form */}
+                  <div className="bg-neutral-50 border border-neutral-200/60 p-4 rounded-2xl flex flex-col md:flex-row gap-4">
+                    <div className="flex-1">
+                      <label className="text-[9px] font-black text-neutral-400 uppercase tracking-wider block mb-1">Search Transport Provider / Vehicle</label>
+                      <div className="relative">
+                        <input
+                          type="text"
+                          placeholder="Search by provider name, vehicle, etc..."
+                          value={vehicleProviderSearch}
+                          onChange={(e) => setVehicleProviderSearch(e.target.value)}
+                          className="w-full text-xs border border-neutral-200 rounded-xl pl-9 pr-3 py-2 bg-white text-neutral-800 font-bold focus:outline-none focus:ring-2 focus:ring-emerald-800/10 transition-all"
+                        />
+                        <Search className="w-4 h-4 text-neutral-400 absolute left-3 top-2.5" />
+                      </div>
+                    </div>
+                    <div className="flex-1">
+                      <label className="text-[9px] font-black text-neutral-400 uppercase tracking-wider block mb-1">Select Vehicle to Add</label>
+                      <select
+                        onChange={(e) => {
+                          addVehicleToTemp(e.target.value);
+                          e.target.value = ''; // Reset select
+                        }}
+                        className="w-full text-xs border border-neutral-200 rounded-xl px-3 py-2 bg-white text-neutral-800 font-bold focus:outline-none focus:ring-2 focus:ring-emerald-800/10 transition-all cursor-pointer"
+                      >
+                        <option value="">
+                          {filteredVehicles.length === 0
+                            ? "No matching vehicles found..."
+                            : `Select a vehicle (${filteredVehicles.length} options)...`}
+                        </option>
+                        {filteredVehicles.map((v: any) => {
+                          const tp = masterData.transportProviders?.find((p: any) => p.id === v.provider_id);
+                          const providerName = tp ? tp.name : 'Unknown Provider';
+                          const displayName = `${v.make_and_model || [v.make, v.model].filter(Boolean).join(' ')} ${v.vehicle_number ? `(${v.vehicle_number})` : ''} [${providerName}]`;
+                          return (
+                            <option key={v.id} value={v.id}>
+                              {displayName} (${Number(v.day_rate || 0).toFixed(2)}/day)
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* List of Assigned Vehicles */}
+                  <div className="space-y-4">
+                    {tempVehicles.length === 0 ? (
+                      <div className="text-center py-8 text-neutral-400 italic text-xs">
+                        No vehicles allocated for Day {activeDay}. Select a vehicle above to add.
+                      </div>
+                    ) : (
+                      tempVehicles.map((vehicle, index) => {
+                        const vObj = masterData.transportVehicles?.find((v: any) => v.id === vehicle.vehicle_id);
+                        const name = vObj
+                          ? [vObj.make_and_model || [vObj.make, vObj.model].filter(Boolean).join(' '), vObj.vehicle_number ? `(${vObj.vehicle_number})` : ''].filter(Boolean).join(' ')
+                          : 'Vehicle';
+                        return (
+                          <div key={index} className="border border-neutral-200 rounded-2xl p-4.5 bg-white shadow-xs space-y-3.5 relative">
+                            <button
+                              onClick={() => setTempVehicles(prev => prev.filter((_, idx) => idx !== index))}
+                              className="absolute top-4 right-4 text-neutral-400 hover:text-red-650 transition-colors p-1.5 hover:bg-neutral-50 rounded-lg cursor-pointer"
+                              title="Remove vehicle assignment"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+
+                            <div className="flex items-center gap-2 mb-2 pr-8 flex-wrap">
+                              <UserCircle className="w-5 h-5 text-emerald-855" />
+                              <span className="text-xs font-black text-neutral-800">{name}</span>
+                              <div className="flex items-center gap-1.5 ml-2">
+                                <span className="text-[10px] text-neutral-400 font-bold">Scope:</span>
+                                <select
+                                  value={vehicle.applyScope || 'current'}
+                                  onChange={(e) => updateTempVehicleField(index, 'applyScope', e.target.value as 'current' | 'all')}
+                                  className="text-[10px] border border-neutral-200 rounded-lg px-2 py-0.5 bg-neutral-50 text-neutral-700 font-bold focus:outline-none transition-all cursor-pointer"
+                                >
+                                  <option value="current">Only Day {activeDay}</option>
+                                  <option value="all">All Days of Tour</option>
+                                </select>
+                              </div>
+                            </div>
+
+                            {/* Contracted Cost Block */}
+                            <div className="bg-neutral-50 rounded-xl p-3 border border-neutral-200/50 space-y-2">
+                              <span className="text-[9px] font-extrabold text-neutral-500 uppercase tracking-wider block">Contracted Cost (Buying Price)</span>
+                              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                                <div>
+                                  <label className="text-[9px] font-bold text-neutral-400 uppercase tracking-wider block mb-1 font-semibold">Rate ($)</label>
+                                  <input
+                                    type="number"
+                                    value={vehicle.contracted_per_day_rate ?? vehicle.per_day_rate ?? 0}
+                                    onChange={(e) => updateTempVehicleField(index, 'contracted_per_day_rate', Number(e.target.value) || 0)}
+                                    className="w-full text-xs border border-neutral-200 rounded-xl px-3 py-1.5 bg-white text-neutral-800 font-bold focus:outline-none focus:ring-2 focus:ring-emerald-800/10 focus:border-emerald-800 transition-all"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="text-[9px] font-bold text-neutral-400 uppercase tracking-wider block mb-1">Excess Mileage ($)</label>
+                                  <input
+                                    type="number"
+                                    value={vehicle.contracted_excess_mileage_cost ?? vehicle.excess_mileage_cost ?? 0}
+                                    onChange={(e) => updateTempVehicleField(index, 'contracted_excess_mileage_cost', Number(e.target.value) || 0)}
+                                    className="w-full text-xs border border-neutral-200 rounded-xl px-3 py-1.5 bg-white text-neutral-800 font-bold focus:outline-none focus:ring-2 focus:ring-emerald-800/10 focus:border-emerald-800 transition-all"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="text-[9px] font-bold text-neutral-400 uppercase tracking-wider block mb-1">Other Allowance ($)</label>
+                                  <input
+                                    type="number"
+                                    value={vehicle.contracted_other_allowance ?? vehicle.other_allowance ?? 0}
+                                    onChange={(e) => updateTempVehicleField(index, 'contracted_other_allowance', Number(e.target.value) || 0)}
+                                    className="w-full text-xs border border-neutral-200 rounded-xl px-3 py-1.5 bg-white text-neutral-800 font-bold focus:outline-none focus:ring-2 focus:ring-emerald-800/10 focus:border-emerald-800 transition-all"
+                                  />
+                                </div>
+                                <div>
+                                  <div className="flex items-center justify-between mb-1">
+                                    <label className="text-[9px] font-bold text-neutral-400 uppercase tracking-wider block">Distance (km)</label>
+                                    <span className="text-[9px] font-black text-emerald-700">Calc: {getDayTotalKmFromActivities(activeDay)} km</span>
+                                  </div>
+                                  <input
+                                    type="number"
+                                    value={vehicle.distance_km ?? getDayTotalKmFromActivities(activeDay)}
+                                    onChange={(e) => updateTempVehicleField(index, 'distance_km', Number(e.target.value) || 0)}
+                                    className="w-full text-xs border border-neutral-200 rounded-xl px-3 py-1.5 bg-white text-neutral-800 font-bold focus:outline-none focus:ring-2 focus:ring-emerald-800/10 focus:border-emerald-800 transition-all"
+                                  />
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Charged Cost Block */}
+                            <div className="bg-emerald-50/30 rounded-xl p-3 border border-emerald-100 space-y-2">
+                              <span className="text-[9px] font-extrabold text-emerald-800 uppercase tracking-wider block">Charged Cost (Selling Price)</span>
+                              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                                <div>
+                                  <label className="text-[9px] font-bold text-emerald-855 uppercase tracking-wider block mb-1 font-semibold">Rate ($)</label>
+                                  <input
+                                    type="number"
+                                    value={vehicle.charged_per_day_rate ?? vehicle.contracted_per_day_rate ?? vehicle.per_day_rate ?? 0}
+                                    onChange={(e) => updateTempVehicleField(index, 'charged_per_day_rate', Number(e.target.value) || 0)}
+                                    className="w-full text-xs border border-emerald-250 rounded-xl px-3 py-1.5 bg-white text-emerald-950 font-bold focus:outline-none focus:ring-2 focus:ring-emerald-800/20 focus:border-emerald-800 transition-all"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="text-[9px] font-bold text-emerald-855 uppercase tracking-wider block mb-1 font-semibold">Excess Mileage ($)</label>
+                                  <input
+                                    type="number"
+                                    value={vehicle.charged_excess_mileage_cost ?? vehicle.contracted_excess_mileage_cost ?? vehicle.excess_mileage_cost ?? 0}
+                                    onChange={(e) => updateTempVehicleField(index, 'charged_excess_mileage_cost', Number(e.target.value) || 0)}
+                                    className="w-full text-xs border border-emerald-250 rounded-xl px-3 py-1.5 bg-white text-emerald-950 font-bold focus:outline-none focus:ring-2 focus:ring-emerald-800/20 focus:border-emerald-800 transition-all"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="text-[9px] font-bold text-emerald-855 uppercase tracking-wider block mb-1 font-semibold">Other Allowance ($)</label>
+                                  <input
+                                    type="number"
+                                    value={vehicle.charged_other_allowance ?? vehicle.contracted_other_allowance ?? vehicle.other_allowance ?? 0}
+                                    onChange={(e) => updateTempVehicleField(index, 'charged_other_allowance', Number(e.target.value) || 0)}
+                                    className="w-full text-xs border border-emerald-250 rounded-xl px-3 py-1.5 bg-white text-emerald-950 font-bold focus:outline-none focus:ring-2 focus:ring-emerald-800/20 focus:border-emerald-800 transition-all"
+                                  />
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Notes */}
+                            <div>
+                              <label className="text-[9px] font-bold text-neutral-400 uppercase tracking-wider block mb-1">Notes / Instructions</label>
+                              <input
+                                type="text"
+                                placeholder="Add notes for this vehicle assignment on Day ..."
+                                value={vehicle.notes || ''}
+                                onChange={(e) => updateTempVehicleField(index, 'notes', e.target.value)}
+                                className="w-full text-xs border border-neutral-200 rounded-xl px-3 py-2 bg-white text-neutral-800 font-bold focus:outline-none focus:ring-2 focus:ring-emerald-800/10 focus:border-emerald-800 transition-all"
+                              />
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+
+                {/* Modal Footer */}
+                <div className="px-6 py-4 border-t border-neutral-100 flex items-center justify-end gap-2 bg-neutral-50/50">
+                  <button
+                    onClick={() => setAllocationModal(null)}
+                    className="px-4 py-2 border border-neutral-200 hover:bg-neutral-50 text-neutral-500 rounded-xl text-xs font-bold transition-all cursor-pointer shadow-xs"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    onClick={saveVehiclesModal}
+                    className="px-5 py-2 bg-emerald-855 hover:bg-emerald-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer shadow-xs"
+                  >
+                    Save Changes
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })(), document.body)}
 
 
 
         {/* Daily Cost Summary Banner */}
         <div className="bg-gradient-to-tr from-neutral-50/70 to-emerald-50/20 rounded-2xl border border-neutral-200/50 p-6 shadow-sm space-y-5 animate-in fade-in duration-200">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-neutral-200/60 pb-3">
-              <div className="flex items-center gap-3">
-                <h5 className="text-xs font-bold text-neutral-600 uppercase tracking-wider flex items-center gap-2">
-                  <Coins className="w-4 h-4 text-emerald-800 shrink-0" />
-                  <span>Day {activeDay} Cost Summary ({travelStyle} Tier)</span>
-                </h5>
-                {tripData?.dayCostOverrides?.[activeDay] && (
-                  <button
-                    onClick={() => handleResetDayCostOverrides(activeDay)}
-                    className="text-[10px] text-red-700 hover:text-red-800 bg-red-50 hover:bg-red-100 border border-red-200/50 px-2 py-0.5 rounded-lg transition-all font-bold flex items-center gap-1 shrink-0 cursor-pointer shadow-xs"
-                    title="Reset all overrides for this day"
-                  >
-                    Reset to Auto
-                  </button>
-                )}
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="text-[10px] font-bold text-neutral-400 uppercase tracking-wider">Est. Day Total:</span>
-                <span className="text-lg font-black text-emerald-800 bg-emerald-50 border border-emerald-100 px-3 py-1 rounded-xl">
-                  ${calculateDayTotal(activeDay).total.toFixed(2)}
-                </span>
-              </div>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-neutral-200/60 pb-3">
+            <div className="flex items-center gap-3">
+              <h5 className="text-xs font-bold text-neutral-600 uppercase tracking-wider flex items-center gap-2">
+                <Coins className="w-4 h-4 text-emerald-800 shrink-0" />
+                <span>Day {activeDay} Cost Summary ({travelStyle} Tier)</span>
+              </h5>
+              {tripData?.dayCostOverrides?.[activeDay] && (
+                <button
+                  onClick={() => handleResetDayCostOverrides(activeDay)}
+                  className="text-[10px] text-red-700 hover:text-red-800 bg-red-50 hover:bg-red-100 border border-red-200/50 px-2 py-0.5 rounded-lg transition-all font-bold flex items-center gap-1 shrink-0 cursor-pointer shadow-xs"
+                  title="Reset all overrides for this day"
+                >
+                  Reset to Auto
+                </button>
+              )}
             </div>
+            <div className="flex items-center gap-2">
+              <span className="text-[10px] font-bold text-neutral-400 uppercase tracking-wider">Est. Day Total:</span>
+              <span className="text-lg font-black text-emerald-800 bg-emerald-50 border border-emerald-100 px-3 py-1 rounded-xl">
+                ${calculateDayTotal(activeDay).total.toFixed(2)}
+              </span>
+            </div>
+          </div>
 
-            {(() => {
-              const renderCostCard = (
-                label: string,
-                field: 'hotel' | 'meals' | 'activities' | 'transport' | 'concierge' | 'agencyFeePercent',
-                value: number,
-                icon: React.ReactNode,
-                paxText?: string
-              ) => {
-                const isEditing = editingDayField?.dayNum === activeDay && editingDayField?.field === field;
-                const isOverridden = field !== 'transport' && field !== 'meals' && field !== 'activities' && tripData?.dayCostOverrides?.[activeDay]?.[field] !== undefined;
-
-                return (
-                  <div className="bg-white p-4 rounded-xl border border-neutral-200/50 shadow-sm hover:shadow-md transition-all flex flex-col justify-between gap-2 relative group min-h-[90px]">
-                    <div className="flex items-center justify-between text-neutral-400">
-                      <div className="flex items-center gap-2">
-                        {icon}
-                        <span className="text-[10px] font-bold uppercase tracking-wider">{label}</span>
-                      </div>
-                      {!isEditing && field !== 'transport' && field !== 'meals' && field !== 'activities' && (
-                        <button
-                          onClick={() => {
-                            setEditingDayField({ dayNum: activeDay, field });
-                            setEditingDayValue(value.toString());
-                          }}
-                          className="opacity-0 group-hover:opacity-100 hover:text-emerald-800 transition-opacity p-0.5 cursor-pointer"
-                          title={`Edit ${label}`}
-                        >
-                          <Pencil className="w-3 h-3 text-neutral-400 hover:text-emerald-800" />
-                        </button>
-                      )}
-                    </div>
-
-                    {isEditing ? (
-                      <div className="flex items-center gap-1.5 mt-1">
-                        <input
-                          type="number"
-                          step="any"
-                          value={editingDayValue}
-                          onChange={(e) => setEditingDayValue(e.target.value)}
-                          className="w-full bg-[#FBFBFA] border border-neutral-300 text-neutral-805 rounded px-1.5 py-0.5 text-xs outline-none focus:border-emerald-800 focus:ring-1 focus:ring-emerald-850/10"
-                          autoFocus
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') handleSaveDayCostOverride(activeDay, field, editingDayValue);
-                            if (e.key === 'Escape') setEditingDayField(null);
-                          }}
-                        />
-                        <button
-                          onClick={() => handleSaveDayCostOverride(activeDay, field, editingDayValue)}
-                          className="text-emerald-700 hover:text-emerald-950 shrink-0 cursor-pointer"
-                          title="Save"
-                        >
-                          <Check className="w-3.5 h-3.5 font-black" />
-                        </button>
-                        <button
-                          onClick={() => setEditingDayField(null)}
-                          className="text-neutral-400 hover:text-neutral-600 shrink-0 cursor-pointer"
-                          title="Cancel"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="flex items-baseline justify-between gap-2">
-                        <span className={`text-base font-extrabold ${isOverridden ? 'text-amber-600 font-black' : 'text-neutral-800'}`}>
-                          {field === 'agencyFeePercent' ? `${value}%` : `$${value.toFixed(2)}`}
-                        </span>
-                        {paxText && <span className="text-[9px] text-neutral-400 font-bold shrink-0">{paxText}</span>}
-                      </div>
-                    )}
-                  </div>
-                );
-              };
-
-              const dayTotalObj = calculateDayTotal(activeDay);
+          {(() => {
+            const renderCostCard = (
+              label: string,
+              field: 'hotel' | 'meals' | 'activities' | 'transport' | 'concierge' | 'agencyFeePercent',
+              value: number,
+              icon: React.ReactNode,
+              paxText?: string
+            ) => {
+              const isEditing = editingDayField?.dayNum === activeDay && editingDayField?.field === field;
+              const isOverridden = field !== 'transport' && field !== 'meals' && field !== 'activities' && tripData?.dayCostOverrides?.[activeDay]?.[field] !== undefined;
 
               return (
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-4">
-                  {renderCostCard('Hotel Cost', 'hotel', dayTotalObj.hotel, <BedDouble className="w-4 h-4 text-amber-605 shrink-0" />)}
-                  {renderCostCard('Meals', 'meals', dayTotalObj.meals, <Utensils className="w-4 h-4 text-rose-600 shrink-0" />, `(${(adults || 0) + (children || 0)} Pax)`)}
-                  {renderCostCard('Activities', 'activities', dayTotalObj.activities, <Ticket className="w-4 h-4 text-violet-600 shrink-0" />)}
-                  {renderCostCard(
-                    'Transport',
-                    'transport',
-                    dayTotalObj.transport,
-                    <Car className="w-4 h-4 text-sky-600 shrink-0" />,
-                    chauffeurNeeded && guideNeeded
-                      ? '(Vehicle, Chauffeur & Guide)'
-                      : chauffeurNeeded
-                        ? '(Vehicle & Chauffeur)'
-                        : guideNeeded
-                          ? '(Guide Only)'
-                          : '(Not Enabled)'
+                <div className="bg-white p-4 rounded-xl border border-neutral-200/50 shadow-sm hover:shadow-md transition-all flex flex-col justify-between gap-2 relative group min-h-[90px]">
+                  <div className="flex items-center justify-between text-neutral-400">
+                    <div className="flex items-center gap-2">
+                      {icon}
+                      <span className="text-[10px] font-bold uppercase tracking-wider">{label}</span>
+                    </div>
+                    {!isEditing && field !== 'transport' && field !== 'meals' && field !== 'activities' && (
+                      <button
+                        onClick={() => {
+                          setEditingDayField({ dayNum: activeDay, field });
+                          setEditingDayValue(value.toString());
+                        }}
+                        className="opacity-0 group-hover:opacity-100 hover:text-emerald-800 transition-opacity p-0.5 cursor-pointer"
+                        title={`Edit ${label}`}
+                      >
+                        <Pencil className="w-3 h-3 text-neutral-400 hover:text-emerald-800" />
+                      </button>
+                    )}
+                  </div>
+
+                  {isEditing ? (
+                    <div className="flex items-center gap-1.5 mt-1">
+                      <input
+                        type="number"
+                        step="any"
+                        value={editingDayValue}
+                        onChange={(e) => setEditingDayValue(e.target.value)}
+                        className="w-full bg-[#FBFBFA] border border-neutral-300 text-neutral-805 rounded px-1.5 py-0.5 text-xs outline-none focus:border-emerald-800 focus:ring-1 focus:ring-emerald-850/10"
+                        autoFocus
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') handleSaveDayCostOverride(activeDay, field, editingDayValue);
+                          if (e.key === 'Escape') setEditingDayField(null);
+                        }}
+                      />
+                      <button
+                        onClick={() => handleSaveDayCostOverride(activeDay, field, editingDayValue)}
+                        className="text-emerald-700 hover:text-emerald-950 shrink-0 cursor-pointer"
+                        title="Save"
+                      >
+                        <Check className="w-3.5 h-3.5 font-black" />
+                      </button>
+                      <button
+                        onClick={() => setEditingDayField(null)}
+                        className="text-neutral-400 hover:text-neutral-600 shrink-0 cursor-pointer"
+                        title="Cancel"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className={`text-base font-extrabold ${isOverridden ? 'text-amber-600 font-black' : 'text-neutral-800'}`}>
+                        {field === 'agencyFeePercent' ? `${value}%` : `$${value.toFixed(2)}`}
+                      </span>
+                      {paxText && <span className="text-[9px] text-neutral-400 font-bold shrink-0">{paxText}</span>}
+                    </div>
                   )}
-                  {renderCostCard('Agency Fee', 'agencyFeePercent', dayTotalObj.agencyFeePercent, <Coins className="w-4 h-4 text-emerald-600 shrink-0" />, `($${dayTotalObj.agencyFee.toFixed(2)})`)}
                 </div>
               );
-            })()}
-          </div>
+            };
+
+            const dayTotalObj = calculateDayTotal(activeDay);
+
+            return (
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-4">
+                {renderCostCard('Hotel Cost', 'hotel', dayTotalObj.hotel, <BedDouble className="w-4 h-4 text-amber-605 shrink-0" />)}
+                {renderCostCard('Meals', 'meals', dayTotalObj.meals, <Utensils className="w-4 h-4 text-rose-600 shrink-0" />, `(${(adults || 0) + (children || 0)} Pax)`)}
+                {renderCostCard('Activities', 'activities', dayTotalObj.activities, <Ticket className="w-4 h-4 text-violet-600 shrink-0" />)}
+                {renderCostCard(
+                  'Transport',
+                  'transport',
+                  dayTotalObj.transport,
+                  <Car className="w-4 h-4 text-sky-600 shrink-0" />,
+                  chauffeurNeeded && guideNeeded
+                    ? '(Vehicle, Chauffeur & Guide)'
+                    : chauffeurNeeded
+                      ? '(Vehicle & Chauffeur)'
+                      : guideNeeded
+                        ? '(Guide Only)'
+                        : '(Not Enabled)'
+                )}
+                {renderCostCard('Agency Fee', 'agencyFeePercent', dayTotalObj.agencyFeePercent, <Coins className="w-4 h-4 text-emerald-600 shrink-0" />, `($${dayTotalObj.agencyFee.toFixed(2)})`)}
+              </div>
+            );
+          })()}
+        </div>
 
         {/* Schedule list */}
         <div className="space-y-5">
@@ -30375,7 +30388,7 @@ function AIItineraryBuilder({
                             setReqShowVehiclePicker(false);
                             setReqPickedVehicles([]);
                             setShowTransportReqModal(true);
-                              setReqPickedVehicles([]);
+                            setReqPickedVehicles([]);
                           }}
                           disabled={isLockedByOther}
                           className={`flex items-center gap-1.5 px-3 py-2 rounded-xl border text-[10px] font-extrabold transition-all duration-200 shadow-sm ${block.transport_requirement
@@ -30546,33 +30559,33 @@ function AIItineraryBuilder({
             })}
           />
         ) : (
-        <ItineraryPdfTemplateNew
-          ref={printRef}
-          itinerary={itinerary}
-          touristData={touristData}
-          travelStyle={travelStyle}
-          singleRoomsCount={singleRoomsCount}
-          doubleRoomsCount={doubleRoomsCount}
-          tripleRoomsCount={tripleRoomsCount}
-          familyRoomsCount={familyRoomsCount}
-          guideNeeded={guideNeeded}
-          chauffeurNeeded={chauffeurNeeded}
-          appSettings={appSettings}
-          masterData={masterData}
-          dayCostOverrides={tripData?.dayCostOverrides}
-          dailyDriverAssignments={dailyDriverAssignments}
-          dailyVehicleAssignments={dailyVehicleAssignments}
-          accommodations={tripData?.accommodations}
-          conciergeTotal={computeConciergeDisplayTotal(selectedTourConcierges, availableConciergeCostItems, touristData, itinerary)}
-          tourConcierges={Array.from(selectedTourConcierges.values()).filter(v => v.selected).map((v: any) => {
-            const costObj = availableConciergeCostItems.find(c => c.id === v.concierge_cost_item_id);
-            return {
-              ...v,
-              costing_basis: v.costing_basis || costObj?.costing_basis || '',
-              cost_item: v.cost_item || costObj
-            };
-          })}
-        />
+          <ItineraryPdfTemplateNew
+            ref={printRef}
+            itinerary={itinerary}
+            touristData={touristData}
+            travelStyle={travelStyle}
+            singleRoomsCount={singleRoomsCount}
+            doubleRoomsCount={doubleRoomsCount}
+            tripleRoomsCount={tripleRoomsCount}
+            familyRoomsCount={familyRoomsCount}
+            guideNeeded={guideNeeded}
+            chauffeurNeeded={chauffeurNeeded}
+            appSettings={appSettings}
+            masterData={masterData}
+            dayCostOverrides={tripData?.dayCostOverrides}
+            dailyDriverAssignments={dailyDriverAssignments}
+            dailyVehicleAssignments={dailyVehicleAssignments}
+            accommodations={tripData?.accommodations}
+            conciergeTotal={computeConciergeDisplayTotal(selectedTourConcierges, availableConciergeCostItems, touristData, itinerary)}
+            tourConcierges={Array.from(selectedTourConcierges.values()).filter(v => v.selected).map((v: any) => {
+              const costObj = availableConciergeCostItems.find(c => c.id === v.concierge_cost_item_id);
+              return {
+                ...v,
+                costing_basis: v.costing_basis || costObj?.costing_basis || '',
+                cost_item: v.cost_item || costObj
+              };
+            })}
+          />
         )}
       </div>
     </div>

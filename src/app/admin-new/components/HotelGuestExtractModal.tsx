@@ -16,6 +16,8 @@ import {
   Loader2,
   Mail,
   FileText,
+  Eye,
+  Paperclip,
 } from 'lucide-react';
 import { InternalItineraryBlock } from '@/other/interfaces';
 import { TouristDataDTO } from '@/dtos/tourist-data.dto';
@@ -24,6 +26,7 @@ import { sendHotelGuestListEmailAction } from '@/actions/admin.actions';
 
 export interface HotelStayPreset {
   key: string;
+  poBlockId?: string;
   hotelId?: string;
   hotelName: string;
   hotelEmail: string;
@@ -42,8 +45,10 @@ interface HotelGuestExtractModalProps {
   itinerary: InternalItineraryBlock[];
   masterHotels: any[];
   accommodations?: any[];
+  poBlocks?: any[];
   initialStay?: HotelStayPreset | null;
   tourId?: string | null;
+  onEmailSent?: () => void;
 }
 
 interface GuestTableRow {
@@ -100,6 +105,18 @@ function escapeHtml(val: string): string {
     .replace(/'/g, '&#39;');
 }
 
+function parseRecipientEmails(raw?: string): string[] {
+  const list: string[] = [];
+  for (const part of (raw || '').split(/[;\n]|,(?=(?:[^"]*"[^"]*")*[^"]*$)/)) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    const m = trimmed.match(/<\s*([^<>\s@]+@[^<>\s@]+)\s*>/) || trimmed.match(/([^<>\s,;"']+@[^<>\s,;"']+)/);
+    const addr = m ? m[1].trim() : '';
+    if (addr && !list.some(r => r.toLowerCase() === addr.toLowerCase())) list.push(addr);
+  }
+  return list;
+}
+
 function normalizeMealPlanLabel(raw?: string): string {
   const s = String(raw || '').trim();
   if (!s) return 'Bed & Breakfast (BB)';
@@ -119,7 +136,10 @@ export function HotelGuestExtractModal({
   itinerary,
   masterHotels,
   accommodations,
+  poBlocks,
   initialStay,
+  tourId,
+  onEmailSent,
 }: HotelGuestExtractModalProps) {
   const arrivalDate = touristData.preferences?.arrival_date || '';
   const leadFullName = `${touristData.profile?.first_name || ''} ${touristData.profile?.last_name || ''}`.trim() || 'Valued Guest';
@@ -290,6 +310,8 @@ export function HotelGuestExtractModal({
 
   // Form states
   const [selectedHotelKey, setSelectedHotelKey] = useState<string>('');
+  const [selectedHotelId, setSelectedHotelId] = useState<string | undefined>(undefined);
+  const [selectedPoBlockId, setSelectedPoBlockId] = useState<string | undefined>(undefined);
   const [hotelName, setHotelName] = useState<string>('');
   const [toEmail, setToEmail] = useState<string>('');
   const [ccEmail, setCcEmail] = useState<string>('');
@@ -306,8 +328,22 @@ export function HotelGuestExtractModal({
 
   const computedNights = useMemo(() => diffNights(checkIn, checkOut), [checkIn, checkOut]);
 
+  const resolvePoBlockIdForHotel = (hId?: string, explicitBlockId?: string): string | undefined => {
+    if (explicitBlockId) return explicitBlockId;
+    if (!hId || !Array.isArray(poBlocks)) return undefined;
+    const match = poBlocks.find(
+      (b: any) =>
+        b?.block_type === 'hotel' &&
+        (b?.vendor_id === hId ||
+          (Array.isArray(b?.items) && b.items.some((it: any) => it?.hotel_id === hId || it?.daily_activity?.hotel_id === hId)))
+    );
+    return match?.id;
+  };
+
   const applyPreset = (preset: HotelStayPreset) => {
     setSelectedHotelKey(preset.key);
+    setSelectedHotelId(preset.hotelId);
+    setSelectedPoBlockId(resolvePoBlockIdForHotel(preset.hotelId, preset.poBlockId));
     setHotelName(preset.hotelName);
     setToEmail(preset.hotelEmail || '');
     setCheckIn(preset.checkIn || '');
@@ -363,6 +399,8 @@ export function HotelGuestExtractModal({
       const id = val.replace(/^master-/, '');
       const h = (masterHotels || []).find((x: any) => String(x.id) === id);
       if (h) {
+        setSelectedHotelId(h.id);
+        setSelectedPoBlockId(resolvePoBlockIdForHotel(h.id));
         setHotelName(h.name || '');
         setToEmail(h.reservation_email || h.sales_email || h.email || '');
         const cIn = checkIn || touristData.preferences?.arrival_date || '';
@@ -634,6 +672,10 @@ export function HotelGuestExtractModal({
         htmlBody: buildEmailHtmlBody(),
         xlsxBase64,
         xlsxFilename,
+        tourId: tourId || undefined,
+        poBlockId: selectedPoBlockId || undefined,
+        vendorId: selectedHotelId || undefined,
+        vendorName: hotelName.trim() || undefined,
       });
 
       if (res.success) {
@@ -641,6 +683,7 @@ export function HotelGuestExtractModal({
           type: 'success',
           text: `Guest details email sent successfully to ${toEmail.trim()}${attachExcel ? ' (with Excel attachment)' : ''}.`,
         });
+        onEmailSent?.();
       } else {
         setSendFeedback({ type: 'error', text: res.error || 'Failed to send email.' });
       }
@@ -923,27 +966,41 @@ export function HotelGuestExtractModal({
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <label className="text-[10px] font-bold text-neutral-500 uppercase tracking-wide block mb-1">
-                  To (Hotel Reservations Email) *
-                </label>
-                <input
-                  type="text"
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-[10px] font-bold text-neutral-500 uppercase tracking-wide">
+                    To (Hotel Reservations Email) *
+                  </label>
+                  {parseRecipientEmails(toEmail).length > 0 && (
+                    <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+                      {parseRecipientEmails(toEmail).length} {parseRecipientEmails(toEmail).length === 1 ? 'recipient' : 'recipients'}
+                    </span>
+                  )}
+                </div>
+                <textarea
+                  rows={2}
                   value={toEmail}
                   onChange={e => setToEmail(e.target.value)}
-                  placeholder="reservations@hotel.com (comma-separated for multiple)"
+                  placeholder="reservations@hotel.com or paste Gmail/Outlook list (Name <email@domain.com>, ...)"
                   className="w-full px-3 py-2 text-xs rounded-xl border border-neutral-200 bg-white focus:outline-none focus:border-emerald-800"
                 />
               </div>
 
               <div>
-                <label className="text-[10px] font-bold text-neutral-500 uppercase tracking-wide block mb-1">
-                  CC (Optional)
-                </label>
-                <input
-                  type="text"
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-[10px] font-bold text-neutral-500 uppercase tracking-wide">
+                    CC (Optional)
+                  </label>
+                  {parseRecipientEmails(ccEmail).length > 0 && (
+                    <span className="text-[10px] font-bold text-neutral-600 bg-neutral-100 border border-neutral-200 px-2 py-0.5 rounded-full">
+                      {parseRecipientEmails(ccEmail).length} CC
+                    </span>
+                  )}
+                </div>
+                <textarea
+                  rows={2}
                   value={ccEmail}
                   onChange={e => setCcEmail(e.target.value)}
-                  placeholder="concierge@nilathra.com"
+                  placeholder="concierge@nilathra.com (supports Name <email> & multi-line lists)"
                   className="w-full px-3 py-2 text-xs rounded-xl border border-neutral-200 bg-white focus:outline-none focus:border-emerald-800"
                 />
               </div>
@@ -982,6 +1039,75 @@ export function HotelGuestExtractModal({
                 {sendFeedback.text}
               </div>
             )}
+          </div>
+
+          {/* Section 4: Live Exact Email Preview */}
+          <div className="bg-white rounded-2xl border border-neutral-200/80 p-5 shadow-2xs space-y-3">
+            <div className="flex items-center justify-between flex-wrap gap-2 border-b border-neutral-100 pb-3">
+              <div className="flex items-center gap-2">
+                <Eye className="w-4 h-4 text-emerald-800" />
+                <h4 className="text-xs font-extrabold text-neutral-800 uppercase tracking-wider">
+                  4. Exact Email Preview (Live)
+                </h4>
+              </div>
+              <span className="text-[10px] font-semibold text-neutral-400">
+                Updates automatically as you edit details above
+              </span>
+            </div>
+
+            {/* Email Envelope Summary */}
+            <div className="rounded-xl border border-neutral-200 bg-neutral-50/70 px-4 py-3 text-xs space-y-1.5">
+              <div className="flex gap-2">
+                <span className="font-bold text-neutral-500 w-16 shrink-0">To:</span>
+                <span className="text-neutral-800 font-mono text-[11px] break-all">
+                  {parseRecipientEmails(toEmail).length > 0
+                    ? parseRecipientEmails(toEmail).join(', ')
+                    : <span className="italic text-neutral-400 font-sans">No recipient entered yet</span>}
+                </span>
+              </div>
+              {parseRecipientEmails(ccEmail).length > 0 && (
+                <div className="flex gap-2">
+                  <span className="font-bold text-neutral-500 w-16 shrink-0">CC:</span>
+                  <span className="text-neutral-700 font-mono text-[11px] break-all">
+                    {parseRecipientEmails(ccEmail).join(', ')}
+                  </span>
+                </div>
+              )}
+              <div className="flex gap-2">
+                <span className="font-bold text-neutral-500 w-16 shrink-0">Subject:</span>
+                <span className="text-neutral-900 font-semibold">
+                  {subject.trim() || `Guest Details & Rooming List — ${leadFullName}`}
+                </span>
+              </div>
+              {attachExcel && (
+                <div className="flex items-center gap-2 pt-1">
+                  <span className="font-bold text-neutral-500 w-16 shrink-0">Attach:</span>
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-semibold">
+                    <Paperclip className="w-3 h-3" />
+                    {getExcelFilename()}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {/* Branded Nilathra Email Body Frame */}
+            <div className="rounded-2xl border border-neutral-200 overflow-hidden bg-white shadow-inner">
+              <div className="bg-[#0A251D] px-6 py-4 text-center border-b-2 border-[#D4AF37]">
+                <div className="text-[10px] font-bold tracking-[0.35em] text-[#E8C868] uppercase">
+                  Nilathra Collection
+                </div>
+                <div className="text-base font-serif font-bold text-white mt-1">
+                  Guest Details &amp; Rooming List
+                </div>
+              </div>
+              <div className="p-5 sm:p-6 overflow-x-auto text-[14px] text-[#374151] leading-relaxed">
+                <div dangerouslySetInnerHTML={{ __html: buildEmailHtmlBody() }} />
+                <p className="mt-7 text-[14px] text-[#4a4a4a]">
+                  For any further assistance, please contact us at{' '}
+                  <span className="text-[#C9A84C] font-semibold">concierge@nilathra.com</span>.
+                </p>
+              </div>
+            </div>
           </div>
         </div>
 

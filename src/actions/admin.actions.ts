@@ -2269,9 +2269,13 @@ export async function sendHotelGuestListEmailAction(options: {
     htmlBody: string;
     xlsxBase64?: string;
     xlsxFilename?: string;
+    tourId?: string;
+    poBlockId?: string;
+    vendorId?: string;
+    vendorName?: string;
 }) {
     try {
-        const { to, cc, from, subject, htmlBody, xlsxBase64, xlsxFilename } = options;
+        const { to, cc, from, subject, htmlBody, xlsxBase64, xlsxFilename, tourId, poBlockId, vendorId, vendorName } = options;
 
         const parseRecipients = (raw?: string): string[] => {
             const list: string[] = [];
@@ -2339,6 +2343,36 @@ export async function sendHotelGuestListEmailAction(options: {
         if (!res.ok) {
             console.error("Resend hotel guest list email delivery failed:", resJson);
             return { success: false, error: resJson.message || "Failed to send email via Resend." };
+        }
+
+        // Record in RFQ & RFP Email Dispatch History (tour_rfq_emails)
+        if (tourId) {
+            try {
+                let sentBy: string | undefined;
+                try {
+                    const supabase = await createClient();
+                    const { data: { user } } = await supabase.auth.getUser();
+                    sentBy = user?.id;
+                } catch {
+                    // ignore auth lookup failure
+                }
+
+                await VendorEmailHistoryService.logRfqEmail({
+                    tour_id: tourId,
+                    vendor_id: vendorId || undefined,
+                    vendor_name: vendorName || undefined,
+                    vendor_type: 'hotel',
+                    recipient_email: recipients.join(', '),
+                    sender_email: sender,
+                    subject,
+                    body_html: html,
+                    attachments: xlsxFilename ? [{ filename: xlsxFilename }] : [],
+                    sent_by: sentBy,
+                    po_block_id: poBlockId || undefined,
+                });
+            } catch (logErr) {
+                console.error("Failed to log guest details email to dispatch history:", logErr);
+            }
         }
 
         return { success: true, data: resJson };
