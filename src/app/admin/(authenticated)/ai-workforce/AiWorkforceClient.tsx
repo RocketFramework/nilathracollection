@@ -1277,12 +1277,98 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
 
               {/* TAB 3: KNOWLEDGE BASE */}
               {activeTab === 'knowledge' && (
-                <div className="p-6 space-y-4">
+                <div className="p-6 space-y-5">
+                  {/* Live Database Knowledge Sources (Concierge SPOC Only) */}
+                  {isConciergeSpocAgent && (() => {
+                    const tools = selectedAgent.allowed_tools || [];
+                    const hasGranular = tools.some((t) =>
+                      ['read_tour_tasks', 'read_tour_pos', 'read_tour_financials'].includes(t)
+                    );
+                    const liveSources = [
+                      {
+                        label: 'Active Tours, Itineraries & Companions',
+                        table: 'tours · tour_itineraries · daily_activities · tourist_team',
+                        enabled: tools.length === 0 || tools.includes('read_active_tours'),
+                        note: 'Reads live dates, hotels, meal plans, companions, drivers & assigned Tour Agent.',
+                      },
+                      {
+                        label: 'Tour Tasks & Team Assignments',
+                        table: 'tour_tasks',
+                        enabled: !hasGranular || tools.includes('read_tour_tasks'),
+                        note: 'Reads existing open/completed tasks so Rohan avoids duplicates and routes new tasks accurately.',
+                      },
+                      {
+                        label: 'Purchase Orders & Supplier Confirmations',
+                        table: 'purchase_orders · tour_rfq_emails · tour_rfp_emails · hotels',
+                        enabled: !hasGranular || tools.includes('read_tour_pos'),
+                        note: 'Reads PO statuses & hotel contacts (supplier net costs are strictly firewalled from tourist replies).',
+                      },
+                      {
+                        label: 'Customer Invoices & Payments (Firewalled)',
+                        table: 'customer_invoices · customer_advance_payments',
+                        enabled: !hasGranular || tools.includes('read_tour_financials'),
+                        note: 'Reads customer totals & balance due (strictly firewalled — never exposed in supplier replies).',
+                      },
+                      {
+                        label: 'Gmail Inbound & Thread History',
+                        table: 'Gmail API (@nilathra.com via Cloudflare)',
+                        enabled: tools.includes('read_gmail_inbox'),
+                        note: 'Reads full chronological thread context before drafting each reply.',
+                      },
+                    ];
+
+                    return (
+                      <div className="rounded-2xl border border-[#0F2421]/15 bg-[#FAF8F4] p-4 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <h4 className="font-bold text-sm text-[#0F2421]">
+                              Live Connected Nilathra Database Context
+                            </h4>
+                            <p className="text-[11px] text-[#6B7280]">
+                              Unlike editorial agents, {selectedAgent.name} queries live operational records for each matched tour in real time.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab('authority')}
+                            className="px-3 py-1.5 rounded-xl bg-white border border-neutral-200 hover:border-emerald-700 text-[11px] font-bold text-[#0F2421] cursor-pointer"
+                          >
+                            Manage Data Permissions
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                          {liveSources.map((src) => (
+                            <div key={src.label} className="rounded-xl bg-white border border-neutral-200/80 p-3 space-y-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-xs font-bold text-neutral-800">{src.label}</span>
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[9px] font-bold uppercase ${
+                                    src.enabled
+                                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                      : 'bg-neutral-100 text-neutral-500 border border-neutral-200'
+                                  }`}
+                                >
+                                  {src.enabled ? 'Connected' : 'Restricted'}
+                                </span>
+                              </div>
+                              <div className="text-[10px] font-mono text-neutral-400">{src.table}</div>
+                              <p className="text-[11px] text-neutral-600">{src.note}</p>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })()}
+
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
-                      <h3 className="font-semibold text-base text-[#2B2B2B]">Knowledge Base</h3>
+                      <h3 className="font-semibold text-base text-[#2B2B2B]">
+                        {isConciergeSpocAgent ? 'Concierge SOPs, Policies & Escalation Playbooks' : 'Knowledge Base'}
+                      </h3>
                       <p className="text-xs text-[#6B7280]">
-                        Active documents (both Global Brand KB and Agent-specific KB) are injected into every prompt for {selectedAgent.name}.
+                        {isConciergeSpocAgent
+                          ? `Static operational policies (cancellation rules, VIP protocols, tone guidelines) injected alongside live tour data for ${selectedAgent.name}.`
+                          : `Active documents (both Global Brand KB and Agent-specific KB) are injected into every prompt for ${selectedAgent.name}.`}
                       </p>
                     </div>
                     <button
@@ -1291,7 +1377,7 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
                         setKbForm({
                           agent_id: selectedAgent.id,
                           title: '',
-                          category: 'Brand & SOP',
+                          category: isConciergeSpocAgent ? 'Concierge Operations' : 'Brand & SOP',
                           content: '',
                           is_active: true,
                         });
@@ -1299,7 +1385,7 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
                       }}
                       className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0F2421] text-[#E8C868] text-xs font-semibold cursor-pointer"
                     >
-                      <Plus size={14} /> Add Knowledge Doc
+                      <Plus size={14} /> {isConciergeSpocAgent ? 'Add Concierge SOP' : 'Add Knowledge Doc'}
                     </button>
                   </div>
 
@@ -1391,9 +1477,18 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
                         onChange={(e) => setAgentForm({ ...agentForm, authority_level: e.target.value as AiAgentAuthorityLevel })}
                         className="w-full px-3 py-2 rounded-xl border border-[#D1D5DB] text-sm bg-white"
                       >
-                        <option value="draft_only">Draft Only (Human Executes)</option>
-                        <option value="approve_to_execute">Approve to Execute (Human Gate)</option>
-                        <option value="autonomous">Autonomous (Auto-Execute)</option>
+                        {isConciergeSpocAgent ? (
+                          <>
+                            <option value="approve_to_execute">Approve to Send (Admin or Assigned Tour SPOC Gate)</option>
+                            <option value="draft_only">Draft Only (Manual Copy/Paste — Sending Disabled)</option>
+                          </>
+                        ) : (
+                          <>
+                            <option value="draft_only">Draft Only (Human Executes)</option>
+                            <option value="approve_to_execute">Approve to Execute (Human Gate)</option>
+                            <option value="autonomous">Autonomous (Auto-Execute)</option>
+                          </>
+                        )}
                       </select>
                     </div>
                     <div>
@@ -1453,9 +1548,16 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-[#374151] mb-2">Allowed Tools</label>
-                    <div className="flex flex-wrap gap-3">
-                      {AI_AGENT_AVAILABLE_TOOLS.map((tool) => {
+                    <label className="block text-xs font-semibold text-[#374151] mb-2">
+                      {isConciergeSpocAgent ? 'Live Database Access & SPOC Operational Permissions' : 'Allowed Tools'}
+                    </label>
+                    <div className="flex flex-wrap gap-2.5">
+                      {AI_AGENT_AVAILABLE_TOOLS.filter((tool) => {
+                        if (isConciergeSpocAgent) return tool.group === 'spoc' || tool.group === 'shared';
+                        if (isLinkedInAgent) return tool.group === 'linkedin' || tool.group === 'shared';
+                        if (isBlogWriter) return tool.group === 'editorial' || tool.group === 'shared';
+                        return true;
+                      }).map((tool) => {
                         const checked = agentForm.allowed_tools.includes(tool.id);
                         return (
                           <label key={tool.id} className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-[#E5E7EB] bg-[#FAF8F5] text-xs cursor-pointer">
@@ -1476,7 +1578,37 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
                     </div>
                   </div>
 
-                  {/* Weekly Autonomous Auto-Pilot Schedule */}
+                  {/* Schedule / Auto-Pilot Section */}
+                  {isConciergeSpocAgent ? (
+                    <div className="rounded-2xl border border-[#D4AF37]/40 bg-[#FAF8F5] p-5 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <h4 className="font-semibold text-sm text-[#0F2421]">Background Inbox Auto-Triage (Approval-Gated)</h4>
+                          <p className="text-xs text-[#6B7280] mt-0.5">
+                            Automatically scans unread <span className="font-mono">@nilathra.com</span> emails during scheduled cron sweeps and queues reply drafts + proposed tasks. Replies are <strong>never</strong> auto-sent without Admin or Tour SPOC approval.
+                          </p>
+                        </div>
+                        <label className="inline-flex items-center gap-2 text-xs font-bold text-[#0F2421] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(agentForm.autopilot_enabled)}
+                            onChange={(e) => setAgentForm({ ...agentForm, autopilot_enabled: e.target.checked })}
+                          />
+                          Enable Background Triage
+                        </label>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-[#374151] mb-1">Triage Focus &amp; Escalation Directives</label>
+                        <textarea
+                          rows={2}
+                          value={agentForm.autopilot_focus_notes || ''}
+                          onChange={(e) => setAgentForm({ ...agentForm, autopilot_focus_notes: e.target.value })}
+                          className="w-full px-3 py-2 rounded-xl border border-[#D1D5DB] text-xs bg-white"
+                          placeholder="e.g., Flag any flight time changes or hotel cancellations as urgent; always route deposit receipts to Finance."
+                        />
+                      </div>
+                    </div>
+                  ) : (
                   <div className="rounded-2xl border border-[#D4AF37]/40 bg-[#FAF8F5] p-5 space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
@@ -1545,6 +1677,7 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
                       />
                     </div>
                   </div>
+                  )}
 
                   <div className="flex items-center justify-between pt-4 border-t border-[#E5E7EB]">
                     <div className="flex items-center gap-4">

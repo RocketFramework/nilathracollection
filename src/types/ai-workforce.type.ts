@@ -52,16 +52,20 @@ export const AI_MODEL_OPTIONS: Array<{
 ];
 
 export const AI_AGENT_AVAILABLE_TOOLS = [
-  { id: 'read_knowledge_base', label: 'Read Knowledge Base' },
-  { id: 'read_existing_blogs', label: 'Read Existing Blog Catalog' },
-  { id: 'draft_blog_post', label: 'Draft & Revise Blog Articles' },
-  { id: 'publish_blog_post', label: 'Publish Blog Articles (Gated by Authority)' },
-  { id: 'draft_linkedin_post', label: 'Draft & Revise LinkedIn Company Posts' },
-  { id: 'publish_linkedin_post', label: 'Publish to LinkedIn Company Page' },
-  { id: 'read_gmail_inbox', label: 'Read Inbound Gmail (@nilathra.com)' },
-  { id: 'read_active_tours', label: 'Read Active Tours, Itineraries & POs' },
-  { id: 'draft_spoc_reply', label: 'Draft Concierge SPOC Email Replies' },
-  { id: 'send_spoc_reply', label: 'Send Approved Replies via Gmail Send-As' },
+  { id: 'read_knowledge_base', label: 'Read Knowledge Base', group: 'shared' },
+  { id: 'read_existing_blogs', label: 'Read Existing Blog Catalog', group: 'editorial' },
+  { id: 'draft_blog_post', label: 'Draft & Revise Blog Articles', group: 'editorial' },
+  { id: 'publish_blog_post', label: 'Publish Blog Articles (Gated by Authority)', group: 'editorial' },
+  { id: 'draft_linkedin_post', label: 'Draft & Revise LinkedIn Company Posts', group: 'linkedin' },
+  { id: 'publish_linkedin_post', label: 'Publish to LinkedIn Company Page', group: 'linkedin' },
+  { id: 'read_gmail_inbox', label: 'Read Inbound Gmail (@nilathra.com)', group: 'spoc' },
+  { id: 'read_active_tours', label: 'Read Active Tours, Itineraries & Companions', group: 'spoc' },
+  { id: 'read_tour_tasks', label: 'Read Existing Tour Tasks & Statuses', group: 'spoc' },
+  { id: 'create_tour_tasks', label: 'Propose & Create Tasks in Task Manager', group: 'spoc' },
+  { id: 'read_tour_pos', label: 'Read Purchase Orders & Supplier Confirmations', group: 'spoc' },
+  { id: 'read_tour_financials', label: 'Read Customer Invoices & Payments (Tourist-Firewalled)', group: 'spoc' },
+  { id: 'draft_spoc_reply', label: 'Draft Concierge SPOC Email Replies', group: 'spoc' },
+  { id: 'send_spoc_reply', label: 'Send Approved Replies via Gmail Send-As', group: 'spoc' },
 ] as const;
 
 export type SpocSenderCategory = 'tourist' | 'supplier' | 'inquiry' | 'noise';

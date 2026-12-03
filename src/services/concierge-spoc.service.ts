@@ -490,15 +490,26 @@ export class ConciergeSpocService {
   }
 
   /**
-   * Assembles the complete live state of a matched tour while enforcing the
+   * Assembles the complete live state of a matched tour while enforcing BOTH
+   * the agent's configured Role Authority scopes (allowed_tools) AND the
    * strict Tourist vs Supplier confidentiality firewall in code.
    */
   private static async buildFirewalledTourContext(
     tourId: string,
     senderCategory: SpocSenderCategory,
-    tourMeta?: SpocTourOptionDTO
+    tourMeta?: SpocTourOptionDTO,
+    allowedTools?: string[]
   ): Promise<string> {
     const db = createAdminClient();
+    const tools = Array.isArray(allowedTools) ? allowedTools : [];
+    const hasGranularSpocScopes = tools.some((t) =>
+      ['read_tour_tasks', 'read_tour_pos', 'read_tour_financials'].includes(t)
+    );
+    // Backward-compatible: if agent still has legacy tool list (without the new granular slugs), default all live read scopes ON
+    const canReadTours = tools.length === 0 || tools.includes('read_active_tours');
+    const canReadPos = !hasGranularSpocScopes || tools.includes('read_tour_pos');
+    const canReadTasks = !hasGranularSpocScopes || tools.includes('read_tour_tasks');
+    const canReadFinancials = !hasGranularSpocScopes || tools.includes('read_tour_financials');
 
     const [
       tourRes,
@@ -509,23 +520,37 @@ export class ConciergeSpocService {
       paymentsRes,
       driversRes,
       vehiclesRes,
+      tourTasks,
     ] = await Promise.all([
       db.from('tours').select('id, status, start_date, end_date, tourist_id, request_id, travel_style').eq('id', tourId).maybeSingle(),
-      db
-        .from('tour_itineraries')
-        .select('id, day_number, date, title, daily_activities(id, title, type, location_name, meal_plan, quantity, time_start, time_end, description)')
-        .eq('tour_id', tourId)
-        .order('day_number', { ascending: true }),
-      db.from('tourist_team').select('full_name, gender, date_of_birth, nationality, room_preference, meal_preference, dietary_preferences, medical_notes').eq('tour_id', tourId),
-      db.from('purchase_orders').select('po_number, vendor_type, vendor_name, status, payment_terms').eq('tour_id', tourId),
-      senderCategory === 'tourist'
+      canReadTours
+        ? db
+            .from('tour_itineraries')
+            .select('id, day_number, date, title, daily_activities(id, title, type, location_name, meal_plan, quantity, time_start, time_end, description)')
+            .eq('tour_id', tourId)
+            .order('day_number', { ascending: true })
+        : Promise.resolve({ data: [] }),
+      canReadTours
+        ? db.from('tourist_team').select('full_name, gender, date_of_birth, nationality, room_preference, meal_preference, dietary_preferences, medical_notes').eq('tour_id', tourId)
+        : Promise.resolve({ data: [] }),
+      canReadPos
+        ? db.from('purchase_orders').select('po_number, vendor_type, vendor_name, status, payment_terms').eq('tour_id', tourId)
+        : Promise.resolve({ data: [] }),
+      canReadFinancials && senderCategory === 'tourist'
         ? db.from('customer_invoices').select('invoice_number, status, total_amount, currency, due_date').eq('tour_id', tourId)
         : Promise.resolve({ data: [] }),
-      senderCategory === 'tourist'
+      canReadFinancials && senderCategory === 'tourist'
         ? db.from('customer_advance_payments').select('amount, currency, payment_date, payment_method').eq('tour_id', tourId)
         : Promise.resolve({ data: [] }),
-      db.from('tour_daily_drivers').select('day_number, driver_name, status').eq('tour_id', tourId),
-      db.from('tour_daily_vehicles').select('day_number, vehicle_name, provider_name, status').eq('tour_id', tourId),
+      canReadTours
+        ? db.from('tour_daily_drivers').select('day_number, driver_name, status').eq('tour_id', tourId)
+        : Promise.resolve({ data: [] }),
+      canReadTours
+        ? db.from('tour_daily_vehicles').select('day_number, vehicle_name, provider_name, status').eq('tour_id', tourId)
+        : Promise.resolve({ data: [] }),
+      canReadTasks
+        ? TaskService.listTasks({ tourId }).catch(() => [])
+        : Promise.resolve([]),
     ]);
 
     const tour = tourRes.data;
@@ -606,6 +631,16 @@ export class ConciergeSpocService {
     const vehicles = vehiclesRes.data || [];
     if (drivers.length > 0 || vehicles.length > 0) {
       lines.push(`\nTransport & Crew Assignments: ${drivers.length} driver day-entries, ${vehicles.length} vehicle day-entries assigned.`);
+    }
+
+    // Existing tour tasks (so Rohan knows what is already open/completed and avoids duplicate task proposals)
+    if (Array.isArray(tourTasks) && tourTasks.length > 0) {
+      lines.push(`\nExisting Internal Tour Tasks (${tourTasks.length} — DO NOT duplicate already-open tasks):`);
+      tourTasks.slice(0, 20).forEach((tk) => {
+        lines.push(
+          `  - Task #${tk.taskNo} [${tk.status.toUpperCase()} | ${tk.priority}] "${tk.title}" — Assigned to: ${tk.assignedToName}${tk.dueAt ? ` (Due: ${tk.dueAt.split('T')[0]})` : ''}`
+        );
+      });
     }
 
     // Customer financial status ONLY for tourist-facing replies
@@ -774,7 +809,8 @@ export class ConciergeSpocService {
       deepTourContext = await this.buildFirewalledTourContext(
         preMatchedTour.id,
         preCategory || 'tourist',
-        preMatchedTour
+        preMatchedTour,
+        agent.allowed_tools
       );
     }
 
@@ -878,7 +914,12 @@ Analyze the email, classify sender_category (use "noise" ONLY for automated news
     let totalCompletionTokens = llmRes.completionTokens;
 
     if (matchedTour && !preMatchedTour && finalCategory !== 'noise') {
-      const freshContext = await this.buildFirewalledTourContext(matchedTour.id, finalCategory, matchedTour);
+      const freshContext = await this.buildFirewalledTourContext(
+        matchedTour.id,
+        finalCategory,
+        matchedTour,
+        agent.allowed_tools
+      );
       const secondPass = await this.callLlm({
         provider: (agent.model_provider || 'gemini') as AiModelProvider,
         modelName: agent.model_name || 'gemini-2.5-flash',

@@ -139,11 +139,15 @@ export class AiWorkforceService {
     startOfMonth.setUTCDate(1);
     startOfMonth.setUTCHours(0, 0, 0, 0);
 
-    const [agentsRes, kbRes, runsRes] = await Promise.all([
+    const [agentsRes, kbRes, runsRes, spocDraftsRes] = await Promise.all([
       db.from('ai_agents').select('*').order('created_at', { ascending: true }),
       db.from('ai_agent_knowledge').select('id, agent_id, is_active'),
       db
         .from('ai_agent_runs')
+        .select('id, agent_id, estimated_cost_usd, created_at')
+        .gte('created_at', startOfMonth.toISOString()),
+      db
+        .from('ai_spoc_email_drafts')
         .select('id, agent_id, estimated_cost_usd, created_at')
         .gte('created_at', startOfMonth.toISOString()),
     ]);
@@ -159,12 +163,16 @@ export class AiWorkforceService {
 
     const kbRows = kbRes.data || [];
     const runRows = runsRes.data || [];
+    const spocDraftRows = spocDraftsRes.error ? [] : (spocDraftsRes.data || []);
     const globalKbCount = kbRows.filter((k: any) => k.agent_id === null && k.is_active).length;
 
     return (agentsRes.data || []).map((a: any): AiAgentDTO => {
       const agentKbCount = kbRows.filter((k: any) => k.agent_id === a.id && k.is_active).length;
       const agentRuns = runRows.filter((r: any) => r.agent_id === a.id);
-      const monthlySpend = agentRuns.reduce((sum: number, r: any) => sum + Number(r.estimated_cost_usd || 0), 0);
+      const agentSpocDrafts = spocDraftRows.filter((d: any) => d.agent_id === a.id);
+      const monthlySpend =
+        agentRuns.reduce((sum: number, r: any) => sum + Number(r.estimated_cost_usd || 0), 0) +
+        agentSpocDrafts.reduce((sum: number, d: any) => sum + Number(d.estimated_cost_usd || 0), 0);
 
       return {
         id: a.id,
