@@ -1,0 +1,1515 @@
+import { GoogleGenerativeAI } from '@google/generative-ai';
+import OpenAI from 'openai';
+import { createClient } from '@/utils/supabase/server';
+import { createAdminClient } from '@/utils/supabase/admin';
+import { UserService, AdminService } from '@/services/user.service';
+import { gmailService, GmailMessage } from '@/services/gmail.service';
+import { AiWorkforceService } from '@/services/ai-workforce.service';
+import { TaskService } from '@/services/task.service';
+import { TaskDTO, TaskUserOptionDTO } from '@/dtos/task.dto';
+import { TaskPriority } from '@/types/types';
+import {
+  AI_MODEL_OPTIONS,
+  AiModelProvider,
+  SpocDraftStatus,
+  SpocSenderCategory,
+  SpocUrgency,
+} from '@/types/ai-workforce.type';
+import {
+  SpocEmailDraftDTO,
+  SpocInboxScanResultDTO,
+  SpocProposedTaskDTO,
+  SpocTourOptionDTO,
+  UpdateSpocDraftDTO,
+} from '@/dtos/concierge-spoc.dto';
+
+export interface SpocActor {
+  userId: string;
+  displayName: string;
+  email: string;
+  isAdmin: boolean;
+  isAgentOrSupervisor: boolean;
+}
+
+function estimateCostUsd(modelName: string, promptTokens: number, completionTokens: number): number {
+  const spec = AI_MODEL_OPTIONS.find((m) => m.model === modelName) || AI_MODEL_OPTIONS[0];
+  const inputCost = (promptTokens / 1_000_000) * spec.inputPer1M;
+  const outputCost = (completionTokens / 1_000_000) * spec.outputPer1M;
+  return Number((inputCost + outputCost).toFixed(6));
+}
+
+function extractEmailAddress(raw: string): string {
+  if (!raw) return '';
+  const m = raw.match(/<\s*([^<>\s@]+@[^<>\s@]+)\s*>/) || raw.match(/([^<>\s,;"']+@[^<>\s,;"']+)/);
+  return m ? m[1].trim().toLowerCase() : raw.trim().toLowerCase();
+}
+
+function extractSenderName(raw: string): string {
+  if (!raw) return '';
+  const idx = raw.indexOf('<');
+  if (idx > 0) {
+    return raw.slice(0, idx).replace(/^["'\s]+|["'\s]+$/g, '').trim();
+  }
+  return '';
+}
+
+function extractReceivingNilathraAlias(to?: string, cc?: string, deliveredTo?: string): string {
+  const sources = [to, cc, deliveredTo].filter(Boolean).join(', ');
+  const matches = sources.match(/[a-zA-Z0-9._%+-]+@nilathra\.com/gi) || [];
+  const preferred = matches.find(
+    (addr) => !addr.toLowerCase().startsWith('admin@') && !addr.toLowerCase().startsWith('noreply@')
+  );
+  return (preferred || matches[0] || process.env.EMAIL_FROM || 'concierge@nilathra.com').toLowerCase();
+}
+
+function stripHtmlToPlainText(html: string): string {
+  return (html || '')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/p>/gi, '\n\n')
+    .replace(/<\/div>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function escapeHtml(val: string): string {
+  return String(val || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function plainTextToEmailHtml(plainText: string): string {
+  const paragraphs = (plainText || '')
+    .trim()
+    .split(/\n{2,}/)
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .map(
+      (p) =>
+        `<p style="margin:0 0 14px;font-family:Georgia,'Times New Roman',serif;font-size:15px;line-height:1.65;color:#1F2937;">${escapeHtml(p).replace(/\n/g, '<br/>')}</p>`
+    )
+    .join('');
+
+  return `<div style="font-family:Georgia,'Times New Roman',serif;color:#1F2937;max-width:680px;">${paragraphs}</div>`;
+}
+
+function extractJsonObject(raw: string): any {
+  const trimmed = raw.trim();
+  const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenceMatch ? fenceMatch[1].trim() : trimmed;
+  try {
+    return JSON.parse(candidate);
+  } catch {
+    const start = candidate.indexOf('{');
+    const end = candidate.lastIndexOf('}');
+    if (start !== -1 && end > start) {
+      return JSON.parse(candidate.slice(start, end + 1));
+    }
+    throw new Error('SPOC agent response did not contain valid JSON.');
+  }
+}
+
+function normalizeProposedTasks(rawActions: any, assignedSpocId?: string | null, assignedSpocName?: string | null): {
+  suggestedStrings: string[];
+  proposedTasks: SpocProposedTaskDTO[];
+} {
+  if (!Array.isArray(rawActions)) {
+    return { suggestedStrings: [], proposedTasks: [] };
+  }
+  const suggestedStrings: string[] = [];
+  const proposedTasks: SpocProposedTaskDTO[] = [];
+
+  rawActions.forEach((item: any, idx: number) => {
+    if (typeof item === 'string') {
+      const text = item.trim();
+      if (!text) return;
+      suggestedStrings.push(text);
+      const isFinance = /payment|invoice|deposit|refund|receipt|balance|pro\s*forma|rate|cost|settle/i.test(text);
+      proposedTasks.push({
+        id: `legacy-${idx}`,
+        title: text.length > 110 ? `${text.slice(0, 107)}...` : text,
+        description: text,
+        target_team: isFinance ? 'finance' : 'spoc',
+        recommended_assignee_id: isFinance ? null : (assignedSpocId || null),
+        recommended_assignee_name: isFinance ? 'Finance Team' : (assignedSpocName || null),
+        priority: 'medium',
+        due_date: new Date(Date.now() + 2 * 86400000).toISOString().split('T')[0],
+        step_key: isFinance ? 'payment' : 'general',
+        created_task_id: null,
+        created_task_no: null,
+      });
+    } else if (item && typeof item === 'object' && item.title) {
+      suggestedStrings.push(String(item.title));
+      proposedTasks.push({
+        id: String(item.id || `task-${idx}`),
+        title: String(item.title),
+        description: String(item.description || item.title),
+        target_team: ['finance', 'spoc', 'operations', 'admin'].includes(item.target_team)
+          ? item.target_team
+          : 'spoc',
+        recommended_assignee_id: item.recommended_assignee_id || null,
+        recommended_assignee_name: item.recommended_assignee_name || null,
+        priority: (['low', 'medium', 'high', 'urgent'].includes(item.priority) ? item.priority : 'medium') as TaskPriority,
+        due_date: item.due_date || null,
+        step_key: String(item.step_key || 'general'),
+        created_task_id: item.created_task_id || null,
+        created_task_no: item.created_task_no ?? null,
+      });
+    }
+  });
+
+  return { suggestedStrings, proposedTasks };
+}
+
+function mapDraftRow(row: any): SpocEmailDraftDTO {
+  const { suggestedStrings, proposedTasks } = normalizeProposedTasks(
+    row.suggested_actions,
+    row.assigned_spoc_id,
+    row.assigned_spoc_name
+  );
+  return {
+    id: row.id,
+    agent_id: row.agent_id || null,
+    gmail_message_id: row.gmail_message_id,
+    gmail_thread_id: row.gmail_thread_id,
+    message_id_header: row.message_id_header || null,
+    sender_email: row.sender_email,
+    sender_name: row.sender_name || null,
+    recipient_alias: row.recipient_alias || 'concierge@nilathra.com',
+    cc_header: row.cc_header || null,
+    subject: row.subject || '(No Subject)',
+    received_at: row.received_at,
+    incoming_snippet: row.incoming_snippet || null,
+    incoming_body_text: row.incoming_body_text || null,
+    thread_summary: row.thread_summary || null,
+    sender_category: (row.sender_category || 'inquiry') as SpocSenderCategory,
+    matched_tour_id: row.matched_tour_id || null,
+    matched_tour_label: row.matched_tour_label || null,
+    assigned_spoc_id: row.assigned_spoc_id || null,
+    assigned_spoc_name: row.assigned_spoc_name || null,
+    assigned_spoc_email: row.assigned_spoc_email || null,
+    match_confidence: Number(row.match_confidence || 0),
+    match_reasoning: row.match_reasoning || null,
+    detected_intent: row.detected_intent || null,
+    urgency: (row.urgency || 'normal') as SpocUrgency,
+    spoc_briefing_notes: row.spoc_briefing_notes || null,
+    risk_flags: Array.isArray(row.risk_flags) ? row.risk_flags : [],
+    suggested_actions: suggestedStrings,
+    proposed_tasks: proposedTasks,
+    draft_from_alias: row.draft_from_alias || 'concierge@nilathra.com',
+    draft_to: row.draft_to,
+    draft_cc: row.draft_cc || null,
+    draft_subject: row.draft_subject,
+    draft_body_html: row.draft_body_html,
+    draft_body_text: row.draft_body_text || null,
+    status: (row.status || 'pending_approval') as SpocDraftStatus,
+    approved_by: row.approved_by || null,
+    approved_by_name: row.approved_by_name || null,
+    approved_at: row.approved_at || null,
+    sent_gmail_message_id: row.sent_gmail_message_id || null,
+    rejection_reason: row.rejection_reason || null,
+    error_message: row.error_message || null,
+    model_used: row.model_used || null,
+    prompt_tokens: Number(row.prompt_tokens || 0),
+    completion_tokens: Number(row.completion_tokens || 0),
+    estimated_cost_usd: Number(row.estimated_cost_usd || 0),
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
+export class ConciergeSpocService {
+  /**
+   * Resolves the current authenticated user and their Admin / Agent / Supervisor permissions.
+   */
+  static async assertSpocOrAdminAccess(): Promise<SpocActor> {
+    const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) {
+      throw new Error('Unauthorized: Please sign in.');
+    }
+    const roles = await UserService.resolveUserRoles(user.id);
+    const isAdmin = roles.includes('admin');
+    const isAgentOrSupervisor = roles.includes('agent') || roles.includes('agent_supervisor');
+    if (!isAdmin && !isAgentOrSupervisor) {
+      throw new Error('Forbidden: Concierge SPOC Inbox is restricted to Admin, Agent, or Supervisor users.');
+    }
+    const profile = await UserService.getCurrentUserProfile().catch(() => null);
+    const fullName = [profile?.first_name, profile?.last_name].filter(Boolean).join(' ').trim();
+    return {
+      userId: user.id,
+      displayName: fullName || user.email || 'Team Member',
+      email: user.email || '',
+      isAdmin,
+      isAgentOrSupervisor,
+    };
+  }
+
+  private static assertCanActOnDraft(actor: SpocActor, draft: SpocEmailDraftDTO) {
+    if (actor.isAdmin) return;
+    // Assigned Tour SPOC can approve/edit/reject their own tour's drafts, or unassigned general inquiries
+    if (draft.assigned_spoc_id && draft.assigned_spoc_id !== actor.userId) {
+      throw new Error(
+        `Forbidden: Only an Admin or the assigned Tour SPOC (${draft.assigned_spoc_name || 'assigned agent'}) can approve this draft.`
+      );
+    }
+  }
+
+  private static async callLlm(params: {
+    provider: AiModelProvider;
+    modelName: string;
+    systemPrompt: string;
+    userPrompt: string;
+  }): Promise<{ text: string; promptTokens: number; completionTokens: number }> {
+    const { provider, modelName, systemPrompt, userPrompt } = params;
+
+    if (provider === 'openai') {
+      const apiKey = process.env.OPENAI_API_KEY || process.env.NEXT_PUBLIC_OPENAI_API_KEY;
+      if (!apiKey) throw new Error('OpenAI API key is not configured.');
+      const openai = new OpenAI({ apiKey });
+      const completion = await openai.chat.completions.create({
+        model: modelName || 'gpt-4o',
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+        response_format: { type: 'json_object' },
+      });
+      return {
+        text: completion.choices[0]?.message?.content || '',
+        promptTokens: completion.usage?.prompt_tokens || 0,
+        completionTokens: completion.usage?.completion_tokens || 0,
+      };
+    }
+
+    const apiKey = process.env.GEMINI_API_KEY || process.env.NEXT_PUBLIC_GEMINI_API_KEY;
+    if (!apiKey) throw new Error('Gemini API key is not configured.');
+    const genAI = new GoogleGenerativeAI(apiKey);
+    const model = genAI.getGenerativeModel({
+      model: modelName || 'gemini-2.5-flash',
+      systemInstruction: systemPrompt,
+      generationConfig: { responseMimeType: 'application/json' },
+    });
+    const result = await model.generateContent(userPrompt);
+    const text = result.response.text();
+    const usage = result.response.usageMetadata;
+    return {
+      text,
+      promptTokens: usage?.promptTokenCount || 0,
+      completionTokens: usage?.candidatesTokenCount || 0,
+    };
+  }
+
+  /**
+   * Lists active tours with tourist, real assigned agent (tours.agent_id / requests.admin_assigned_to),
+   * companion names, booked hotel names/emails/domains, and PO numbers for surgical tour matching.
+   */
+  static async listActiveToursForSpoc(): Promise<{
+    tours: SpocTourOptionDTO[];
+    supplierEmailsByTour: Map<string, Set<string>>;
+    supplierDomainsByTour: Map<string, Set<string>>;
+    poNumbersByTour: Map<string, Set<string>>;
+    tourDetailsForPrompt: Map<string, { hotels: string[]; companions: string[]; poNumbers: string[] }>;
+  }> {
+    const db = createAdminClient();
+
+    const [{ data: tourRows, error: tourErr }, assignableUsers] = await Promise.all([
+      db
+        .from('tours')
+        .select('id, title, status, start_date, end_date, tourist_id, request_id, agent_id, created_at')
+        .not('status', 'in', '("Cancelled")')
+        .order('created_at', { ascending: false })
+        .limit(80),
+      TaskService.listAssignableUsers().catch(() => []),
+    ]);
+
+    if (tourErr) throw tourErr;
+    const rawTours = tourRows || [];
+    if (rawTours.length === 0) {
+      return {
+        tours: [],
+        supplierEmailsByTour: new Map(),
+        supplierDomainsByTour: new Map(),
+        poNumbersByTour: new Map(),
+        tourDetailsForPrompt: new Map(),
+      };
+    }
+
+    const tourIds = rawTours.map((t: any) => t.id);
+    const touristIds = Array.from(new Set(rawTours.map((t: any) => t.tourist_id).filter(Boolean)));
+    const requestIds = Array.from(new Set(rawTours.map((t: any) => t.request_id).filter(Boolean)));
+
+    const [touristsRes, requestsRes, posRes, rfqRes, rfpRes, teamRes, itinRes] = await Promise.all([
+      touristIds.length > 0
+        ? db.from('tourists').select('id, first_name, last_name, email').in('id', touristIds)
+        : Promise.resolve({ data: [] }),
+      requestIds.length > 0
+        ? db.from('requests').select('id, admin_assigned_to, name, email, travel_style').in('id', requestIds)
+        : Promise.resolve({ data: [] }),
+      db.from('purchase_orders').select('tour_id, po_number, vendor_name').in('tour_id', tourIds),
+      db.from('tour_rfq_emails').select('tour_id, recipient_email').in('tour_id', tourIds),
+      db.from('tour_rfp_emails').select('tour_id, recipient_email').in('tour_id', tourIds),
+      db.from('tourist_team').select('tour_id, full_name').in('tour_id', tourIds),
+      db.from('tour_itineraries').select('tour_id, daily_activities(hotel_id, title, type)').in('tour_id', tourIds),
+    ]);
+
+    // Collect all booked hotel IDs across active tours and fetch their emails & names
+    const hotelIdsSet = new Set<string>();
+    const hotelIdsByTour = new Map<string, Set<string>>();
+    (itinRes.data || []).forEach((it: any) => {
+      if (!it.tour_id) return;
+      if (!hotelIdsByTour.has(it.tour_id)) hotelIdsByTour.set(it.tour_id, new Set());
+      const acts = Array.isArray(it.daily_activities) ? it.daily_activities : [];
+      acts.forEach((a: any) => {
+        if (a?.hotel_id) {
+          hotelIdsSet.add(a.hotel_id);
+          hotelIdsByTour.get(it.tour_id)!.add(a.hotel_id);
+        }
+      });
+    });
+
+    const hotelMap = new Map<string, any>();
+    if (hotelIdsSet.size > 0) {
+      const { data: hotelRows } = await db
+        .from('hotels')
+        .select('id, name, reservation_email, sales_email, email')
+        .in('id', Array.from(hotelIdsSet));
+      (hotelRows || []).forEach((h: any) => hotelMap.set(h.id, h));
+    }
+
+    const touristMap = new Map<string, any>();
+    (touristsRes.data || []).forEach((t: any) => touristMap.set(t.id, t));
+
+    const requestMap = new Map<string, any>();
+    (requestsRes.data || []).forEach((r: any) => requestMap.set(r.id, r));
+
+    const staffMap = new Map<string, TaskUserOptionDTO>();
+    (assignableUsers || []).forEach((u) => staffMap.set(u.id, u));
+
+    const GENERIC_DOMAINS = new Set(['gmail.com', 'yahoo.com', 'hotmail.com', 'outlook.com', 'icloud.com', 'live.com', 'nilathra.com']);
+    const supplierEmailsByTour = new Map<string, Set<string>>();
+    const supplierDomainsByTour = new Map<string, Set<string>>();
+    const addSupplierEmail = (tid: string, raw: string) => {
+      const addr = extractEmailAddress(raw);
+      if (!addr || !addr.includes('@')) return;
+      if (!supplierEmailsByTour.has(tid)) supplierEmailsByTour.set(tid, new Set());
+      supplierEmailsByTour.get(tid)!.add(addr);
+      const dom = addr.split('@')[1]?.toLowerCase();
+      if (dom && !GENERIC_DOMAINS.has(dom)) {
+        if (!supplierDomainsByTour.has(tid)) supplierDomainsByTour.set(tid, new Set());
+        supplierDomainsByTour.get(tid)!.add(dom);
+      }
+    };
+
+    [...(rfqRes.data || []), ...(rfpRes.data || [])].forEach((row: any) => {
+      if (!row.tour_id || !row.recipient_email) return;
+      String(row.recipient_email)
+        .split(/[,;\n]/)
+        .forEach((e) => addSupplierEmail(row.tour_id, e));
+    });
+
+    const tourDetailsForPrompt = new Map<string, { hotels: string[]; companions: string[]; poNumbers: string[] }>();
+    const ensureDetails = (tid: string) => {
+      if (!tourDetailsForPrompt.has(tid)) {
+        tourDetailsForPrompt.set(tid, { hotels: [], companions: [], poNumbers: [] });
+      }
+      return tourDetailsForPrompt.get(tid)!;
+    };
+
+    hotelIdsByTour.forEach((hIds, tid) => {
+      const det = ensureDetails(tid);
+      hIds.forEach((hId) => {
+        const h = hotelMap.get(hId);
+        if (!h) return;
+        if (h.name && !det.hotels.includes(h.name)) det.hotels.push(h.name);
+        if (h.reservation_email) addSupplierEmail(tid, h.reservation_email);
+        if (h.sales_email) addSupplierEmail(tid, h.sales_email);
+        if (h.email) addSupplierEmail(tid, h.email);
+      });
+    });
+
+    (teamRes.data || []).forEach((row: any) => {
+      if (!row.tour_id || !row.full_name) return;
+      const det = ensureDetails(row.tour_id);
+      if (!det.companions.includes(row.full_name)) det.companions.push(row.full_name);
+    });
+
+    const poNumbersByTour = new Map<string, Set<string>>();
+    (posRes.data || []).forEach((row: any) => {
+      if (!row.tour_id) return;
+      const det = ensureDetails(row.tour_id);
+      if (row.vendor_name && !det.hotels.includes(row.vendor_name)) det.hotels.push(row.vendor_name);
+      if (row.po_number) {
+        const poUp = String(row.po_number).toUpperCase();
+        if (!poNumbersByTour.has(row.tour_id)) poNumbersByTour.set(row.tour_id, new Set());
+        poNumbersByTour.get(row.tour_id)!.add(poUp);
+        if (!det.poNumbers.includes(poUp)) det.poNumbers.push(poUp);
+      }
+    });
+
+    const tours: SpocTourOptionDTO[] = rawTours.map((t: any) => {
+      const tourist = touristMap.get(t.tourist_id);
+      const req = requestMap.get(t.request_id);
+      const resolvedAgentId: string | null = t.agent_id || req?.admin_assigned_to || null;
+      const agent = resolvedAgentId ? staffMap.get(resolvedAgentId) : null;
+
+      const touristName = tourist
+        ? `${tourist.first_name || ''} ${tourist.last_name || ''}`.trim() || req?.name || t.title || 'Guest'
+        : req?.name || t.title || 'Unnamed Guest';
+      const touristEmail = (tourist?.email || req?.email || '').toLowerCase() || null;
+      const dateStr = t.start_date
+        ? `${t.start_date}${t.end_date ? ` → ${t.end_date}` : ''}`
+        : 'Dates TBD';
+
+      return {
+        id: t.id,
+        label: `${touristName} — ${dateStr} (${t.status || 'Draft'})`,
+        status: t.status || 'Draft',
+        start_date: t.start_date || null,
+        end_date: t.end_date || null,
+        tourist_name: touristName,
+        tourist_email: touristEmail,
+        assigned_spoc_id: resolvedAgentId,
+        assigned_spoc_name: agent?.name || null,
+        assigned_spoc_email: agent?.email || null,
+      };
+    });
+
+    return { tours, supplierEmailsByTour, supplierDomainsByTour, poNumbersByTour, tourDetailsForPrompt };
+  }
+
+  /**
+   * Assembles the complete live state of a matched tour while enforcing the
+   * strict Tourist vs Supplier confidentiality firewall in code.
+   */
+  private static async buildFirewalledTourContext(
+    tourId: string,
+    senderCategory: SpocSenderCategory,
+    tourMeta?: SpocTourOptionDTO
+  ): Promise<string> {
+    const db = createAdminClient();
+
+    const [
+      tourRes,
+      itinRes,
+      teamRes,
+      posRes,
+      invoicesRes,
+      paymentsRes,
+      driversRes,
+      vehiclesRes,
+    ] = await Promise.all([
+      db.from('tours').select('id, status, start_date, end_date, tourist_id, request_id, travel_style').eq('id', tourId).maybeSingle(),
+      db
+        .from('tour_itineraries')
+        .select('id, day_number, date, title, daily_activities(id, title, type, location_name, meal_plan, quantity, time_start, time_end, description)')
+        .eq('tour_id', tourId)
+        .order('day_number', { ascending: true }),
+      db.from('tourist_team').select('full_name, gender, date_of_birth, nationality, room_preference, meal_preference, dietary_preferences, medical_notes').eq('tour_id', tourId),
+      db.from('purchase_orders').select('po_number, vendor_type, vendor_name, status, payment_terms').eq('tour_id', tourId),
+      senderCategory === 'tourist'
+        ? db.from('customer_invoices').select('invoice_number, status, total_amount, currency, due_date').eq('tour_id', tourId)
+        : Promise.resolve({ data: [] }),
+      senderCategory === 'tourist'
+        ? db.from('customer_advance_payments').select('amount, currency, payment_date, payment_method').eq('tour_id', tourId)
+        : Promise.resolve({ data: [] }),
+      db.from('tour_daily_drivers').select('day_number, driver_name, status').eq('tour_id', tourId),
+      db.from('tour_daily_vehicles').select('day_number, vehicle_name, provider_name, status').eq('tour_id', tourId),
+    ]);
+
+    const tour = tourRes.data;
+    if (!tour) return 'No tour record found.';
+
+    const [touristRes, reqRes] = await Promise.all([
+      tour.tourist_id
+        ? db.from('tourists').select('first_name, last_name, email, phone, country').eq('id', tour.tourist_id).maybeSingle()
+        : Promise.resolve({ data: null }),
+      tour.request_id
+        ? db.from('requests').select('adults, children, infants, travel_style, dietary_requirements, medical_conditions, accessibility_requirements, special_notes, arrival_date, departure_date').eq('id', tour.request_id).maybeSingle()
+        : Promise.resolve({ data: null }),
+    ]);
+
+    const tourist = touristRes.data;
+    const req = reqRes.data;
+
+    const lines: string[] = [];
+    lines.push(`=== ACTIVE TOUR CONTEXT (ID: ${tour.id}) ===`);
+    lines.push(`Tour Status: ${tour.status || 'Draft'} | Style: ${tour.travel_style || req?.travel_style || 'Luxury'}`);
+    lines.push(`Travel Dates: ${tour.start_date || req?.arrival_date || 'TBD'} to ${tour.end_date || req?.departure_date || 'TBD'}`);
+    lines.push(`Assigned Tour SPOC: ${tourMeta?.assigned_spoc_name || 'Nilathra Concierge Desk'}${tourMeta?.assigned_spoc_email ? ` (${tourMeta.assigned_spoc_email})` : ''}`);
+
+    if (tourist) {
+      const leadName = `${tourist.first_name || ''} ${tourist.last_name || ''}`.trim();
+      if (senderCategory === 'supplier') {
+        // Firewall: do NOT expose private client email/phone to suppliers
+        lines.push(`Lead Guest: ${leadName} (Nationality: ${tourist.country || 'N/A'})`);
+      } else {
+        lines.push(`Lead Guest: ${leadName} | Email: ${tourist.email || 'N/A'} | Phone: ${tourist.phone || 'N/A'} | Country: ${tourist.country || 'N/A'}`);
+      }
+    }
+
+    if (req) {
+      lines.push(`Party Size: ${req.adults || 0} Adults, ${req.children || 0} Children, ${req.infants || 0} Infants`);
+      if (req.dietary_requirements) lines.push(`Dietary Requirements: ${req.dietary_requirements}`);
+      if (req.medical_conditions) lines.push(`Medical Conditions: ${req.medical_conditions}`);
+      if (req.accessibility_requirements) lines.push(`Accessibility: ${req.accessibility_requirements}`);
+      if (req.special_notes) lines.push(`Special Notes: ${req.special_notes}`);
+    }
+
+    const team = teamRes.data || [];
+    if (team.length > 0) {
+      lines.push(`\nRegistered Companions (${team.length}):`);
+      team.forEach((m: any, i: number) => {
+        lines.push(
+          `  ${i + 1}. ${m.full_name} (${m.gender || 'N/A'}, DOB: ${m.date_of_birth || 'N/A'}, Nat: ${m.nationality || 'N/A'}, Room: ${m.room_preference || 'N/A'}, Meal: ${m.meal_preference || 'N/A'}${m.dietary_preferences ? `, Dietary: ${m.dietary_preferences}` : ''}${m.medical_notes && m.medical_notes !== 'None' ? `, Medical: ${m.medical_notes}` : ''})`
+        );
+      });
+    }
+
+    const itins = itinRes.data || [];
+    if (itins.length > 0) {
+      lines.push(`\nDay-by-Day Itinerary (${itins.length} Days):`);
+      itins.forEach((day: any) => {
+        const acts = (day.daily_activities || []) as any[];
+        const summary = acts
+          .map((a) => {
+            const meta = [a.type, a.location_name, a.meal_plan ? `Meal: ${a.meal_plan}` : null, a.quantity ? `Qty: ${a.quantity}` : null]
+              .filter(Boolean)
+              .join(' | ');
+            return `${a.title || a.type}${meta ? ` [${meta}]` : ''}`;
+          })
+          .join('; ');
+        lines.push(`  Day ${day.day_number}${day.date ? ` (${day.date})` : ''}: ${summary || 'Leisure'}`);
+      });
+    }
+
+    const pos = posRes.data || [];
+    if (pos.length > 0) {
+      lines.push(`\nProcurement / Booking Confirmation Status (NO net rates):`);
+      pos.forEach((po: any) => {
+        lines.push(`  - PO ${po.po_number || 'N/A'} | ${po.vendor_type}: ${po.vendor_name || 'Supplier'} | Status: ${po.status || 'Draft'}`);
+      });
+    }
+
+    const drivers = driversRes.data || [];
+    const vehicles = vehiclesRes.data || [];
+    if (drivers.length > 0 || vehicles.length > 0) {
+      lines.push(`\nTransport & Crew Assignments: ${drivers.length} driver day-entries, ${vehicles.length} vehicle day-entries assigned.`);
+    }
+
+    // Customer financial status ONLY for tourist-facing replies
+    if (senderCategory === 'tourist') {
+      const invoices = invoicesRes.data || [];
+      const payments = paymentsRes.data || [];
+      if (invoices.length > 0 || payments.length > 0) {
+        const totalInvoiced = invoices.reduce((s: number, inv: any) => s + Number(inv.total_amount || 0), 0);
+        const totalPaid = payments.reduce((s: number, p: any) => s + Number(p.amount || 0), 0);
+        lines.push(`\nCustomer Billing Summary (Customer-facing only):`);
+        invoices.forEach((inv: any) => {
+          lines.push(`  - Invoice ${inv.invoice_number}: ${inv.currency || 'USD'} ${Number(inv.total_amount || 0).toFixed(2)} (${inv.status}, Due: ${inv.due_date || 'N/A'})`);
+        });
+        lines.push(`  - Total Invoiced: USD ${totalInvoiced.toFixed(2)} | Total Received: USD ${totalPaid.toFixed(2)} | Balance: USD ${Math.max(0, totalInvoiced - totalPaid).toFixed(2)}`);
+      }
+    }
+
+    return lines.join('\n');
+  }
+
+  /**
+   * Core AI Triage + Reply Drafting Engine for a single Gmail message.
+   */
+  private static async triageAndDraftSingleMessage(params: {
+    agent: any;
+    knowledgeText: string;
+    message: GmailMessage;
+    activeTours: SpocTourOptionDTO[];
+    supplierEmailsByTour: Map<string, Set<string>>;
+    supplierDomainsByTour?: Map<string, Set<string>>;
+    poNumbersByTour: Map<string, Set<string>>;
+    tourDetailsForPrompt?: Map<string, { hotels: string[]; companions: string[]; poNumbers: string[] }>;
+    assignableUsers?: TaskUserOptionDTO[];
+    forcedTourId?: string | null;
+    extraInstructions?: string;
+  }): Promise<SpocEmailDraftDTO> {
+    const {
+      agent,
+      knowledgeText,
+      message,
+      activeTours,
+      supplierEmailsByTour,
+      supplierDomainsByTour,
+      poNumbersByTour,
+      tourDetailsForPrompt,
+      assignableUsers = [],
+      forcedTourId,
+      extraInstructions,
+    } = params;
+
+    const db = createAdminClient();
+    const senderEmail = extractEmailAddress(message.replyTo || message.from);
+    const senderName = extractSenderName(message.from);
+    const receivingAlias = extractReceivingNilathraAlias(message.to, message.cc, message.deliveredTo);
+    const bodyText = (message.bodyText || stripHtmlToPlainText(message.bodyHtml || '') || message.snippet || '').slice(0, 6000);
+
+    // 1. Fetch full Gmail thread history so the SPOC reads prior back-and-forth
+    const threadMsgs = await gmailService.getThreadMessages(message.threadId);
+    const threadTranscript = threadMsgs
+      .slice(-6)
+      .map((m, idx) => {
+        const txt = (m.bodyText || stripHtmlToPlainText(m.bodyHtml || '') || m.snippet || '').slice(0, 1400);
+        return `[Message ${idx + 1} | ${m.date} | From: ${m.from} | To: ${m.to}]\n${txt}`;
+      })
+      .join('\n\n---\n\n');
+
+    // 2. Deterministic multi-signal tour pre-matching
+    let preMatchedTour: SpocTourOptionDTO | undefined;
+    let preCategory: SpocSenderCategory | undefined;
+    let preConfidence = 0;
+    let preReason = '';
+
+    if (forcedTourId) {
+      preMatchedTour = activeTours.find((t) => t.id === forcedTourId);
+      preConfidence = 100;
+      preReason = 'Manually linked to this tour by Admin/SPOC.';
+    } else {
+      // Check prior draft in same Gmail thread
+      const { data: priorThreadDraft } = await db
+        .from('ai_spoc_email_drafts')
+        .select('matched_tour_id, sender_category')
+        .eq('gmail_thread_id', message.threadId)
+        .not('matched_tour_id', 'is', null)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (priorThreadDraft?.matched_tour_id) {
+        preMatchedTour = activeTours.find((t) => t.id === priorThreadDraft.matched_tour_id);
+        if (preMatchedTour) {
+          preCategory = priorThreadDraft.sender_category as SpocSenderCategory;
+          preConfidence = 98;
+          preReason = 'Matched via existing Gmail thread linked to this tour.';
+        }
+      }
+
+      // Check exact tourist email match
+      if (!preMatchedTour && senderEmail) {
+        const touristMatch = activeTours.find((t) => t.tourist_email === senderEmail);
+        if (touristMatch) {
+          preMatchedTour = touristMatch;
+          preCategory = 'tourist';
+          preConfidence = 98;
+          preReason = `Exact match with Lead Guest email (${senderEmail}).`;
+        }
+      }
+
+      // Check exact supplier/hotel email or PO number match
+      if (!preMatchedTour && senderEmail) {
+        const combinedTextUpper = `${message.subject} ${bodyText}`.toUpperCase();
+        for (const t of activeTours) {
+          const poSet = poNumbersByTour.get(t.id);
+          if (poSet) {
+            for (const poNum of poSet) {
+              if (poNum.length >= 4 && combinedTextUpper.includes(poNum)) {
+                preMatchedTour = t;
+                preCategory = 'supplier';
+                preConfidence = 96;
+                preReason = `Matched Purchase Order reference (${poNum}) in email.`;
+                break;
+              }
+            }
+          }
+          if (preMatchedTour) break;
+          const supSet = supplierEmailsByTour.get(t.id);
+          if (supSet && supSet.has(senderEmail)) {
+            preMatchedTour = t;
+            preCategory = 'supplier';
+            preConfidence = 94;
+            preReason = `Exact match with hotel/supplier email (${senderEmail}) linked to this tour.`;
+            break;
+          }
+        }
+
+        // If still unmatched, check supplier email domain + guest name mention
+        if (!preMatchedTour && supplierDomainsByTour) {
+          const senderDomain = senderEmail.split('@')[1]?.toLowerCase();
+          if (senderDomain) {
+            const domainMatches = activeTours.filter((t) => supplierDomainsByTour.get(t.id)?.has(senderDomain));
+            if (domainMatches.length === 1) {
+              preMatchedTour = domainMatches[0];
+              preCategory = 'supplier';
+              preConfidence = 88;
+              preReason = `Matched supplier domain (@${senderDomain}) uniquely linked to this tour.`;
+            } else if (domainMatches.length > 1) {
+              const lowerAll = `${message.subject} ${bodyText}`.toLowerCase();
+              const byGuestName = domainMatches.find((t) => {
+                const parts = t.tourist_name.toLowerCase().split(/\s+/).filter((p) => p.length >= 3);
+                return parts.some((p) => lowerAll.includes(p));
+              });
+              if (byGuestName) {
+                preMatchedTour = byGuestName;
+                preCategory = 'supplier';
+                preConfidence = 92;
+                preReason = `Matched supplier domain (@${senderDomain}) + guest name (${byGuestName.tourist_name}).`;
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 3. Load firewalled full live tour context if pre-matched
+    let deepTourContext = '';
+    if (preMatchedTour) {
+      deepTourContext = await this.buildFirewalledTourContext(
+        preMatchedTour.id,
+        preCategory || 'tourist',
+        preMatchedTour
+      );
+    }
+
+    const activeToursDirectory = activeTours
+      .slice(0, 50)
+      .map((t) => {
+        const det = tourDetailsForPrompt?.get(t.id);
+        const hotelsStr = det?.hotels?.length ? ` | Hotels: ${det.hotels.slice(0, 5).join(', ')}` : '';
+        const compStr = det?.companions?.length ? ` | Companions: ${det.companions.slice(0, 6).join(', ')}` : '';
+        const poStr = det?.poNumbers?.length ? ` | POs: ${det.poNumbers.slice(0, 5).join(', ')}` : '';
+        const spocStr = t.assigned_spoc_id
+          ? `${t.assigned_spoc_name || 'Assigned Agent'} (User ID: ${t.assigned_spoc_id})`
+          : 'Unassigned';
+        return `- Tour ID: ${t.id} | Guest: ${t.tourist_name} (${t.tourist_email || 'no email'}) | Dates: ${t.start_date || 'TBD'} to ${t.end_date || 'TBD'} | Status: ${t.status} | Assigned Tour Agent: ${spocStr}${hotelsStr}${compStr}${poStr}`;
+      })
+      .join('\n');
+
+    const staffDirectory = assignableUsers
+      .map((u) => `- User ID: ${u.id} | Name: ${u.name} | Role: ${u.role || 'staff'}`)
+      .join('\n');
+
+    const systemPrompt = `${agent.persona_prompt}
+
+${knowledgeText ? `=== KNOWLEDGE BASE ===\n${knowledgeText}\n` : ''}
+You MUST respond with a single valid JSON object matching this exact schema:
+{
+  "sender_category": "tourist" | "supplier" | "inquiry" | "noise",
+  "matched_tour_id": "UUID of matched tour or null if unmatched/noise",
+  "match_confidence": 0-100,
+  "match_reasoning": "1 sentence explaining why this tour/category was chosen",
+  "detected_intent": "Short 3-7 word label of what the sender wants",
+  "urgency": "low" | "normal" | "high" | "urgent",
+  "thread_summary": "1-2 sentence summary of the email thread so far",
+  "spoc_briefing_notes": "Concise internal briefing for the approving Admin/Tour SPOC explaining the tour state and why you drafted this reply",
+  "risk_flags": ["Array of any risks, unconfirmed items, price/date changes, or approvals the human SPOC must verify before sending"],
+  "proposed_tasks": [
+    {
+      "title": "Short imperative follow-up task title (e.g. 'Record deposit receipt from guest' or 'Confirm early check-in with Amanwella')",
+      "description": "Clear operational details extracted from the email so the assignee can act immediately",
+      "target_team": "finance" | "spoc" | "operations" | "admin",
+      "recommended_assignee_id": "Matching User ID from the Staff Directory below (pick a finance user for payment/invoice/settlement tasks, the assigned Tour SPOC for itinerary/hotel/guest requests, or admin for escalations), or null",
+      "recommended_assignee_name": "Name of recommended assignee",
+      "priority": "low" | "medium" | "high" | "urgent",
+      "due_in_days": 1,
+      "step_key": "payment" | "hotel-selection" | "ai-builder" | "transport-selection" | "tourist-data" | "general"
+    }
+  ],
+  "draft_subject": "Reply subject line (start with Re: unless already prefixed)",
+  "draft_body_text": "Complete, poised, ready-to-send email reply body in clean plain text with blank lines between paragraphs (NO markdown asterisks, NO JSON, NO placeholder brackets like [Insert X] unless clearly flagged in risk_flags). If sender_category is 'noise', return an empty string."
+}
+Only include items in proposed_tasks when the email genuinely triggers a concrete human follow-up action (e.g. finance payment/invoice verification, hotel booking change, flight update, driver/transfer adjustment, special dietary/VIP arrangement). Return [] if no follow-up task is needed.`;
+
+    const userPrompt = `=== INBOUND EMAIL TO TRIAGE ===
+From: ${message.from}
+Sender Email: ${senderEmail}
+To: ${message.to}
+CC: ${message.cc || 'None'}
+Receiving Nilathra Alias: ${receivingAlias}
+Date: ${message.date}
+Subject: ${message.subject}
+
+=== FULL THREAD TRANSCRIPT (CHRONOLOGICAL) ===
+${threadTranscript || bodyText}
+
+=== DETERMINISTIC PRE-MATCH ===
+${preMatchedTour ? `Pre-Matched Tour: ${preMatchedTour.label} (ID: ${preMatchedTour.id}) | Category: ${preCategory || 'auto-detect'} | Confidence: ${preConfidence}% | Reason: ${preReason}` : 'No exact email/PO pre-match found. Inspect active tours directory below to see if the email mentions a guest name, hotel, or dates.'}
+
+${deepTourContext ? `${deepTourContext}\n` : ''}
+=== ACTIVE TOURS DIRECTORY ===
+${activeToursDirectory || 'No active tours found.'}
+
+=== STAFF DIRECTORY (FOR TASK ROUTING) ===
+${staffDirectory || 'No staff directory available.'}
+
+${extraInstructions ? `=== ADDITIONAL INSTRUCTIONS FROM ADMIN / SPOC ===\n${extraInstructions}\n` : ''}
+Analyze the email, classify sender_category (use "noise" ONLY for automated newsletters, marketing promos, social notifications, or system alerts that need no reply), verify/select matched_tour_id, propose any concrete internal follow-up tasks for Finance / Tour SPOC / Operations, and draft the ideal reply respecting the strict Tourist vs Supplier confidentiality firewall.`;
+
+    const llmRes = await this.callLlm({
+      provider: (agent.model_provider || 'gemini') as AiModelProvider,
+      modelName: agent.model_name || 'gemini-2.5-flash',
+      systemPrompt,
+      userPrompt,
+    });
+
+    const parsed = extractJsonObject(llmRes.text);
+    const finalCategory: SpocSenderCategory = ['tourist', 'supplier', 'inquiry', 'noise'].includes(parsed.sender_category)
+      ? parsed.sender_category
+      : (preCategory || 'inquiry');
+
+    const finalTourId: string | null =
+      forcedTourId ||
+      (parsed.matched_tour_id && activeTours.some((t) => t.id === parsed.matched_tour_id)
+        ? parsed.matched_tour_id
+        : preMatchedTour?.id || null);
+
+    const matchedTour = finalTourId ? activeTours.find((t) => t.id === finalTourId) : undefined;
+
+    // If AI discovered a tour match that wasn't pre-matched, do a quick 2nd-pass draft with full firewalled tour context!
+    let finalParsed = parsed;
+    let totalPromptTokens = llmRes.promptTokens;
+    let totalCompletionTokens = llmRes.completionTokens;
+
+    if (matchedTour && !preMatchedTour && finalCategory !== 'noise') {
+      const freshContext = await this.buildFirewalledTourContext(matchedTour.id, finalCategory, matchedTour);
+      const secondPass = await this.callLlm({
+        provider: (agent.model_provider || 'gemini') as AiModelProvider,
+        modelName: agent.model_name || 'gemini-2.5-flash',
+        systemPrompt,
+        userPrompt: `${userPrompt}\n\n=== VERIFIED LIVE TOUR CONTEXT (USE THIS AS AUTHORITATIVE SOURCE) ===\n${freshContext}\n\nNow refine your briefing, risk_flags, and draft_body_text using the verified live tour data above.`,
+      });
+      finalParsed = extractJsonObject(secondPass.text);
+      totalPromptTokens += secondPass.promptTokens;
+      totalCompletionTokens += secondPass.completionTokens;
+    }
+
+    const costUsd = estimateCostUsd(agent.model_name || 'gemini-2.5-flash', totalPromptTokens, totalCompletionTokens);
+    const draftBodyText = String(finalParsed.draft_body_text || '').trim();
+    const draftSubject =
+      String(finalParsed.draft_subject || '').trim() ||
+      (message.subject.toLowerCase().startsWith('re:') ? message.subject : `Re: ${message.subject}`);
+
+    const draftStatus: SpocDraftStatus = finalCategory === 'noise' ? 'ignored' : 'pending_approval';
+    const receivedAtIso =
+      message.internalDate && Number(message.internalDate) > 0
+        ? new Date(Number(message.internalDate)).toISOString()
+        : new Date().toISOString();
+
+    const validUserIds = new Set(assignableUsers.map((u) => u.id));
+    const userById = new Map(assignableUsers.map((u) => [u.id, u]));
+    const firstFinanceUser = assignableUsers.find((u) => (u.role || '').toLowerCase().includes('finance'));
+
+    const rawProposed = Array.isArray(finalParsed.proposed_tasks)
+      ? finalParsed.proposed_tasks
+      : Array.isArray(finalParsed.suggested_actions)
+        ? finalParsed.suggested_actions
+        : [];
+
+    const structuredProposedTasks: SpocProposedTaskDTO[] = rawProposed
+      .map((item: any, idx: number): SpocProposedTaskDTO | null => {
+        if (typeof item === 'string') {
+          const t = item.trim();
+          if (!t) return null;
+          const isFin = /payment|invoice|deposit|refund|receipt|balance|pro\s*forma|rate|cost|settle/i.test(t);
+          const recId = isFin ? (firstFinanceUser?.id || null) : (matchedTour?.assigned_spoc_id || null);
+          return {
+            id: `pt-${Date.now()}-${idx}`,
+            title: t.length > 110 ? `${t.slice(0, 107)}...` : t,
+            description: t,
+            target_team: isFin ? 'finance' : 'spoc',
+            recommended_assignee_id: recId,
+            recommended_assignee_name: recId ? (userById.get(recId)?.name || matchedTour?.assigned_spoc_name || null) : null,
+            priority: 'medium',
+            due_date: new Date(Date.now() + 2 * 86400000).toISOString().split('T')[0],
+            step_key: isFin ? 'payment' : 'general',
+            created_task_id: null,
+            created_task_no: null,
+          };
+        }
+        if (!item || typeof item !== 'object' || !item.title) return null;
+        const targetTeam = ['finance', 'spoc', 'operations', 'admin'].includes(item.target_team)
+          ? item.target_team
+          : 'spoc';
+        let assigneeId: string | null =
+          item.recommended_assignee_id && validUserIds.has(item.recommended_assignee_id)
+            ? item.recommended_assignee_id
+            : null;
+        if (!assigneeId && targetTeam === 'finance' && firstFinanceUser) {
+          assigneeId = firstFinanceUser.id;
+        } else if (!assigneeId && targetTeam === 'spoc' && matchedTour?.assigned_spoc_id && validUserIds.has(matchedTour.assigned_spoc_id)) {
+          assigneeId = matchedTour.assigned_spoc_id;
+        }
+        const dueDays = Math.max(0, Math.min(60, Number(item.due_in_days ?? 2)));
+        const dueDate = new Date(Date.now() + dueDays * 86400000).toISOString().split('T')[0];
+
+        return {
+          id: `pt-${Date.now()}-${idx}`,
+          title: String(item.title).trim(),
+          description: String(item.description || item.title).trim(),
+          target_team: targetTeam,
+          recommended_assignee_id: assigneeId,
+          recommended_assignee_name: assigneeId ? (userById.get(assigneeId)?.name || item.recommended_assignee_name || null) : (item.recommended_assignee_name || null),
+          priority: (['low', 'medium', 'high', 'urgent'].includes(item.priority) ? item.priority : 'medium') as TaskPriority,
+          due_date: dueDate,
+          step_key: String(item.step_key || (targetTeam === 'finance' ? 'payment' : 'general')),
+          created_task_id: null,
+          created_task_no: null,
+        };
+      })
+      .filter((x: SpocProposedTaskDTO | null): x is SpocProposedTaskDTO => x !== null);
+
+    const recordPayload = {
+      agent_id: agent.id,
+      gmail_message_id: message.id,
+      gmail_thread_id: message.threadId,
+      message_id_header: message.messageIdHeader || null,
+      sender_email: senderEmail || message.from,
+      sender_name: senderName || null,
+      recipient_alias: receivingAlias,
+      cc_header: message.cc || null,
+      subject: message.subject || '(No Subject)',
+      received_at: receivedAtIso,
+      incoming_snippet: message.snippet || null,
+      incoming_body_text: bodyText,
+      thread_summary: finalParsed.thread_summary || null,
+      sender_category: finalCategory,
+      matched_tour_id: matchedTour?.id || null,
+      matched_tour_label: matchedTour?.label || null,
+      assigned_spoc_id: matchedTour?.assigned_spoc_id || null,
+      assigned_spoc_name: matchedTour?.assigned_spoc_name || null,
+      assigned_spoc_email: matchedTour?.assigned_spoc_email || null,
+      match_confidence: Math.min(100, Math.max(0, Number(finalParsed.match_confidence ?? preConfidence ?? 0))),
+      match_reasoning: finalParsed.match_reasoning || preReason || null,
+      detected_intent: finalParsed.detected_intent || null,
+      urgency: (['low', 'normal', 'high', 'urgent'].includes(finalParsed.urgency) ? finalParsed.urgency : 'normal') as SpocUrgency,
+      spoc_briefing_notes: finalParsed.spoc_briefing_notes || null,
+      risk_flags: Array.isArray(finalParsed.risk_flags) ? finalParsed.risk_flags.map(String) : [],
+      suggested_actions: structuredProposedTasks,
+      draft_from_alias: receivingAlias,
+      draft_to: senderEmail || message.from,
+      draft_cc: null,
+      draft_subject: draftSubject,
+      draft_body_html: plainTextToEmailHtml(draftBodyText),
+      draft_body_text: draftBodyText,
+      status: draftStatus,
+      model_used: `${agent.model_provider}/${agent.model_name}`,
+      prompt_tokens: totalPromptTokens,
+      completion_tokens: totalCompletionTokens,
+      estimated_cost_usd: costUsd,
+      updated_at: new Date().toISOString(),
+    };
+
+    const { data: saved, error: saveErr } = await db
+      .from('ai_spoc_email_drafts')
+      .upsert(recordPayload, { onConflict: 'gmail_message_id' })
+      .select('*')
+      .single();
+
+    if (saveErr) throw saveErr;
+    return mapDraftRow(saved);
+  }
+
+  /**
+   * Scans inbound Gmail messages routed to @nilathra.com, skips already-triaged IDs,
+   * and generates approval-ready SPOC replies.
+   */
+  static async scanInboxAndDraftReplies(options?: {
+    maxResults?: number;
+    unreadOnly?: boolean;
+    skipAuthCheck?: boolean;
+  }): Promise<SpocInboxScanResultDTO> {
+    if (!options?.skipAuthCheck) {
+      await this.assertSpocOrAdminAccess();
+    }
+
+    const db = createAdminClient();
+    const { data: agent } = await db
+      .from('ai_agents')
+      .select('*')
+      .eq('slug', 'concierge-spoc')
+      .maybeSingle();
+
+    if (!agent) {
+      throw new Error('Concierge SPOC agent not found. Please run the create_concierge_spoc_agent.sql migration first.');
+    }
+
+    const knowledgeEntries = await AiWorkforceService.listKnowledge(agent.id).catch(() => []);
+    const knowledgeText = knowledgeEntries
+      .filter((k) => k.is_active)
+      .map((k) => `### ${k.title} (${k.category})\n${k.content}`)
+      .join('\n\n');
+
+    const inbound = await gmailService.getRecentInboundForSpoc(
+      options?.maxResults ?? 12,
+      options?.unreadOnly ?? false
+    );
+
+    if (inbound.length === 0) {
+      return {
+        scannedCount: 0,
+        newlyDraftedCount: 0,
+        ignoredNoiseCount: 0,
+        skippedAlreadyProcessedCount: 0,
+        errors: [],
+        draftsCreated: [],
+      };
+    }
+
+    const msgIds = inbound.map((m) => m.id);
+    const { data: existingRows } = await db
+      .from('ai_spoc_email_drafts')
+      .select('gmail_message_id')
+      .in('gmail_message_id', msgIds);
+
+    const existingSet = new Set((existingRows || []).map((r: any) => r.gmail_message_id));
+    const freshMessages = inbound.filter((m) => !existingSet.has(m.id));
+
+    if (freshMessages.length === 0) {
+      return {
+        scannedCount: inbound.length,
+        newlyDraftedCount: 0,
+        ignoredNoiseCount: 0,
+        skippedAlreadyProcessedCount: inbound.length,
+        errors: [],
+        draftsCreated: [],
+      };
+    }
+
+    const [{ tours, supplierEmailsByTour, supplierDomainsByTour, poNumbersByTour, tourDetailsForPrompt }, assignableUsers] = await Promise.all([
+      this.listActiveToursForSpoc(),
+      TaskService.listAssignableUsers().catch(() => []),
+    ]);
+
+    const draftsCreated: SpocEmailDraftDTO[] = [];
+    const errors: string[] = [];
+    let ignoredNoiseCount = 0;
+
+    // Process up to 6 fresh emails per sweep to stay well within Vercel 60s timeout
+    for (const msg of freshMessages.slice(0, 6)) {
+      try {
+        const draft = await this.triageAndDraftSingleMessage({
+          agent,
+          knowledgeText,
+          message: msg,
+          activeTours: tours,
+          supplierEmailsByTour,
+          supplierDomainsByTour,
+          poNumbersByTour,
+          tourDetailsForPrompt,
+          assignableUsers,
+        });
+        if (draft.status === 'ignored') {
+          ignoredNoiseCount++;
+        } else {
+          draftsCreated.push(draft);
+        }
+      } catch (err: any) {
+        console.error(`SPOC triage failed for message ${msg.id}:`, err);
+        errors.push(`"${msg.subject}": ${err?.message || 'Triage failed'}`);
+      }
+    }
+
+    return {
+      scannedCount: inbound.length,
+      newlyDraftedCount: draftsCreated.length,
+      ignoredNoiseCount,
+      skippedAlreadyProcessedCount: existingSet.size,
+      errors,
+      draftsCreated,
+    };
+  }
+
+  /**
+   * Lists SPOC email drafts visible to the current user (Admins see all;
+   * Agents/Supervisors see drafts for their assigned tours + unassigned inquiries).
+   */
+  static async listDrafts(statusFilter?: SpocDraftStatus | 'all'): Promise<{
+    drafts: SpocEmailDraftDTO[];
+    actor: SpocActor;
+  }> {
+    const actor = await this.assertSpocOrAdminAccess();
+    const db = createAdminClient();
+
+    let query = db
+      .from('ai_spoc_email_drafts')
+      .select('*')
+      .order('received_at', { ascending: false })
+      .limit(100);
+
+    if (statusFilter && statusFilter !== 'all') {
+      query = query.eq('status', statusFilter);
+    }
+
+    const { data, error } = await query;
+    if (error) throw error;
+
+    let drafts = (data || []).map(mapDraftRow);
+
+    // Backfill live assigned agent from tours.agent_id / requests.admin_assigned_to for any matched draft missing SPOC info
+    const needsSpocHydration = drafts.some((d) => d.matched_tour_id && !d.assigned_spoc_id);
+    if (needsSpocHydration) {
+      try {
+        const { tours } = await this.listActiveToursForSpoc();
+        const tourById = new Map(tours.map((t) => [t.id, t]));
+        drafts = drafts.map((d) => {
+          if (d.matched_tour_id && !d.assigned_spoc_id) {
+            const matched = tourById.get(d.matched_tour_id);
+            if (matched?.assigned_spoc_id) {
+              return {
+                ...d,
+                assigned_spoc_id: matched.assigned_spoc_id,
+                assigned_spoc_name: matched.assigned_spoc_name,
+                assigned_spoc_email: matched.assigned_spoc_email,
+              };
+            }
+          }
+          return d;
+        });
+      } catch {
+        // non-fatal hydration fallback
+      }
+    }
+
+    if (!actor.isAdmin) {
+      drafts = drafts.filter((d) => !d.assigned_spoc_id || d.assigned_spoc_id === actor.userId);
+    }
+
+    return { drafts, actor };
+  }
+
+  /**
+   * Saves manual edits to a pending draft before approval.
+   */
+  static async updateDraft(draftId: string, dto: UpdateSpocDraftDTO): Promise<SpocEmailDraftDTO> {
+    const actor = await this.assertSpocOrAdminAccess();
+    const db = createAdminClient();
+
+    const { data: existing, error: fetchErr } = await db
+      .from('ai_spoc_email_drafts')
+      .select('*')
+      .eq('id', draftId)
+      .single();
+
+    if (fetchErr || !existing) throw new Error('Draft not found.');
+    const mapped = mapDraftRow(existing);
+    this.assertCanActOnDraft(actor, mapped);
+
+    const html = dto.draft_body_html || plainTextToEmailHtml(dto.draft_body_text);
+
+    const { data: updated, error: updErr } = await db
+      .from('ai_spoc_email_drafts')
+      .update({
+        draft_from_alias: dto.draft_from_alias.trim(),
+        draft_to: dto.draft_to.trim(),
+        draft_cc: dto.draft_cc?.trim() || null,
+        draft_subject: dto.draft_subject.trim(),
+        draft_body_text: dto.draft_body_text,
+        draft_body_html: html,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', draftId)
+      .select('*')
+      .single();
+
+    if (updErr) throw updErr;
+    return mapDraftRow(updated);
+  }
+
+  /**
+   * Re-links a draft to a specific tour (optional) and regenerates the reply
+   * with fresh live tour context + optional human instructions.
+   */
+  static async redraftWithInstructions(
+    draftId: string,
+    options: { tourId?: string | null; instructions?: string }
+  ): Promise<SpocEmailDraftDTO> {
+    const actor = await this.assertSpocOrAdminAccess();
+    const db = createAdminClient();
+
+    const { data: existing, error: fetchErr } = await db
+      .from('ai_spoc_email_drafts')
+      .select('*')
+      .eq('id', draftId)
+      .single();
+
+    if (fetchErr || !existing) throw new Error('Draft not found.');
+    const mapped = mapDraftRow(existing);
+    this.assertCanActOnDraft(actor, mapped);
+
+    const { data: agent } = await db
+      .from('ai_agents')
+      .select('*')
+      .eq('slug', 'concierge-spoc')
+      .single();
+    if (!agent) throw new Error('Concierge SPOC agent not found.');
+
+    const [knowledgeEntries, msgDetails, tourIndex, assignableUsers] = await Promise.all([
+      AiWorkforceService.listKnowledge(agent.id).catch(() => []),
+      gmailService.getMessageDetails(mapped.gmail_message_id),
+      this.listActiveToursForSpoc(),
+      TaskService.listAssignableUsers().catch(() => []),
+    ]);
+
+    const knowledgeText = knowledgeEntries
+      .filter((k) => k.is_active)
+      .map((k) => `### ${k.title} (${k.category})\n${k.content}`)
+      .join('\n\n');
+
+    const fallbackMsg: GmailMessage = msgDetails || {
+      id: mapped.gmail_message_id,
+      threadId: mapped.gmail_thread_id,
+      snippet: mapped.incoming_snippet || '',
+      internalDate: String(new Date(mapped.received_at).getTime()),
+      subject: mapped.subject,
+      from: mapped.sender_name ? `${mapped.sender_name} <${mapped.sender_email}>` : mapped.sender_email,
+      to: mapped.recipient_alias,
+      cc: mapped.cc_header || '',
+      date: mapped.received_at,
+      isUnread: true,
+      bodyText: mapped.incoming_body_text || '',
+      messageIdHeader: mapped.message_id_header || '',
+    };
+
+    const targetTourId = options.tourId !== undefined ? options.tourId : mapped.matched_tour_id;
+
+    return this.triageAndDraftSingleMessage({
+      agent,
+      knowledgeText,
+      message: fallbackMsg,
+      activeTours: tourIndex.tours,
+      supplierEmailsByTour: tourIndex.supplierEmailsByTour,
+      supplierDomainsByTour: tourIndex.supplierDomainsByTour,
+      poNumbersByTour: tourIndex.poNumbersByTour,
+      tourDetailsForPrompt: tourIndex.tourDetailsForPrompt,
+      assignableUsers,
+      forcedTourId: targetTourId,
+      extraInstructions: options.instructions,
+    });
+  }
+
+  /**
+   * Creates one or more real tasks in the Nilathra Task Manager (tour_tasks) from
+   * a Concierge SPOC email draft (e.g. assigning Finance, Tour SPOC, or Admin)
+   * and records the created task ID/number back on the draft so it is never duplicated.
+   */
+  static async createTasksFromSpocDraft(
+    draftId: string,
+    tasksToCreate: Array<{
+      proposedTaskId?: string;
+      title: string;
+      description?: string;
+      assignedTo: string;
+      priority: TaskPriority;
+      dueDate?: string | null;
+      stepKey?: string;
+      targetTeam?: 'finance' | 'spoc' | 'operations' | 'admin';
+    }>
+  ): Promise<{ draft: SpocEmailDraftDTO; createdTasks: TaskDTO[] }> {
+    const actor = await this.assertSpocOrAdminAccess();
+    const db = createAdminClient();
+
+    const { data: existing, error: fetchErr } = await db
+      .from('ai_spoc_email_drafts')
+      .select('*')
+      .eq('id', draftId)
+      .single();
+
+    if (fetchErr || !existing) throw new Error('Draft not found.');
+    const draft = mapDraftRow(existing);
+    this.assertCanActOnDraft(actor, draft);
+
+    const updatedProposed: SpocProposedTaskDTO[] = [...draft.proposed_tasks];
+    const createdTasks: TaskDTO[] = [];
+
+    for (const item of tasksToCreate) {
+      const cleanTitle = (item.title || '').trim();
+      if (!cleanTitle || !item.assignedTo) continue;
+
+      const emailTrace = `\n\n---\nSource: Concierge SPOC Email from ${draft.sender_name ? `${draft.sender_name} <${draft.sender_email}>` : draft.sender_email}\nSubject: ${draft.subject}`;
+      const fullDescription = `${(item.description || cleanTitle).trim()}${emailTrace}`;
+
+      const created = await TaskService.createTask(
+        {
+          tourId: draft.matched_tour_id || null,
+          title: cleanTitle,
+          description: fullDescription,
+          stepKey: item.stepKey || 'general',
+          priority: item.priority || 'medium',
+          assignedTo: item.assignedTo,
+          dueAt: item.dueDate ? new Date(`${item.dueDate}T17:00:00Z`).toISOString() : null,
+          requiresReview: false,
+          points: 10,
+        },
+        actor.userId
+      );
+      createdTasks.push(created);
+
+      // Mark matching proposed task as created (or append if it was a custom task)
+      const matchIdx = item.proposedTaskId
+        ? updatedProposed.findIndex((p) => p.id === item.proposedTaskId)
+        : -1;
+
+      if (matchIdx >= 0) {
+        updatedProposed[matchIdx] = {
+          ...updatedProposed[matchIdx],
+          title: cleanTitle,
+          description: item.description || updatedProposed[matchIdx].description,
+          recommended_assignee_id: item.assignedTo,
+          recommended_assignee_name: created.assignedToName,
+          priority: item.priority,
+          due_date: item.dueDate || null,
+          created_task_id: created.id,
+          created_task_no: created.taskNo,
+        };
+      } else {
+        updatedProposed.push({
+          id: `custom-${Date.now()}-${created.taskNo}`,
+          title: cleanTitle,
+          description: item.description || cleanTitle,
+          target_team: item.targetTeam || 'spoc',
+          recommended_assignee_id: item.assignedTo,
+          recommended_assignee_name: created.assignedToName,
+          priority: item.priority,
+          due_date: item.dueDate || null,
+          step_key: item.stepKey || 'general',
+          created_task_id: created.id,
+          created_task_no: created.taskNo,
+        });
+      }
+    }
+
+    const { data: savedRow, error: saveErr } = await db
+      .from('ai_spoc_email_drafts')
+      .update({
+        suggested_actions: updatedProposed,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', draftId)
+      .select('*')
+      .single();
+
+    if (saveErr) throw saveErr;
+    return { draft: mapDraftRow(savedRow), createdTasks };
+  }
+
+  /**
+   * Approves and dispatches the reply via Gmail API using the configured
+   * verified "Send Mail As" @nilathra.com alias, keeping the Gmail thread intact.
+   */
+  static async approveAndSendDraft(
+    draftId: string,
+    override?: UpdateSpocDraftDTO,
+    markInboundRead = true
+  ): Promise<SpocEmailDraftDTO> {
+    const actor = await this.assertSpocOrAdminAccess();
+    const db = createAdminClient();
+
+    const { data: existing, error: fetchErr } = await db
+      .from('ai_spoc_email_drafts')
+      .select('*')
+      .eq('id', draftId)
+      .single();
+
+    if (fetchErr || !existing) throw new Error('Draft not found.');
+    let draft = mapDraftRow(existing);
+    this.assertCanActOnDraft(actor, draft);
+
+    if (draft.status === 'approved_sent') {
+      throw new Error('This reply has already been approved and sent.');
+    }
+
+    if (override) {
+      draft = await this.updateDraft(draftId, override);
+    }
+
+    const fromHeader = draft.draft_from_alias.includes('<')
+      ? draft.draft_from_alias
+      : `Nilathra Collection Concierge <${draft.draft_from_alias}>`;
+
+    const sendRes = await gmailService.sendThreadedReply({
+      threadId: draft.gmail_thread_id,
+      to: draft.draft_to,
+      cc: draft.draft_cc || undefined,
+      fromAlias: fromHeader,
+      subject: draft.draft_subject,
+      originalMessageId: draft.message_id_header || undefined,
+      replyHtml: draft.draft_body_html || plainTextToEmailHtml(draft.draft_body_text || ''),
+    });
+
+    if (!sendRes.success) {
+      await db
+        .from('ai_spoc_email_drafts')
+        .update({
+          status: 'failed',
+          error_message: sendRes.error || 'Failed to send reply via Gmail.',
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', draftId);
+      throw new Error(sendRes.error || 'Failed to send reply via Gmail.');
+    }
+
+    if (markInboundRead && draft.gmail_message_id) {
+      await gmailService.markAsRead(draft.gmail_message_id).catch(() => {});
+    }
+
+    const { data: updated, error: updErr } = await db
+      .from('ai_spoc_email_drafts')
+      .update({
+        status: 'approved_sent',
+        approved_by: actor.userId,
+        approved_by_name: actor.displayName,
+        approved_at: new Date().toISOString(),
+        sent_gmail_message_id: sendRes.sentMessageId || null,
+        error_message: null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', draftId)
+      .select('*')
+      .single();
+
+    if (updErr) throw updErr;
+    return mapDraftRow(updated);
+  }
+
+  /**
+   * Rejects or dismisses a drafted reply (never sends).
+   */
+  static async rejectDraft(draftId: string, reason?: string): Promise<SpocEmailDraftDTO> {
+    const actor = await this.assertSpocOrAdminAccess();
+    const db = createAdminClient();
+
+    const { data: existing, error: fetchErr } = await db
+      .from('ai_spoc_email_drafts')
+      .select('*')
+      .eq('id', draftId)
+      .single();
+
+    if (fetchErr || !existing) throw new Error('Draft not found.');
+    const draft = mapDraftRow(existing);
+    this.assertCanActOnDraft(actor, draft);
+
+    const { data: updated, error: updErr } = await db
+      .from('ai_spoc_email_drafts')
+      .update({
+        status: 'rejected',
+        rejection_reason: reason?.trim() || null,
+        approved_by: actor.userId,
+        approved_by_name: actor.displayName,
+        approved_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', draftId)
+      .select('*')
+      .single();
+
+    if (updErr) throw updErr;
+    return mapDraftRow(updated);
+  }
+}

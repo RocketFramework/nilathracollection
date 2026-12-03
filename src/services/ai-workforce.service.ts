@@ -129,8 +129,10 @@ export class AiWorkforceService {
 
   // ==================== AGENT REGISTRY ====================
 
-  static async listAgents(): Promise<AiAgentDTO[]> {
-    await this.assertAdminAccess();
+  static async listAgents(options?: { spocAgentOnly?: boolean }): Promise<AiAgentDTO[]> {
+    if (!options?.spocAgentOnly) {
+      await this.assertAdminAccess();
+    }
     const db = createAdminClient();
 
     const startOfMonth = new Date();

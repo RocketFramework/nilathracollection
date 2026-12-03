@@ -8,11 +8,15 @@ export interface GmailMessage {
     subject: string;
     from: string;
     to: string;
+    cc?: string;
+    replyTo?: string;
+    deliveredTo?: string;
     date: string;
     isUnread: boolean;
     bodyHtml?: string;
     bodyText?: string;
     messageIdHeader?: string;
+    referencesHeader?: string;
 }
 
 export class GmailService {
@@ -101,8 +105,12 @@ export class GmailService {
             const subject = headers.find(h => h.name?.toLowerCase() === 'subject')?.value || '(No Subject)';
             const from = headers.find(h => h.name?.toLowerCase() === 'from')?.value || 'Unknown Sender';
             const to = headers.find(h => h.name?.toLowerCase() === 'to')?.value || '';
+            const cc = headers.find(h => h.name?.toLowerCase() === 'cc')?.value || '';
+            const replyTo = headers.find(h => h.name?.toLowerCase() === 'reply-to')?.value || '';
+            const deliveredTo = headers.find(h => h.name?.toLowerCase() === 'delivered-to')?.value || headers.find(h => h.name?.toLowerCase() === 'x-original-to')?.value || '';
             const date = headers.find(h => h.name?.toLowerCase() === 'date')?.value || '';
             const messageIdHeader = headers.find(h => h.name?.toLowerCase() === 'message-id')?.value || '';
+            const referencesHeader = headers.find(h => h.name?.toLowerCase() === 'references')?.value || '';
 
             // Determine if unread
             const isUnread = data.labelIds?.includes('UNREAD') || false;
@@ -133,11 +141,15 @@ export class GmailService {
                 subject,
                 from,
                 to,
+                cc,
+                replyTo,
+                deliveredTo,
                 date,
                 isUnread,
                 bodyHtml,
                 bodyText,
-                messageIdHeader
+                messageIdHeader,
+                referencesHeader,
             };
         } catch (error) {
             console.error(`Error fetching message details for ${messageId}:`, error);
@@ -207,6 +219,181 @@ export class GmailService {
         } catch (error) {
             console.error('Error replying to email:', error);
             return false;
+        }
+    }
+
+    /**
+     * Fetch recent inbound emails routed to @nilathra.com (via Cloudflare -> Gmail)
+     * excluding our own sent replies, drafts, spam, and trash.
+     */
+    async getRecentInboundForSpoc(maxResults = 15, unreadOnly = false): Promise<GmailMessage[]> {
+        if (!process.env.GOOGLE_REFRESH_TOKEN) {
+            throw new Error('Gmail API is not configured (GOOGLE_REFRESH_TOKEN is missing).');
+        }
+
+        const queryParts = [
+            '-in:sent',
+            '-in:drafts',
+            '-in:chats',
+            '-in:trash',
+            '-in:spam',
+            '(to:@nilathra.com OR cc:@nilathra.com OR deliveredto:@nilathra.com)',
+        ];
+        if (unreadOnly) {
+            queryParts.push('is:unread');
+        }
+
+        const response = await this.gmail.users.messages.list({
+            userId: 'me',
+            maxResults,
+            q: queryParts.join(' '),
+        });
+
+        const messages = response.data.messages || [];
+        if (messages.length === 0) return [];
+
+        const detailed = await Promise.all(
+            messages.map((m) => this.getMessageDetails(m.id!))
+        );
+
+        return detailed
+            .filter((msg): msg is GmailMessage => msg !== null)
+            .filter((msg) => {
+                // Skip messages authored by our own domain or mailer-daemon bounces
+                const fromLower = (msg.from || '').toLowerCase();
+                if (fromLower.includes('@nilathra.com')) return false;
+                if (fromLower.includes('mailer-daemon@') || fromLower.includes('postmaster@')) return false;
+                return true;
+            })
+            .sort((a, b) => Number(b.internalDate) - Number(a.internalDate));
+    }
+
+    /**
+     * Fetch all messages in a Gmail thread in chronological order so the SPOC agent
+     * has complete conversation context.
+     */
+    async getThreadMessages(threadId: string): Promise<GmailMessage[]> {
+        try {
+            if (!process.env.GOOGLE_REFRESH_TOKEN || !threadId) return [];
+            const res = await this.gmail.users.threads.get({
+                userId: 'me',
+                id: threadId,
+                format: 'full',
+            });
+            const msgs = res.data.messages || [];
+            return msgs
+                .map((data) => {
+                    const headers = data.payload?.headers || [];
+                    const subject = headers.find(h => h.name?.toLowerCase() === 'subject')?.value || '(No Subject)';
+                    const from = headers.find(h => h.name?.toLowerCase() === 'from')?.value || 'Unknown Sender';
+                    const to = headers.find(h => h.name?.toLowerCase() === 'to')?.value || '';
+                    const cc = headers.find(h => h.name?.toLowerCase() === 'cc')?.value || '';
+                    const date = headers.find(h => h.name?.toLowerCase() === 'date')?.value || '';
+                    const messageIdHeader = headers.find(h => h.name?.toLowerCase() === 'message-id')?.value || '';
+                    const referencesHeader = headers.find(h => h.name?.toLowerCase() === 'references')?.value || '';
+
+                    let bodyHtml = '';
+                    let bodyText = '';
+                    const extractBody = (part: any) => {
+                        if (part.mimeType === 'text/plain' && part.body?.data) {
+                            bodyText += Buffer.from(part.body.data, 'base64').toString('utf-8');
+                        } else if (part.mimeType === 'text/html' && part.body?.data) {
+                            bodyHtml += Buffer.from(part.body.data, 'base64').toString('utf-8');
+                        } else if (part.parts) {
+                            part.parts.forEach(extractBody);
+                        }
+                    };
+                    if (data.payload) extractBody(data.payload);
+
+                    return {
+                        id: data.id!,
+                        threadId: data.threadId!,
+                        snippet: data.snippet || '',
+                        internalDate: data.internalDate || '0',
+                        subject,
+                        from,
+                        to,
+                        cc,
+                        date,
+                        isUnread: data.labelIds?.includes('UNREAD') || false,
+                        bodyHtml,
+                        bodyText,
+                        messageIdHeader,
+                        referencesHeader,
+                    } as GmailMessage;
+                })
+                .sort((a, b) => Number(a.internalDate) - Number(b.internalDate));
+        } catch (error) {
+            console.error(`Error fetching thread ${threadId}:`, error);
+            return [];
+        }
+    }
+
+    /**
+     * Send a threaded reply via Gmail API using a verified "Send Mail As" @nilathra.com alias.
+     */
+    async sendThreadedReply(params: {
+        threadId: string;
+        to: string;
+        cc?: string;
+        fromAlias?: string;
+        subject: string;
+        originalMessageId?: string;
+        referencesHeader?: string;
+        replyHtml: string;
+    }): Promise<{ success: boolean; sentMessageId?: string; error?: string }> {
+        try {
+            if (!process.env.GOOGLE_REFRESH_TOKEN) {
+                return { success: false, error: 'Gmail API is not configured (GOOGLE_REFRESH_TOKEN missing).' };
+            }
+
+            const replySubject = params.subject.toLowerCase().startsWith('re:')
+                ? params.subject
+                : `Re: ${params.subject}`;
+            const utf8Subject = `=?utf-8?B?${Buffer.from(replySubject).toString('base64')}?=`;
+
+            const messageParts: string[] = [];
+            if (params.fromAlias && params.fromAlias.trim()) {
+                messageParts.push(`From: ${params.fromAlias.trim()}`);
+            }
+            messageParts.push(`To: ${params.to.trim()}`);
+            if (params.cc && params.cc.trim()) {
+                messageParts.push(`Cc: ${params.cc.trim()}`);
+            }
+            messageParts.push(`Subject: ${utf8Subject}`);
+            messageParts.push('Content-Type: text/html; charset=utf-8');
+            messageParts.push('MIME-Version: 1.0');
+
+            if (params.originalMessageId) {
+                messageParts.push(`In-Reply-To: ${params.originalMessageId}`);
+                const refs = [params.referencesHeader, params.originalMessageId]
+                    .filter(Boolean)
+                    .join(' ')
+                    .trim();
+                messageParts.push(`References: ${refs}`);
+            }
+
+            messageParts.push('', params.replyHtml);
+            const rawMessage = messageParts.join('\r\n');
+
+            const encodedMessage = Buffer.from(rawMessage)
+                .toString('base64')
+                .replace(/\+/g, '-')
+                .replace(/\//g, '_')
+                .replace(/=+$/, '');
+
+            const sent = await this.gmail.users.messages.send({
+                userId: 'me',
+                requestBody: {
+                    raw: encodedMessage,
+                    threadId: params.threadId || undefined,
+                },
+            });
+
+            return { success: true, sentMessageId: sent.data.id || undefined };
+        } catch (error: any) {
+            console.error('Error in sendThreadedReply:', error);
+            return { success: false, error: error?.message || 'Failed to send reply via Gmail.' };
         }
     }
 }

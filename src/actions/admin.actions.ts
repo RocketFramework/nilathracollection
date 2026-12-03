@@ -554,9 +554,9 @@ export async function updateHotelContactInfoAction(id: string, name: string, con
                 reservation_email: email
             })
             .eq('id', id);
-        
+
         if (error) throw error;
-        
+
         revalidatePath("/admin/master-data/hotels");
         return { success: true };
     } catch (error: any) {
@@ -575,9 +575,9 @@ export async function updateTransportProviderContactInfoAction(id: string, phone
                 email: email
             })
             .eq('id', id);
-        
+
         if (error) throw error;
-        
+
         revalidatePath("/admin/master-data");
         return { success: true };
     } catch (error: any) {
@@ -1218,7 +1218,7 @@ export async function getDailyActivitiesAction(tourId: string) {
             .eq('tour_id', tourId);
 
         if (error) throw error;
-        
+
         // Filter out records that are invalid (e.g. missing title or id)
         const filteredData = (data || []).filter((act: any) => {
             const isInvalidActivity = !act.id || !act.title || !act.title.trim();
@@ -1235,13 +1235,13 @@ export async function getDailyActivitiesAction(tourId: string) {
 export async function getItineraryDatesAction(tourId: string) {
     try {
         const adminSupabase = createAdminClient();
-        
+
         // Query tour_itineraries directly for id, day_number and date
         const { data, error } = await adminSupabase
             .from('tour_itineraries')
             .select('id, day_number, date')
             .eq('tour_id', tourId);
-            
+
         if (error) throw error;
 
         const dateMapByDayNumber: Record<number, string> = {};
@@ -1253,8 +1253,8 @@ export async function getItineraryDatesAction(tourId: string) {
             }
         });
 
-        return { 
-            success: true, 
+        return {
+            success: true,
             dateMapByDayNumber,
             dayToItinIdMap
         };
@@ -1266,10 +1266,10 @@ export async function getItineraryDatesAction(tourId: string) {
 
 
 export async function finalizeActivityPricesAction(
-    updates: { 
-        id: string; 
-        price_finalized?: boolean; 
-        contracted_price?: number | null; 
+    updates: {
+        id: string;
+        price_finalized?: boolean;
+        contracted_price?: number | null;
         contracted_total_price?: number | null;
         driver_meal_included?: boolean;
         driver_acc_included?: boolean;
@@ -2041,7 +2041,7 @@ export async function saveRoomMarkupAction(markup: number) {
 export async function getAppMarkupsAction() {
     try {
         const data = await AppSettingsService.getAppSettings();
-        
+
         const markups = {
             [Settings.Room_Markup]: 10,
             [Settings.Diver_Markup]: 10,
@@ -2120,67 +2120,69 @@ export async function getAppMarkupsAction() {
                 }
             });
         }
-        
+
         return { success: true, markups };
     } catch (error) {
-        return { success: true, markups: {
-            [Settings.Room_Markup]: 10,
-            [Settings.Diver_Markup]: 10,
-            [Settings.Restaurant_Markup]: 10,
-            [Settings.Tour_Guide_Markup]: 10,
-            [Settings.Vendor_Activity_Markup]: 10,
-            [Settings.Transport_Markup]: 10,
-            [Settings.Regular_Vehicle_Km_Rate]: 0,
-            [Settings.Premium_Vehicle_Km_Rate]: 0,
-            [Settings.Luxury_Vehicle_Km_Rate]: 0,
-            [Settings.Ultra_Vip_Vehicle_Km_Rate]: 0,
-            [Settings.Regular_Vehicle_Day_Rate]: 0,
-            [Settings.Premium_Vehicle_Day_Rate]: 0,
-            [Settings.Luxury_Vehicle_Day_Rate]: 0,
-            [Settings.Ultra_Vip_Vehicle_Day_Rate]: 0,
-            [Settings.Regular_Chauffeur_Day_Rate]: 0,
-            [Settings.Premium_Chauffeur_Day_Rate]: 0,
-            [Settings.Luxury_Chauffeur_Day_Rate]: 0,
-            [Settings.Ultra_Vip_Chauffeur_Day_Rate]: 0,
-            [Settings.Guide_National_Day_Rate]: 0,
-            [Settings.Guide_Regular_Day_Rate]: 0,
-            [Settings.Guide_Location_Day_Rate]: 0,
-            [Settings.Activity_Travel_Prep_Time]: 2,
-            [Settings.Daily_Activity_Hours_Limit]: 6,
-            [Settings.Activity_Average_Speed_Km]: 30,
-            [Settings.Regular_Breakfast_Cost]: 12,
-            [Settings.Premium_Breakfast_Cost]: 20,
-            [Settings.Luxury_Breakfast_Cost]: 30,
-            [Settings.Ultra_Vip_Breakfast_Cost]: 60,
-            [Settings.Regular_Lunch_Cost]: 15,
-            [Settings.Premium_Lunch_Cost]: 25,
-            [Settings.Luxury_Lunch_Cost]: 50,
-            [Settings.Ultra_Vip_Lunch_Cost]: 100,
-            [Settings.Regular_Dinner_Cost]: 20,
-            [Settings.Premium_Dinner_Cost]: 35,
-            [Settings.Luxury_Dinner_Cost]: 50,
-            [Settings.Ultra_Vip_Dinner_Cost]: 100,
-            [Settings.Regular_Service_Fee]: 10,
-            [Settings.Premium_Service_Fee]: 20,
-            [Settings.Luxury_Service_Fee]: 25,
-            [Settings.Ultra_Vip_Service_Fee]: 40,
-            [Settings.Regular_Concierge_Cost]: 40,
-            [Settings.Premium_Concierge_Cost]: 50,
-            [Settings.Luxury_Concierge_Cost]: 100,
-            [Settings.Ultra_Vip_Concierge_Cost]: 200,
-            [Settings.Policy_Generic]: "",
-            [Settings.Policy_Regular]: "",
-            [Settings.Policy_Premium]: "",
-            [Settings.Policy_Luxury]: "",
-            [Settings.Policy_Ultra_Vip]: "",
-            [Settings.Policy_Draft]: "",
-            [Settings.Address]: "Nilathra Collection (Pvt) Ltd, 2nd Floor, No, Lotus Tower, 275 Nawala Rd, Sri Jayawardenepura Kotte 10250",
-            [Settings.Company_Logo]: "",
-            [Settings.Bank_Details_Usd]: "Thank you for booking with Nilathra Collection. Payments can be settled via bank transfer.\n\nBank: Hatton National Bank (USD Account)\nAccount Name: Nilathra Collection Pvt Ltd\nAccount Number: 102030405070\nBranch: Colombo Fort\nSWIFT: HNBCLKX",
-            [Settings.Bank_Details_Lkr]: "Thank you for booking with Nilathra Collection. Payments can be settled via bank transfer.\n\nBank: Hatton National Bank\nAccount Name: Nilathra Collection Pvt Ltd\nAccount Number: 102030405060\nBranch: Colombo Fort\nSWIFT: HNBCLKX",
-            [Settings.Company_Expense_Categories]: COMPANY_EXPENSE_CATEGORIES.join('\n'),
-            [Settings.Company_Payment_Receive_Categories]: COMPANY_PAYMENT_RECEIVE_CATEGORIES.join('\n'),
-        } };
+        return {
+            success: true, markups: {
+                [Settings.Room_Markup]: 10,
+                [Settings.Diver_Markup]: 10,
+                [Settings.Restaurant_Markup]: 10,
+                [Settings.Tour_Guide_Markup]: 10,
+                [Settings.Vendor_Activity_Markup]: 10,
+                [Settings.Transport_Markup]: 10,
+                [Settings.Regular_Vehicle_Km_Rate]: 0,
+                [Settings.Premium_Vehicle_Km_Rate]: 0,
+                [Settings.Luxury_Vehicle_Km_Rate]: 0,
+                [Settings.Ultra_Vip_Vehicle_Km_Rate]: 0,
+                [Settings.Regular_Vehicle_Day_Rate]: 0,
+                [Settings.Premium_Vehicle_Day_Rate]: 0,
+                [Settings.Luxury_Vehicle_Day_Rate]: 0,
+                [Settings.Ultra_Vip_Vehicle_Day_Rate]: 0,
+                [Settings.Regular_Chauffeur_Day_Rate]: 0,
+                [Settings.Premium_Chauffeur_Day_Rate]: 0,
+                [Settings.Luxury_Chauffeur_Day_Rate]: 0,
+                [Settings.Ultra_Vip_Chauffeur_Day_Rate]: 0,
+                [Settings.Guide_National_Day_Rate]: 0,
+                [Settings.Guide_Regular_Day_Rate]: 0,
+                [Settings.Guide_Location_Day_Rate]: 0,
+                [Settings.Activity_Travel_Prep_Time]: 2,
+                [Settings.Daily_Activity_Hours_Limit]: 6,
+                [Settings.Activity_Average_Speed_Km]: 30,
+                [Settings.Regular_Breakfast_Cost]: 12,
+                [Settings.Premium_Breakfast_Cost]: 20,
+                [Settings.Luxury_Breakfast_Cost]: 30,
+                [Settings.Ultra_Vip_Breakfast_Cost]: 60,
+                [Settings.Regular_Lunch_Cost]: 15,
+                [Settings.Premium_Lunch_Cost]: 25,
+                [Settings.Luxury_Lunch_Cost]: 50,
+                [Settings.Ultra_Vip_Lunch_Cost]: 100,
+                [Settings.Regular_Dinner_Cost]: 20,
+                [Settings.Premium_Dinner_Cost]: 35,
+                [Settings.Luxury_Dinner_Cost]: 50,
+                [Settings.Ultra_Vip_Dinner_Cost]: 100,
+                [Settings.Regular_Service_Fee]: 10,
+                [Settings.Premium_Service_Fee]: 20,
+                [Settings.Luxury_Service_Fee]: 25,
+                [Settings.Ultra_Vip_Service_Fee]: 40,
+                [Settings.Regular_Concierge_Cost]: 40,
+                [Settings.Premium_Concierge_Cost]: 50,
+                [Settings.Luxury_Concierge_Cost]: 100,
+                [Settings.Ultra_Vip_Concierge_Cost]: 200,
+                [Settings.Policy_Generic]: "",
+                [Settings.Policy_Regular]: "",
+                [Settings.Policy_Premium]: "",
+                [Settings.Policy_Luxury]: "",
+                [Settings.Policy_Ultra_Vip]: "",
+                [Settings.Policy_Draft]: "",
+                [Settings.Address]: "Nilathra Collection (Pvt) Ltd, 2nd Floor, No, Lotus Tower, 275 Nawala Rd, Sri Jayawardenepura Kotte 10250",
+                [Settings.Company_Logo]: "",
+                [Settings.Bank_Details_Usd]: "Thank you for booking with Nilathra Collection. Payments can be settled via bank transfer.\n\nBank: Hatton National Bank (USD Account)\nAccount Name: Nilathra Collection Pvt Ltd\nAccount Number: 102030405070\nBranch: Colombo Fort\nSWIFT: HNBCLKX",
+                [Settings.Bank_Details_Lkr]: "Thank you for booking with Nilathra Collection. Payments can be settled via bank transfer.\n\nBank: Hatton National Bank\nAccount Name: Nilathra Collection Pvt Ltd\nAccount Number: 102030405060\nBranch: Colombo Fort\nSWIFT: HNBCLKX",
+                [Settings.Company_Expense_Categories]: COMPANY_EXPENSE_CATEGORIES.join('\n'),
+                [Settings.Company_Payment_Receive_Categories]: COMPANY_PAYMENT_RECEIVE_CATEGORIES.join('\n'),
+            }
+        };
     }
 }
 
@@ -2471,7 +2473,7 @@ export async function sendPurchaseOrderEmailAction(options: {
 }) {
     try {
         const { to, from, subject, body, pdfBase64, pdfFilename, poId, sentToName } = options;
-        
+
         // Accepts "Name <a@b.com>; Name <c@d.com>" as well as "a@b.com, c@d.com":
         // pull out the actual addresses (angle-bracket form wins) and de-duplicate.
         const recipients: string[] = [];
@@ -2485,12 +2487,12 @@ export async function sendPurchaseOrderEmailAction(options: {
         if (recipients.length === 0) {
             return { success: false, error: "Recipient email is required." };
         }
-        
+
         const apiKey = process.env.RESEND_API_KEY;
         if (!apiKey) {
             return { success: false, error: "Resend API key is not configured in .env.local" };
         }
-        
+
         // Wrap the body in standard Nilathra email HTML template
         const isHtml = /<[a-z][\s\S]*>/i.test(body);
         const contentHtml = `
@@ -2501,9 +2503,9 @@ export async function sendPurchaseOrderEmailAction(options: {
               </p>
         `;
         const html = emailService.generateEmailHtml('Purchase Order', 'Purchase Order', contentHtml);
-        
+
         const sender = from || process.env.EMAIL_FROM || 'concierge@nilathra.com';
-        
+
         const emailPayload: any = {
             from: sender,
             to: recipients,
@@ -2528,14 +2530,14 @@ export async function sendPurchaseOrderEmailAction(options: {
             },
             body: JSON.stringify(emailPayload)
         });
-        
+
         const resJson = await res.json();
-        
+
         if (!res.ok) {
             console.error("Resend email delivery failed:", resJson);
             return { success: false, error: resJson.message || "Failed to send email via Resend." };
         }
-        
+
         // Update PO status and tracking fields in Supabase if poId is provided
         if (poId) {
             await FinanceService.updatePOEmailSentStatus(poId, to, sentToName || null, new Date().toISOString());
@@ -2555,7 +2557,7 @@ export async function sendPurchaseOrderEmailAction(options: {
                 }
             }
         }
-        
+
         return { success: true };
     } catch (error: any) {
         console.error("Error in sendPurchaseOrderEmailAction:", error);
@@ -3220,7 +3222,7 @@ export async function getDriverRfqTemplateAction() {
 export async function getGuideRfqDetailsAction(tourId: string) {
     try {
         const supabase = createAdminClient();
-        
+
         // 1. Fetch tour details
         const { data: tour, error: tourErr } = await supabase
             .from('tours')

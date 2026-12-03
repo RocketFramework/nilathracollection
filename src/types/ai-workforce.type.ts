@@ -58,4 +58,12 @@ export const AI_AGENT_AVAILABLE_TOOLS = [
   { id: 'publish_blog_post', label: 'Publish Blog Articles (Gated by Authority)' },
   { id: 'draft_linkedin_post', label: 'Draft & Revise LinkedIn Company Posts' },
   { id: 'publish_linkedin_post', label: 'Publish to LinkedIn Company Page' },
+  { id: 'read_gmail_inbox', label: 'Read Inbound Gmail (@nilathra.com)' },
+  { id: 'read_active_tours', label: 'Read Active Tours, Itineraries & POs' },
+  { id: 'draft_spoc_reply', label: 'Draft Concierge SPOC Email Replies' },
+  { id: 'send_spoc_reply', label: 'Send Approved Replies via Gmail Send-As' },
 ] as const;
+
+export type SpocSenderCategory = 'tourist' | 'supplier' | 'inquiry' | 'noise';
+export type SpocDraftStatus = 'pending_approval' | 'approved_sent' | 'rejected' | 'ignored' | 'failed';
+export type SpocUrgency = 'low' | 'normal' | 'high' | 'urgent';
