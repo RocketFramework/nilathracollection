@@ -20,6 +20,7 @@ export default async function AdminLayout({ children }: { children: ReactNode })
     let userInitials = "NC";
     let displayRole = "Guest";
     let canViewTemplates = false;
+    let pendingSpocCount = 0;
 
     if (user) {
         // Evaluate email templates permission dynamically
@@ -49,6 +50,24 @@ export default async function AdminLayout({ children }: { children: ReactNode })
                 userInitials = profile.first_name.substring(0, 2).toUpperCase();
             } else if (isAdmin) {
                 userInitials = "AD";
+            }
+
+            // Lightweight pending approval badge count for Concierge SPOC Inbox
+            if (isAdmin || !isFinanceOnly) {
+                try {
+                    const adminDb = createAdminClient();
+                    let q = adminDb
+                        .from('ai_spoc_email_drafts')
+                        .select('id', { count: 'exact', head: true })
+                        .eq('status', 'pending_approval');
+                    if (!isAdmin) {
+                        q = q.or(`assigned_spoc_id.is.null,assigned_spoc_id.eq.${user.id}`);
+                    }
+                    const { count } = await q;
+                    pendingSpocCount = count || 0;
+                } catch {
+                    pendingSpocCount = 0;
+                }
             }
         } else {
             // Tourist or unrecognized role — strictly restrict to Tourist Portal
@@ -162,9 +181,16 @@ export default async function AdminLayout({ children }: { children: ReactNode })
                     )}
 
                     {(isAdmin || !isFinanceOnly) && (
-                        <Link href="/admin/ai-workforce" className="flex items-center gap-4 px-6 py-3 text-[#4B5563] hover:bg-[#F5F3EF] hover:text-[#2B2B2B] transition-colors rounded-r-full mr-4 group">
-                            <Bot size={20} className="text-[#6B7280] group-hover:text-[#D4AF37] transition-colors" />
-                            <span className="font-medium tracking-wide">{isAdmin ? 'AI Workforce' : 'SPOC AI Inbox'}</span>
+                        <Link href="/admin/ai-workforce" className="flex items-center justify-between gap-3 px-6 py-3 text-[#4B5563] hover:bg-[#F5F3EF] hover:text-[#2B2B2B] transition-colors rounded-r-full mr-4 group">
+                            <span className="flex items-center gap-4">
+                                <Bot size={20} className="text-[#6B7280] group-hover:text-[#D4AF37] transition-colors" />
+                                <span className="font-medium tracking-wide">{isAdmin ? 'AI Workforce' : 'SPOC AI Inbox'}</span>
+                            </span>
+                            {pendingSpocCount > 0 && (
+                                <span className="px-2 py-0.5 rounded-full bg-amber-500 text-white text-[10px] font-extrabold leading-none shadow-xs">
+                                    {pendingSpocCount}
+                                </span>
+                            )}
                         </Link>
                     )}
 
