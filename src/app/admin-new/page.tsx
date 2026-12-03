@@ -86,6 +86,7 @@ import {
   PanelLeftOpen,
   Menu,
   Ticket,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { TrackType, BasicStep, PrepareBasicSubStep, FinalStep, TravelStyle, Gender, RequestType, RequestStatus, TRAVEL_STYLES, GENDERS, REQUEST_TYPES, REQUEST_STATUSES, BINDABLE_BLOCK_TYPES, BindableBlockType, ITINERARY_BLOCK_TYPES, ItineraryBlockType, ItineraryBlockTypes, TierSettingDefinitions, RoomSizeName, GUIDE_RATE_KEYS, TravelStyleSettingKeys, Settings, VendorEmailStatus, VENDOR_EMAIL_STATUSES, TOUR_EXPENSE_CATEGORIES, TourExpenseCategory } from '../../types/types';
 import { TourExpenseDTO } from '@/dtos/tour-expense.dto';
@@ -230,6 +231,7 @@ import { ItineraryPdfTemplateSimple } from './components/ItineraryPdfTemplateSim
 import { ItineraryPdfTemplateHotelsInvoice } from './components/ItineraryPdfTemplateHotelsInvoice';
 import CancelHotelPoModal from './components/CancelHotelPoModal';
 import HotelCourtesyHoldModal from './components/HotelCourtesyHoldModal';
+import { HotelGuestExtractModal, HotelStayPreset } from './components/HotelGuestExtractModal';
 import TouristActivityAndRoutePreferences from './components/TouristActivityAndRoutePreferences';
 import ProposedHotelsStep from './components/ProposedHotelsStep';
 import { getTourPlanningScheduleAction, listAllHotelsForProposalAction, saveTourActivitySelectionsAction } from '../../actions/tour-planning.actions';
@@ -1024,6 +1026,9 @@ function PlannerWizardWorkspace() {
   const [touristData, setTouristData] = useState<TouristDataDTO>(MOCK_TOURIST_DATA);
   const [activeFormTab, setActiveFormTab] = useState<'profile' | 'preferences' | 'team'>('profile');
   const [isAddingMember, setIsAddingMember] = useState<boolean>(false);
+  const [editingMemberId, setEditingMemberId] = useState<string | null>(null);
+  const [isGuestExtractModalOpen, setIsGuestExtractModalOpen] = useState<boolean>(false);
+  const [guestExtractInitialStay, setGuestExtractInitialStay] = useState<HotelStayPreset | null>(null);
   const [newMember, setNewMember] = useState<TouristTeamMemberDTO>({
     id: '',
     full_name: '',
@@ -9796,25 +9801,7 @@ ${chauffeurHtml}
     }));
   };
 
-  const addTeamMember = () => {
-    if (!newMember.full_name) {
-      alert("Companions must have a full name.");
-      return;
-    }
-    const memberToAdd: TouristTeamMemberDTO = {
-      ...newMember,
-      id: crypto.randomUUID()
-    };
-    setTouristData(prev => ({
-      ...prev,
-      team: [...prev.team, memberToAdd],
-      preferences: {
-        ...prev.preferences,
-        adults: prev.preferences.adults + 1,
-        budget_per_person: Math.round(prev.preferences.budget_total / (prev.preferences.adults + 1))
-      }
-    }));
-    // Reset add companion form
+  const resetMemberForm = () => {
     setNewMember({
       id: '',
       full_name: '',
@@ -9827,10 +9814,84 @@ ${chauffeurHtml}
       room_preference: 'Double',
       medical_notes: ''
     });
+    setEditingMemberId(null);
     setIsAddingMember(false);
   };
 
+  const startAddTeamMember = () => {
+    setNewMember({
+      id: '',
+      full_name: '',
+      passport_number: '',
+      nationality: '',
+      date_of_birth: '',
+      gender: 'Male',
+      dietary_preferences: '',
+      meal_preference: 'Standard',
+      room_preference: 'Double',
+      medical_notes: ''
+    });
+    setEditingMemberId(null);
+    setIsAddingMember(true);
+  };
+
+  const startEditTeamMember = (member: TouristTeamMemberDTO) => {
+    setNewMember({
+      ...member,
+      full_name: member.full_name || '',
+      passport_number: member.passport_number || '',
+      nationality: member.nationality || '',
+      date_of_birth: member.date_of_birth || '',
+      gender: member.gender || 'Male',
+      dietary_preferences: member.dietary_preferences || '',
+      meal_preference: member.meal_preference || 'Standard',
+      room_preference: member.room_preference || 'Double',
+      medical_notes: member.medical_notes || ''
+    });
+    setEditingMemberId(member.id);
+    setIsAddingMember(true);
+  };
+
+  const addTeamMember = () => {
+    if (!newMember.full_name.trim()) {
+      alert("Companions must have a full name.");
+      return;
+    }
+
+    if (editingMemberId) {
+      setTouristData(prev => ({
+        ...prev,
+        team: prev.team.map(m =>
+          m.id === editingMemberId
+            ? { ...m, ...newMember, id: m.id, full_name: newMember.full_name.trim() }
+            : m
+        )
+      }));
+      resetMemberForm();
+      return;
+    }
+
+    const memberToAdd: TouristTeamMemberDTO = {
+      ...newMember,
+      full_name: newMember.full_name.trim(),
+      id: crypto.randomUUID()
+    };
+    setTouristData(prev => ({
+      ...prev,
+      team: [...prev.team, memberToAdd],
+      preferences: {
+        ...prev.preferences,
+        adults: prev.preferences.adults + 1,
+        budget_per_person: Math.round(prev.preferences.budget_total / (prev.preferences.adults + 1))
+      }
+    }));
+    resetMemberForm();
+  };
+
   const removeTeamMember = (id: string) => {
+    if (editingMemberId === id) {
+      resetMemberForm();
+    }
     setTouristData(prev => {
       const filtered = prev.team.filter(m => m.id !== id);
       const nextAdults = Math.max(1, prev.preferences.adults - 1);
@@ -10182,39 +10243,53 @@ ${chauffeurHtml}
                   <div className="bg-white rounded-2xl sm:rounded-3xl border border-neutral-200 shadow-md overflow-hidden animate-in fade-in slide-in-from-bottom-3 duration-300">
 
                     {/* Tab Navigation */}
-                    <div className="flex flex-wrap border-b border-neutral-100 bg-neutral-50/50 p-2.5 sm:p-3 gap-2">
+                    <div className="flex flex-wrap items-center justify-between border-b border-neutral-100 bg-neutral-50/50 p-2.5 sm:p-3 gap-2">
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          onClick={() => setActiveFormTab('profile')}
+                          className={`flex items-center gap-2 px-3 sm:px-5 py-2 sm:py-2.5 rounded-xl text-xs font-bold transition-all uppercase tracking-wide
+                            ${activeFormTab === 'profile'
+                              ? 'bg-white text-emerald-800 shadow-sm border border-neutral-200/60'
+                              : 'text-neutral-500 hover:text-neutral-800'
+                            }`}
+                        >
+                          <User className="w-3.5 h-3.5" />
+                          <span>1. Profile Lead</span>
+                        </button>
+                        <button
+                          onClick={() => setActiveFormTab('preferences')}
+                          className={`flex items-center gap-2 px-3 sm:px-5 py-2 sm:py-2.5 rounded-xl text-xs font-bold transition-all uppercase tracking-wide
+                            ${activeFormTab === 'preferences'
+                              ? 'bg-white text-emerald-800 shadow-sm border border-neutral-200/60'
+                              : 'text-neutral-500 hover:text-neutral-800'
+                            }`}
+                        >
+                          <Compass className="w-3.5 h-3.5" />
+                          <span>2. Preferences</span>
+                        </button>
+                        <button
+                          onClick={() => setActiveFormTab('team')}
+                          className={`flex items-center gap-2 px-3 sm:px-5 py-2 sm:py-2.5 rounded-xl text-xs font-bold transition-all uppercase tracking-wide
+                            ${activeFormTab === 'team'
+                              ? 'bg-white text-emerald-800 shadow-sm border border-neutral-200/60'
+                              : 'text-neutral-500 hover:text-neutral-800'
+                            }`}
+                        >
+                          <Users className="w-3.5 h-3.5" />
+                          <span>3. Companions ({touristData.team.length})</span>
+                        </button>
+                      </div>
                       <button
-                        onClick={() => setActiveFormTab('profile')}
-                        className={`flex items-center gap-2 px-3 sm:px-5 py-2 sm:py-2.5 rounded-xl text-xs font-bold transition-all uppercase tracking-wide
-                          ${activeFormTab === 'profile'
-                            ? 'bg-white text-emerald-800 shadow-sm border border-neutral-200/60'
-                            : 'text-neutral-500 hover:text-neutral-800'
-                          }`}
+                        type="button"
+                        onClick={() => {
+                          setGuestExtractInitialStay(null);
+                          setIsGuestExtractModalOpen(true);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0A251D] hover:bg-[#123B2F] text-white text-xs font-bold shadow-sm transition-all"
+                        title="Extract tourist & companion details as an Excel table or email directly to a hotel"
                       >
-                        <User className="w-3.5 h-3.5" />
-                        <span>1. Profile Lead</span>
-                      </button>
-                      <button
-                        onClick={() => setActiveFormTab('preferences')}
-                        className={`flex items-center gap-2 px-3 sm:px-5 py-2 sm:py-2.5 rounded-xl text-xs font-bold transition-all uppercase tracking-wide
-                          ${activeFormTab === 'preferences'
-                            ? 'bg-white text-emerald-800 shadow-sm border border-neutral-200/60'
-                            : 'text-neutral-500 hover:text-neutral-800'
-                          }`}
-                      >
-                        <Compass className="w-3.5 h-3.5" />
-                        <span>2. Preferences</span>
-                      </button>
-                      <button
-                        onClick={() => setActiveFormTab('team')}
-                        className={`flex items-center gap-2 px-3 sm:px-5 py-2 sm:py-2.5 rounded-xl text-xs font-bold transition-all uppercase tracking-wide
-                          ${activeFormTab === 'team'
-                            ? 'bg-white text-emerald-800 shadow-sm border border-neutral-200/60'
-                            : 'text-neutral-500 hover:text-neutral-800'
-                          }`}
-                      >
-                        <Users className="w-3.5 h-3.5" />
-                        <span>3. Companions ({touristData.team.length})</span>
+                        <FileSpreadsheet className="w-3.5 h-3.5 text-[#E8C868]" />
+                        <span>Export / Email Hotel</span>
                       </button>
                     </div>
 
@@ -10538,7 +10613,8 @@ ${chauffeurHtml}
                             </div>
                             {!isAddingMember && (
                               <button
-                                onClick={() => setIsAddingMember(true)}
+                                type="button"
+                                onClick={startAddTeamMember}
                                 className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-emerald-800 border border-emerald-800/30 hover:border-emerald-800 bg-emerald-50/50 hover:bg-emerald-50 rounded-xl transition-all shadow-sm"
                               >
                                 <UserPlus className="w-3.5 h-3.5" /> Add Companion
@@ -10546,11 +10622,15 @@ ${chauffeurHtml}
                             )}
                           </div>
 
-                          {/* Companion Add Form */}
+                          {/* Companion Add / Edit Form */}
                           {isAddingMember && (
                             <div className="bg-neutral-50/80 border border-neutral-200 rounded-2xl p-6 space-y-4 animate-in slide-in-from-top-3 duration-200">
                               <h4 className="text-xs font-bold text-neutral-700 uppercase tracking-wider flex items-center gap-2">
-                                <UserPlus className="w-4 h-4 text-emerald-800" /> Enter Companion Details
+                                {editingMemberId ? (
+                                  <><Pencil className="w-4 h-4 text-emerald-800" /> Edit Companion Details</>
+                                ) : (
+                                  <><UserPlus className="w-4 h-4 text-emerald-800" /> Enter Companion Details</>
+                                )}
                               </h4>
 
                               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -10658,7 +10738,7 @@ ${chauffeurHtml}
                               <div className="flex justify-end gap-2 pt-2 border-t border-neutral-200/50">
                                 <button
                                   type="button"
-                                  onClick={() => setIsAddingMember(false)}
+                                  onClick={resetMemberForm}
                                   className="px-4 py-2 text-xs font-bold text-neutral-500 hover:text-neutral-700 bg-white border border-neutral-200 rounded-lg transition-colors"
                                 >
                                   Cancel
@@ -10668,7 +10748,11 @@ ${chauffeurHtml}
                                   onClick={addTeamMember}
                                   className="px-4 py-2 text-xs font-bold text-white bg-emerald-800 hover:bg-emerald-900 rounded-lg transition-colors flex items-center gap-1 shadow-sm"
                                 >
-                                  <Plus className="w-3.5 h-3.5" /> Save Companion
+                                  {editingMemberId ? (
+                                    <><Save className="w-3.5 h-3.5" /> Update Companion</>
+                                  ) : (
+                                    <><Plus className="w-3.5 h-3.5" /> Save Companion</>
+                                  )}
                                 </button>
                               </div>
                             </div>
@@ -10679,15 +10763,30 @@ ${chauffeurHtml}
                             {touristData.team.map((member) => (
                               <div
                                 key={member.id}
-                                className="border border-neutral-200/70 hover:border-neutral-300 rounded-2xl p-5 bg-white relative group transition-all hover:shadow-sm"
+                                className={`border rounded-2xl p-5 bg-white relative group transition-all hover:shadow-sm ${
+                                  editingMemberId === member.id
+                                    ? 'border-emerald-600 ring-1 ring-emerald-600/20'
+                                    : 'border-neutral-200/70 hover:border-neutral-300'
+                                }`}
                               >
-                                <button
-                                  onClick={() => removeTeamMember(member.id)}
-                                  className="absolute top-4 right-4 p-2 text-neutral-400 hover:text-red-600 hover:bg-red-50 rounded-xl transition-all"
-                                  title="Remove companion"
-                                >
-                                  <Trash2 className="w-4 h-4" />
-                                </button>
+                                <div className="absolute top-4 right-4 flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => startEditTeamMember(member)}
+                                    className="p-2 text-neutral-400 hover:text-emerald-700 hover:bg-emerald-50 rounded-xl transition-all"
+                                    title="Edit companion"
+                                  >
+                                    <Pencil className="w-4 h-4" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => removeTeamMember(member.id)}
+                                    className="p-2 text-neutral-400 hover:text-red-600 hover:bg-red-50 rounded-xl transition-all"
+                                    title="Remove companion"
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                </div>
 
                                 <div className="flex items-center gap-3 mb-3">
                                   <div className="w-10 h-10 bg-neutral-50 border border-neutral-100 rounded-xl flex items-center justify-center text-neutral-600 font-bold text-xs uppercase">
@@ -12580,6 +12679,57 @@ ${chauffeurHtml}
                                               </button>
                                             );
                                           })()}
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              const dayNums = standardStays
+                                                .map((s: any) => Number(s?.tour_itineraries?.day_number || s?.day_number || s?.dayNumber || 0))
+                                                .filter((n: number) => n > 0)
+                                                .sort((a: number, b: number) => a - b);
+                                              const firstDay = dayNums[0] || 1;
+                                              const lastDay = dayNums[dayNums.length - 1] || firstDay;
+                                              const arrDate = touristData.preferences?.arrival_date || '';
+                                              const offsetIso = (offset: number) => {
+                                                if (!arrDate) return '';
+                                                const d = new Date(arrDate);
+                                                if (isNaN(d.getTime())) return '';
+                                                d.setDate(d.getDate() + offset);
+                                                return d.toISOString().split('T')[0];
+                                              };
+                                              const firstStay = standardStays[0];
+                                              const firstItinBlock = sleepBlockByDay.get(firstDay);
+                                              const rawMeal = firstStay?.meal_plan || firstItinBlock?.mealPlan || '';
+                                              const roomParts: string[] = [];
+                                              if (firstStay?.single_room_count) roomParts.push(`${firstStay.single_room_count} × Single`);
+                                              if (firstStay?.double_room_count) roomParts.push(`${firstStay.double_room_count} × Double`);
+                                              if (firstStay?.twin_room_count) roomParts.push(`${firstStay.twin_room_count} × Twin`);
+                                              if (firstStay?.triple_room_count) roomParts.push(`${firstStay.triple_room_count} × Triple`);
+                                              if (firstStay?.family_room_count) roomParts.push(`${firstStay.family_room_count} × Family`);
+                                              if (roomParts.length === 0 && Array.isArray(firstItinBlock?.selectedRooms) && firstItinBlock.selectedRooms.length > 0) {
+                                                firstItinBlock.selectedRooms.forEach((r: any) => {
+                                                  roomParts.push(`${r.quantity || 1} × ${r.roomType || 'Room'}`);
+                                                });
+                                              }
+                                              setGuestExtractInitialStay({
+                                                key: `block-${block.id}`,
+                                                hotelId: hotel?.id,
+                                                hotelName: hotel?.name || firstItinBlock?.hotelName || firstStay?.title || 'Hotel',
+                                                hotelEmail: hotel?.reservation_email || hotel?.sales_email || hotel?.email || '',
+                                                checkIn: offsetIso(firstDay - 1),
+                                                checkOut: offsetIso(lastDay),
+                                                nights: Math.max(1, lastDay - firstDay + 1),
+                                                mealPlan: rawMeal || 'Bed & Breakfast (BB)',
+                                                roomsSummary: roomParts.join(', '),
+                                                sourceLabel: `Day ${firstDay}${lastDay > firstDay ? `–${lastDay}` : ''}`,
+                                              });
+                                              setIsGuestExtractModalOpen(true);
+                                            }}
+                                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-emerald-800/30 bg-emerald-50/70 hover:bg-emerald-100 hover:border-emerald-800 text-[9px] font-extrabold text-emerald-900 transition-all shadow-sm"
+                                            title="Export Excel Rooming List & Email Tourist + Companion Details to This Hotel"
+                                          >
+                                            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-800" />
+                                            <span>Share Guest Details</span>
+                                          </button>
                                         </>
                                       )}
                                     </div>
@@ -25850,6 +26000,18 @@ ${chauffeurHtml}
         })(), document.body)}
 
       </div>
+
+      {/* Tourist & Companion Excel Extract / Email Hotel Modal */}
+      <HotelGuestExtractModal
+        isOpen={isGuestExtractModalOpen}
+        onClose={() => setIsGuestExtractModalOpen(false)}
+        touristData={touristData}
+        itinerary={itinerary}
+        masterHotels={masterData.hotels || []}
+        accommodations={tripData?.accommodations}
+        initialStay={guestExtractInitialStay}
+        tourId={tourId}
+      />
     </div>
   );
 }

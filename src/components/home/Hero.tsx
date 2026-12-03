@@ -7,7 +7,16 @@ import { motion, AnimatePresence } from "framer-motion";
 import { ArrowUpRight, Compass, ShieldCheck, Sparkles } from "lucide-react";
 import { useTranslation } from "@/components/I18nProvider";
 
-const HERO_SCENES = [
+interface HeroScene {
+    src: string;
+    videoSrc?: string;
+    code: string;
+    region: string;
+    coords: string;
+    caption: string;
+}
+
+const HERO_SCENES: HeroScene[] = [
     {
         src: "/images/hero/rambutan-orchard.webp",
         code: "01",
@@ -57,6 +66,15 @@ const HERO_SCENES = [
         coords: "7.9570° N, 80.7603° E",
         caption: "Ancient Archaeological Kingdoms & Great Elephant Gatherings",
     },
+    {
+        src: "/images/hero/southern-coast-kids.webp",
+        // Once animated via Veo/Flow, save as public/images/hero/southern-coast-kids.mp4 and uncomment:
+        // videoSrc: "/images/hero/southern-coast-kids.mp4",
+        code: "08",
+        region: "Family Coastline",
+        coords: "5.9483° N, 80.4716° E",
+        caption: "Unforgettable Barefoot Moments Along Sri Lanka's Sun-Drenched Southern Shores",
+    },
 ];
 
 export default function Hero() {
@@ -85,15 +103,27 @@ export default function Hero() {
                         transition={{ duration: 1.4, ease: [0.22, 1, 0.36, 1] }}
                         className="absolute inset-0"
                     >
-                        <Image
-                            src={scene.src}
-                            alt={`${scene.region} — ${scene.caption}`}
-                            fill
-                            priority={activeScene === 0}
-                            quality={95}
-                            className="object-cover pointer-events-none"
-                            sizes="100vw"
-                        />
+                        {scene.videoSrc ? (
+                            <video
+                                src={scene.videoSrc}
+                                poster={scene.src}
+                                autoPlay
+                                muted
+                                loop
+                                playsInline
+                                className="h-full w-full object-cover pointer-events-none"
+                            />
+                        ) : (
+                            <Image
+                                src={scene.src}
+                                alt={`${scene.region} — ${scene.caption}`}
+                                fill
+                                priority={activeScene === 0}
+                                quality={95}
+                                className="object-cover pointer-events-none"
+                                sizes="100vw"
+                            />
+                        )}
                     </motion.div>
                 </AnimatePresence>
 

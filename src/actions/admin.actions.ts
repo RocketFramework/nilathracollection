@@ -2261,6 +2261,93 @@ export async function sendHotelCourtesyHoldEmailAction(options: {
     }
 }
 
+export async function sendHotelGuestListEmailAction(options: {
+    to: string;
+    cc?: string;
+    from?: string;
+    subject: string;
+    htmlBody: string;
+    xlsxBase64?: string;
+    xlsxFilename?: string;
+}) {
+    try {
+        const { to, cc, from, subject, htmlBody, xlsxBase64, xlsxFilename } = options;
+
+        const parseRecipients = (raw?: string): string[] => {
+            const list: string[] = [];
+            for (const part of (raw || '').split(/[;\n]|,(?=(?:[^"]*"[^"]*")*[^"]*$)/)) {
+                const trimmed = part.trim();
+                if (!trimmed) continue;
+                const m = trimmed.match(/<\s*([^<>\s@]+@[^<>\s@]+)\s*>/) || trimmed.match(/([^<>\s,;"']+@[^<>\s,;"']+)/);
+                const addr = m ? m[1].trim() : '';
+                if (addr && !list.some(r => r.toLowerCase() === addr.toLowerCase())) list.push(addr);
+            }
+            return list;
+        };
+
+        const recipients = parseRecipients(to);
+        if (recipients.length === 0) {
+            return { success: false, error: "Recipient hotel email is required." };
+        }
+        const ccRecipients = parseRecipients(cc);
+
+        const apiKey = process.env.RESEND_API_KEY;
+        if (!apiKey) {
+            return { success: false, error: "Resend API key is not configured in .env.local" };
+        }
+
+        const contentHtml = `
+          <div style="font-size:14px;color:#374151;line-height:1.65;">${htmlBody}</div>
+          <p style="margin:28px 0 0;font-size:14px;color:#4a4a4a;line-height:1.65;">
+            For any further assistance, please contact us at <a href="mailto:concierge@nilathra.com" style="color:#C9A84C;text-decoration:none;font-weight:600;">concierge@nilathra.com</a>.
+          </p>
+        `;
+        const html = emailService.generateEmailHtml('Guest Details & Rooming List', 'Guest Details & Rooming List', contentHtml);
+        const sender = from || process.env.EMAIL_FROM || 'concierge@nilathra.com';
+
+        const attachments: Array<{ filename: string; content: string }> = [];
+        if (xlsxBase64 && xlsxFilename) {
+            attachments.push({
+                filename: xlsxFilename,
+                content: xlsxBase64,
+            });
+        }
+
+        const payload: Record<string, any> = {
+            from: sender,
+            to: recipients,
+            subject,
+            html,
+        };
+        if (ccRecipients.length > 0) {
+            payload.cc = ccRecipients;
+        }
+        if (attachments.length > 0) {
+            payload.attachments = attachments;
+        }
+
+        const res = await fetch('https://api.resend.com/emails', {
+            method: 'POST',
+            headers: {
+                'Authorization': `Bearer ${apiKey}`,
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify(payload),
+        });
+
+        const resJson = await res.json();
+        if (!res.ok) {
+            console.error("Resend hotel guest list email delivery failed:", resJson);
+            return { success: false, error: resJson.message || "Failed to send email via Resend." };
+        }
+
+        return { success: true, data: resJson };
+    } catch (error: any) {
+        console.error("Error sending hotel guest list email:", error);
+        return { success: false, error: error.message || "Failed to send hotel guest list email." };
+    }
+}
+
 export async function sendPurchaseOrderCancellationEmailAction(options: {
     to: string;
     from?: string;
