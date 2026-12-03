@@ -13264,13 +13264,13 @@ ${chauffeurHtml}
                                           <div key={emailId} className="border border-neutral-200 rounded-xl p-3 bg-neutral-50/50 shadow-sm space-y-2">
                                             <div className="flex items-center justify-between gap-2 flex-wrap">
                                               <div className="flex items-center gap-1.5 flex-wrap">
-                                                <span className={`px-2 py-0.5 text-[8px] font-bold rounded-full ${emailLog.vendor_type === 'Guest Details'
+                                                <span className={`px-2 py-0.5 text-[8px] font-bold rounded-full ${(emailLog.subject || '').toLowerCase().includes('guest details') || (emailLog.subject || '').toLowerCase().includes('rooming list')
                                                   ? 'bg-sky-50 text-sky-800 border border-sky-200'
                                                   : emailLog.logType === 'RFQ'
                                                     ? 'bg-emerald-50 text-emerald-800 border border-emerald-100'
                                                     : 'bg-amber-50 text-amber-800 border border-amber-100'
                                                   }`}>
-                                                  {emailLog.vendor_type === 'Guest Details' ? 'GUEST DETAILS' : emailLog.logType === 'RFQ' ? 'RFQ' : 'RFP / PO'}
+                                                  {(emailLog.subject || '').toLowerCase().includes('guest details') || (emailLog.subject || '').toLowerCase().includes('rooming list') ? 'GUEST DETAILS' : emailLog.logType === 'RFQ' ? 'RFQ' : 'RFP / PO'}
                                                 </span>
                                                 <span className="text-[9px] font-mono text-neutral-400">
                                                   Sent: {new Date(emailLog.sent_at).toLocaleString()}
@@ -16267,13 +16267,13 @@ ${chauffeurHtml}
                                           <div key={emailId} className="border border-neutral-200 rounded-xl p-3 bg-neutral-50/50 shadow-sm space-y-2">
                                             <div className="flex items-center justify-between gap-2 flex-wrap">
                                               <div className="flex items-center gap-1.5 flex-wrap">
-                                                <span className={`px-2 py-0.5 text-[8px] font-bold rounded-full ${emailLog.vendor_type === 'Guest Details'
+                                                <span className={`px-2 py-0.5 text-[8px] font-bold rounded-full ${(emailLog.subject || '').toLowerCase().includes('guest details') || (emailLog.subject || '').toLowerCase().includes('rooming list')
                                                   ? 'bg-sky-50 text-sky-800 border border-sky-200'
                                                   : emailLog.logType === 'RFQ'
                                                     ? 'bg-emerald-50 text-emerald-800 border border-emerald-100'
                                                     : 'bg-amber-50 text-amber-800 border border-amber-100'
                                                   }`}>
-                                                  {emailLog.vendor_type === 'Guest Details' ? 'GUEST DETAILS' : emailLog.logType === 'RFQ' ? 'RFQ' : 'RFP / PO'}
+                                                  {(emailLog.subject || '').toLowerCase().includes('guest details') || (emailLog.subject || '').toLowerCase().includes('rooming list') ? 'GUEST DETAILS' : emailLog.logType === 'RFQ' ? 'RFQ' : 'RFP / PO'}
                                                 </span>
                                                 <span className="text-[9px] font-mono text-neutral-400">
                                                   Sent: {new Date(emailLog.sent_at).toLocaleString()}
