@@ -13379,7 +13379,7 @@ ${chauffeurHtml}
                                             {isEmailBodyExpanded && (
                                               <div className="mt-3 pt-3 border-t border-neutral-150 space-y-4">
                                                 {/* Edit Form (hidden for Guest Details emails) */}
-                                                {!isGuestDetailsEmail && (
+                                                {!((emailLog.subject || '').toLowerCase().includes('guest details') || (emailLog.subject || '').toLowerCase().includes('rooming list')) && (
                                                 <div className="bg-white p-4 rounded-xl border border-neutral-200 shadow-sm space-y-3">
                                                   <h6 className="text-[11px] font-bold text-neutral-700 uppercase tracking-wider block">
                                                     Edit Proposal / Bid Details
@@ -16343,7 +16343,7 @@ ${chauffeurHtml}
                                             {isEmailBodyExpanded && (
                                               <div className="mt-3 pt-3 border-t border-neutral-150 space-y-4">
                                                 {/* Edit Form (hidden for Guest Details emails) */}
-                                                {!isGuestDetailsEmail && (
+                                                {!((emailLog.subject || '').toLowerCase().includes('guest details') || (emailLog.subject || '').toLowerCase().includes('rooming list')) && (
                                                 <div className="bg-white p-4 rounded-xl border border-neutral-200 shadow-sm space-y-3">
                                                   <h6 className="text-[11px] font-bold text-neutral-700 uppercase tracking-wider block">
                                                     Edit Proposal / Bid Details
@@ -17123,7 +17123,7 @@ ${chauffeurHtml}
                                             {isEmailBodyExpanded && (
                                               <div className="mt-3 pt-3 border-t border-neutral-150 space-y-4">
                                                 {/* Edit Form (hidden for Guest Details emails) */}
-                                                {!isGuestDetailsEmail && (
+                                                {!((emailLog.subject || '').toLowerCase().includes('guest details') || (emailLog.subject || '').toLowerCase().includes('rooming list')) && (
                                                 <div className="bg-white p-4 rounded-xl border border-neutral-200 shadow-sm space-y-3">
                                                   <h6 className="text-[11px] font-bold text-neutral-700 uppercase tracking-wider block">
                                                     Edit Proposal / Bid Details
