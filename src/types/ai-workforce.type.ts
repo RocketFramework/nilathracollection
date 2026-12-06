@@ -59,15 +59,18 @@ export const AI_AGENT_AVAILABLE_TOOLS = [
   { id: 'draft_linkedin_post', label: 'Draft & Revise LinkedIn Company Posts', group: 'linkedin' },
   { id: 'publish_linkedin_post', label: 'Publish to LinkedIn Company Page', group: 'linkedin' },
   { id: 'read_gmail_inbox', label: 'Read Inbound Gmail (@nilathra.com)', group: 'spoc' },
+  { id: 'read_whatsapp_inbox', label: 'Receive Inbound WhatsApp Messages (Webhook)', group: 'spoc' },
   { id: 'read_active_tours', label: 'Read Active Tours, Itineraries & Companions', group: 'spoc' },
   { id: 'read_tour_tasks', label: 'Read Existing Tour Tasks & Statuses', group: 'spoc' },
   { id: 'create_tour_tasks', label: 'Propose & Create Tasks in Task Manager', group: 'spoc' },
   { id: 'read_tour_pos', label: 'Read Purchase Orders & Supplier Confirmations', group: 'spoc' },
   { id: 'read_tour_financials', label: 'Read Customer Invoices & Payments (Tourist-Firewalled)', group: 'spoc' },
-  { id: 'draft_spoc_reply', label: 'Draft Concierge SPOC Email Replies', group: 'spoc' },
-  { id: 'send_spoc_reply', label: 'Send Approved Replies via Gmail Send-As', group: 'spoc' },
+  { id: 'draft_spoc_reply', label: 'Draft Concierge SPOC Replies (Email & WhatsApp)', group: 'spoc' },
+  { id: 'send_spoc_reply', label: 'Send Approved Email Replies via Gmail Send-As', group: 'spoc' },
+  { id: 'send_whatsapp_reply', label: 'Send Approved WhatsApp Replies via Meta Cloud API', group: 'spoc' },
 ] as const;
 
+export type SpocChannel = 'email' | 'whatsapp';
 export type SpocSenderCategory = 'tourist' | 'supplier' | 'inquiry' | 'noise';
 export type SpocDraftStatus = 'pending_approval' | 'approved_sent' | 'rejected' | 'ignored' | 'failed';
 export type SpocUrgency = 'low' | 'normal' | 'high' | 'urgent';

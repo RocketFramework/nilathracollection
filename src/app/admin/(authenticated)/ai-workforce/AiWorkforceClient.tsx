@@ -1313,7 +1313,13 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
                         label: 'Gmail Inbound & Thread History',
                         table: 'Gmail API (@nilathra.com via Cloudflare)',
                         enabled: tools.includes('read_gmail_inbox'),
-                        note: 'Reads full chronological thread context before drafting each reply.',
+                        note: 'Reads full chronological thread context before drafting each email reply.',
+                      },
+                      {
+                        label: 'WhatsApp Business Cloud API (Real-Time)',
+                        table: 'Webhook: /api/webhooks/whatsapp',
+                        enabled: tools.includes('read_whatsapp_inbox'),
+                        note: 'Receives live WhatsApp messages, matches guest phone numbers, and drafts concise mobile replies.',
                       },
                     ];
 

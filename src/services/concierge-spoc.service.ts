@@ -4,6 +4,7 @@ import { createClient } from '@/utils/supabase/server';
 import { createAdminClient } from '@/utils/supabase/admin';
 import { UserService, AdminService } from '@/services/user.service';
 import { gmailService, GmailMessage } from '@/services/gmail.service';
+import { WhatsAppService, InboundWhatsAppMessage } from '@/services/whatsapp.service';
 import { AiWorkforceService } from '@/services/ai-workforce.service';
 import { TaskService } from '@/services/task.service';
 import { TaskDTO, TaskUserOptionDTO } from '@/dtos/task.dto';
@@ -11,6 +12,7 @@ import { TaskPriority } from '@/types/types';
 import {
   AI_MODEL_OPTIONS,
   AiModelProvider,
+  SpocChannel,
   SpocDraftStatus,
   SpocSenderCategory,
   SpocUrgency,
@@ -172,6 +174,17 @@ function normalizeProposedTasks(rawActions: any, assignedSpocId?: string | null,
   return { suggestedStrings, proposedTasks };
 }
 
+function phoneDigitsMatch(a?: string | null, b?: string | null): boolean {
+  const da = WhatsAppService.normalizePhoneDigits(a);
+  const db = WhatsAppService.normalizePhoneDigits(b);
+  if (!da || !db) return false;
+  if (da === db) return true;
+  if (da.length >= 9 && db.length >= 9) {
+    return da.slice(-9) === db.slice(-9);
+  }
+  return false;
+}
+
 function mapDraftRow(row: any): SpocEmailDraftDTO {
   const { suggestedStrings, proposedTasks } = normalizeProposedTasks(
     row.suggested_actions,
@@ -181,10 +194,12 @@ function mapDraftRow(row: any): SpocEmailDraftDTO {
   return {
     id: row.id,
     agent_id: row.agent_id || null,
+    channel: (row.channel || 'email') as SpocChannel,
     gmail_message_id: row.gmail_message_id,
     gmail_thread_id: row.gmail_thread_id,
     message_id_header: row.message_id_header || null,
     sender_email: row.sender_email,
+    sender_phone: row.sender_phone || null,
     sender_name: row.sender_name || null,
     recipient_alias: row.recipient_alias || 'concierge@nilathra.com',
     cc_header: row.cc_header || null,
@@ -352,10 +367,10 @@ export class ConciergeSpocService {
 
     const [touristsRes, requestsRes, posRes, rfqRes, rfpRes, teamRes, itinRes] = await Promise.all([
       touristIds.length > 0
-        ? db.from('tourists').select('id, first_name, last_name, email').in('id', touristIds)
+        ? db.from('tourists').select('id, first_name, last_name, email, phone').in('id', touristIds)
         : Promise.resolve({ data: [] }),
       requestIds.length > 0
-        ? db.from('requests').select('id, admin_assigned_to, name, email, travel_style').in('id', requestIds)
+        ? db.from('requests').select('id, admin_assigned_to, name, email, phone, travel_style').in('id', requestIds)
         : Promise.resolve({ data: [] }),
       db.from('purchase_orders').select('tour_id, po_number, vendor_name').in('tour_id', tourIds),
       db.from('tour_rfq_emails').select('tour_id, recipient_email').in('tour_id', tourIds),
@@ -468,6 +483,7 @@ export class ConciergeSpocService {
         ? `${tourist.first_name || ''} ${tourist.last_name || ''}`.trim() || req?.name || t.title || 'Guest'
         : req?.name || t.title || 'Unnamed Guest';
       const touristEmail = (tourist?.email || req?.email || '').toLowerCase() || null;
+      const touristPhone = (tourist?.phone || req?.phone || '').trim() || null;
       const dateStr = t.start_date
         ? `${t.start_date}${t.end_date ? ` → ${t.end_date}` : ''}`
         : 'Dates TBD';
@@ -480,6 +496,7 @@ export class ConciergeSpocService {
         end_date: t.end_date || null,
         tourist_name: touristName,
         tourist_email: touristEmail,
+        tourist_phone: touristPhone,
         assigned_spoc_id: resolvedAgentId,
         assigned_spoc_name: agent?.name || null,
         assigned_spoc_email: agent?.email || null,
@@ -641,6 +658,29 @@ export class ConciergeSpocService {
           `  - Task #${tk.taskNo} [${tk.status.toUpperCase()} | ${tk.priority}] "${tk.title}" — Assigned to: ${tk.assignedToName}${tk.dueAt ? ` (Due: ${tk.dueAt.split('T')[0]})` : ''}`
         );
       });
+    }
+
+    // Recent cross-channel communication memory (Email + WhatsApp) for this tour
+    try {
+      const { data: recentComms } = await db
+        .from('ai_spoc_email_drafts')
+        .select('channel, sender_name, subject, incoming_snippet, draft_body_text, status, received_at')
+        .eq('matched_tour_id', tourId)
+        .neq('status', 'ignored')
+        .order('received_at', { ascending: false })
+        .limit(4);
+
+      if (recentComms && recentComms.length > 0) {
+        lines.push(`\nRecent Cross-Channel Tour Communications (Email & WhatsApp):`);
+        recentComms.forEach((c: any) => {
+          const ch = (c.channel || 'email').toUpperCase();
+          lines.push(
+            `  - [${ch} | ${c.status} | ${String(c.received_at || '').split('T')[0]}] ${c.sender_name || 'Sender'}: "${c.subject}" — ${(c.incoming_snippet || '').slice(0, 140)}`
+          );
+        });
+      }
+    } catch {
+      // non-fatal
     }
 
     // Customer financial status ONLY for tourist-facing replies
@@ -1168,6 +1208,318 @@ Analyze the email, classify sender_category (use "noise" ONLY for automated news
   }
 
   /**
+   * Triages a real-time inbound WhatsApp message (from Meta Cloud API webhook),
+   * matches by phone number / prior chat / active tours directory, loads firewalled
+   * live tour context + cross-channel memory, and queues a WhatsApp-formatted reply
+   * draft for Admin or assigned Tour SPOC approval.
+   */
+  static async triageInboundWhatsAppMessage(
+    msg: InboundWhatsAppMessage,
+    options?: { forcedTourId?: string | null; extraInstructions?: string }
+  ): Promise<SpocEmailDraftDTO | null> {
+    const db = createAdminClient();
+    const messageKey = msg.wamid.startsWith('wa:') ? msg.wamid : `wa:${msg.wamid}`;
+    const phoneDigits = WhatsAppService.normalizePhoneDigits(msg.fromPhone);
+    const threadKey = `wa:${phoneDigits || msg.fromPhone}`;
+
+    // Deduplicate unless explicitly redrafting
+    if (!options?.forcedTourId && !options?.extraInstructions) {
+      const { data: existing } = await db
+        .from('ai_spoc_email_drafts')
+        .select('id')
+        .eq('gmail_message_id', messageKey)
+        .maybeSingle();
+      if (existing) return null;
+    }
+
+    const { data: agent } = await db
+      .from('ai_agents')
+      .select('*')
+      .eq('slug', 'concierge-spoc')
+      .maybeSingle();
+
+    if (!agent || !agent.is_active) return null;
+
+    const [knowledgeEntries, tourIndex, assignableUsers, priorChatRes] = await Promise.all([
+      AiWorkforceService.listKnowledge(agent.id).catch(() => []),
+      this.listActiveToursForSpoc(),
+      TaskService.listAssignableUsers().catch(() => []),
+      db
+        .from('ai_spoc_email_drafts')
+        .select('incoming_body_text, draft_body_text, status, received_at, matched_tour_id, sender_category')
+        .eq('gmail_thread_id', threadKey)
+        .order('received_at', { ascending: true })
+        .limit(8),
+    ]);
+
+    const knowledgeText = knowledgeEntries
+      .filter((k) => k.is_active)
+      .map((k) => `### ${k.title} (${k.category})\n${k.content}`)
+      .join('\n\n');
+
+    const priorMsgs = priorChatRes.data || [];
+    const chatTranscript = [
+      ...priorMsgs.map(
+        (m: any, idx: number) =>
+          `[WhatsApp ${idx + 1} | ${m.received_at}]\nGuest: ${m.incoming_body_text || ''}${m.status === 'approved_sent' && m.draft_body_text ? `\nNilathra Reply: ${m.draft_body_text}` : ''}`
+      ),
+      `[Latest Inbound WhatsApp | ${msg.timestampIso}]\nFrom: ${msg.senderName || msg.fromPhone} (+${phoneDigits})\nMessage: ${msg.text}`,
+    ].join('\n\n---\n\n');
+
+    // Deterministic phone-number & thread matching
+    let preMatchedTour: SpocTourOptionDTO | undefined;
+    let preCategory: SpocSenderCategory | undefined;
+    let preConfidence = 0;
+    let preReason = '';
+
+    if (options?.forcedTourId) {
+      preMatchedTour = tourIndex.tours.find((t) => t.id === options.forcedTourId);
+      preConfidence = 100;
+      preReason = 'Manually linked to this tour by Admin/SPOC.';
+    } else {
+      const priorTourRow = [...priorMsgs].reverse().find((m: any) => m.matched_tour_id);
+      if (priorTourRow?.matched_tour_id) {
+        preMatchedTour = tourIndex.tours.find((t) => t.id === priorTourRow.matched_tour_id);
+        if (preMatchedTour) {
+          preCategory = (priorTourRow.sender_category as SpocSenderCategory) || 'tourist';
+          preConfidence = 96;
+          preReason = 'Matched via prior WhatsApp conversation linked to this tour.';
+        }
+      }
+
+      if (!preMatchedTour) {
+        const phoneMatch = tourIndex.tours.find((t) => phoneDigitsMatch(t.tourist_phone, msg.fromPhone));
+        if (phoneMatch) {
+          preMatchedTour = phoneMatch;
+          preCategory = 'tourist';
+          preConfidence = 98;
+          preReason = `Exact match with Lead Guest phone number (${phoneMatch.tourist_phone}).`;
+        }
+      }
+    }
+
+    let deepTourContext = '';
+    if (preMatchedTour) {
+      deepTourContext = await this.buildFirewalledTourContext(
+        preMatchedTour.id,
+        preCategory || 'tourist',
+        preMatchedTour,
+        agent.allowed_tools
+      );
+    }
+
+    const activeToursDirectory = tourIndex.tours
+      .slice(0, 50)
+      .map((t) => {
+        const det = tourIndex.tourDetailsForPrompt.get(t.id);
+        const hotelsStr = det?.hotels?.length ? ` | Hotels: ${det.hotels.slice(0, 5).join(', ')}` : '';
+        const compStr = det?.companions?.length ? ` | Companions: ${det.companions.slice(0, 6).join(', ')}` : '';
+        const spocStr = t.assigned_spoc_id
+          ? `${t.assigned_spoc_name || 'Assigned Agent'} (User ID: ${t.assigned_spoc_id})`
+          : 'Unassigned';
+        return `- Tour ID: ${t.id} | Guest: ${t.tourist_name} (Phone: ${t.tourist_phone || 'N/A'}) | Dates: ${t.start_date || 'TBD'} to ${t.end_date || 'TBD'} | Status: ${t.status} | Assigned Tour Agent: ${spocStr}${hotelsStr}${compStr}`;
+      })
+      .join('\n');
+
+    const staffDirectory = assignableUsers
+      .map((u) => `- User ID: ${u.id} | Name: ${u.name} | Role: ${u.role || 'staff'}`)
+      .join('\n');
+
+    const systemPrompt = `${agent.persona_prompt}
+
+${knowledgeText ? `=== KNOWLEDGE BASE ===\n${knowledgeText}\n` : ''}
+CHANNEL: WHATSAPP CONCIERGE (+94 77 727 8282)
+Write warm, poised, luxury WhatsApp replies:
+- Keep replies concise & mobile-friendly (2 to 5 short sentences or crisp short bullets).
+- NO email subject lines, NO "Dear Sir/Madam", NO formal letter signatures. Start warmly (e.g., "Hi Sarah," or "Warm greetings from Nilathra Collection!").
+- If this is a brand-new inquiry (unmatched to any active tour), warmly welcome them, answer their question concisely, and politely ask for their preferred travel dates, number of guests, and travel style so we can curate a bespoke Sri Lanka proposal — and propose a follow-up task for an Agent/Admin to create a new Trip Request.
+- Strictly enforce the Tourist vs Supplier confidentiality firewall (never expose supplier net costs to guests).
+
+You MUST respond with a single valid JSON object matching this exact schema:
+{
+  "sender_category": "tourist" | "supplier" | "inquiry" | "noise",
+  "matched_tour_id": "UUID of matched tour or null if new inquiry/unmatched",
+  "match_confidence": 0-100,
+  "match_reasoning": "1 sentence explaining why this tour/category was chosen",
+  "detected_intent": "Short 3-7 word label of what the sender wants",
+  "urgency": "low" | "normal" | "high" | "urgent",
+  "thread_summary": "1-2 sentence summary of the WhatsApp chat so far",
+  "spoc_briefing_notes": "Concise internal briefing for the approving Admin/Tour SPOC",
+  "risk_flags": ["Array of any risks, unconfirmed items, date/hotel changes, or escalations to verify before sending"],
+  "proposed_tasks": [
+    {
+      "title": "Short imperative follow-up task title",
+      "description": "Operational details from the WhatsApp message",
+      "target_team": "finance" | "spoc" | "operations" | "admin",
+      "recommended_assignee_id": "Matching User ID from Staff Directory or null",
+      "recommended_assignee_name": "Name of recommended assignee",
+      "priority": "low" | "medium" | "high" | "urgent",
+      "due_in_days": 1,
+      "step_key": "payment" | "hotel-selection" | "ai-builder" | "transport-selection" | "tourist-data" | "general"
+    }
+  ],
+  "draft_body_text": "Ready-to-send WhatsApp reply in clean plain text (concise, warm, mobile-friendly). Empty string only if sender_category is 'noise'."
+}`;
+
+    const userPrompt = `=== INBOUND WHATSAPP MESSAGE ===
+From: ${msg.senderName || 'WhatsApp User'} (+${phoneDigits})
+Received: ${msg.timestampIso}
+Message: ${msg.text}
+
+=== WHATSAPP CONVERSATION HISTORY ===
+${chatTranscript}
+
+=== DETERMINISTIC PRE-MATCH ===
+${preMatchedTour ? `Pre-Matched Tour: ${preMatchedTour.label} (ID: ${preMatchedTour.id}) | Confidence: ${preConfidence}% | Reason: ${preReason}` : 'No exact phone match found. Check if the message mentions a guest name, hotel, or dates from the active tours directory below, or classify as "inquiry" if this is a brand-new travel inquiry.'}
+
+${deepTourContext ? `${deepTourContext}\n` : ''}
+=== ACTIVE TOURS DIRECTORY ===
+${activeToursDirectory || 'No active tours found.'}
+
+=== STAFF DIRECTORY (FOR TASK ROUTING) ===
+${staffDirectory || 'No staff directory available.'}
+
+${options?.extraInstructions ? `=== ADDITIONAL INSTRUCTIONS FROM ADMIN / SPOC ===\n${options.extraInstructions}\n` : ''}
+Draft the best WhatsApp concierge reply and propose any concrete internal follow-up tasks.`;
+
+    const llmRes = await this.callLlm({
+      provider: (agent.model_provider || 'gemini') as AiModelProvider,
+      modelName: agent.model_name || 'gemini-2.5-flash',
+      systemPrompt,
+      userPrompt,
+    });
+
+    let finalParsed = extractJsonObject(llmRes.text);
+    let totalPromptTokens = llmRes.promptTokens;
+    let totalCompletionTokens = llmRes.completionTokens;
+
+    const finalCategory: SpocSenderCategory = ['tourist', 'supplier', 'inquiry', 'noise'].includes(finalParsed.sender_category)
+      ? finalParsed.sender_category
+      : (preCategory || 'inquiry');
+
+    const finalTourId: string | null =
+      options?.forcedTourId ||
+      (finalParsed.matched_tour_id && tourIndex.tours.some((t) => t.id === finalParsed.matched_tour_id)
+        ? finalParsed.matched_tour_id
+        : preMatchedTour?.id || null);
+
+    const matchedTour = finalTourId ? tourIndex.tours.find((t) => t.id === finalTourId) : undefined;
+
+    if (matchedTour && !preMatchedTour && finalCategory !== 'noise') {
+      const freshContext = await this.buildFirewalledTourContext(
+        matchedTour.id,
+        finalCategory,
+        matchedTour,
+        agent.allowed_tools
+      );
+      const secondPass = await this.callLlm({
+        provider: (agent.model_provider || 'gemini') as AiModelProvider,
+        modelName: agent.model_name || 'gemini-2.5-flash',
+        systemPrompt,
+        userPrompt: `${userPrompt}\n\n=== VERIFIED LIVE TOUR CONTEXT ===\n${freshContext}\n\nRefine your briefing, risk_flags, proposed_tasks, and WhatsApp reply using the live tour data above.`,
+      });
+      finalParsed = extractJsonObject(secondPass.text);
+      totalPromptTokens += secondPass.promptTokens;
+      totalCompletionTokens += secondPass.completionTokens;
+    }
+
+    const validUserIds = new Set(assignableUsers.map((u) => u.id));
+    const userById = new Map(assignableUsers.map((u) => [u.id, u]));
+    const firstFinanceUser = assignableUsers.find((u) => (u.role || '').toLowerCase().includes('finance'));
+
+    const rawProposed = Array.isArray(finalParsed.proposed_tasks) ? finalParsed.proposed_tasks : [];
+    const structuredProposedTasks: SpocProposedTaskDTO[] = rawProposed
+      .map((item: any, idx: number): SpocProposedTaskDTO | null => {
+        if (!item || typeof item !== 'object' || !item.title) return null;
+        const targetTeam = ['finance', 'spoc', 'operations', 'admin'].includes(item.target_team)
+          ? item.target_team
+          : 'spoc';
+        let assigneeId: string | null =
+          item.recommended_assignee_id && validUserIds.has(item.recommended_assignee_id)
+            ? item.recommended_assignee_id
+            : null;
+        if (!assigneeId && targetTeam === 'finance' && firstFinanceUser) {
+          assigneeId = firstFinanceUser.id;
+        } else if (!assigneeId && targetTeam === 'spoc' && matchedTour?.assigned_spoc_id && validUserIds.has(matchedTour.assigned_spoc_id)) {
+          assigneeId = matchedTour.assigned_spoc_id;
+        }
+        const dueDays = Math.max(0, Math.min(60, Number(item.due_in_days ?? 1)));
+        const dueDate = new Date(Date.now() + dueDays * 86400000).toISOString().split('T')[0];
+
+        return {
+          id: `pt-wa-${Date.now()}-${idx}`,
+          title: String(item.title).trim(),
+          description: String(item.description || item.title).trim(),
+          target_team: targetTeam,
+          recommended_assignee_id: assigneeId,
+          recommended_assignee_name: assigneeId ? (userById.get(assigneeId)?.name || item.recommended_assignee_name || null) : (item.recommended_assignee_name || null),
+          priority: (['low', 'medium', 'high', 'urgent'].includes(item.priority) ? item.priority : 'medium') as TaskPriority,
+          due_date: dueDate,
+          step_key: String(item.step_key || (targetTeam === 'finance' ? 'payment' : 'general')),
+          created_task_id: null,
+          created_task_no: null,
+        };
+      })
+      .filter((x: SpocProposedTaskDTO | null): x is SpocProposedTaskDTO => x !== null);
+
+    const draftBodyText = String(finalParsed.draft_body_text || '').trim();
+    const costUsd = estimateCostUsd(agent.model_name || 'gemini-2.5-flash', totalPromptTokens, totalCompletionTokens);
+    const subjectLine = `WhatsApp: ${msg.text.slice(0, 70)}${msg.text.length > 70 ? '...' : ''}`;
+
+    const recordPayload = {
+      agent_id: agent.id,
+      channel: 'whatsapp',
+      gmail_message_id: messageKey,
+      gmail_thread_id: threadKey,
+      message_id_header: msg.wamid,
+      sender_email: `+${phoneDigits}`,
+      sender_phone: `+${phoneDigits}`,
+      sender_name: msg.senderName || `+${phoneDigits}`,
+      recipient_alias: 'WhatsApp (+94 77 727 8282)',
+      cc_header: null,
+      subject: subjectLine,
+      received_at: msg.timestampIso,
+      incoming_snippet: msg.text.slice(0, 240),
+      incoming_body_text: msg.text,
+      thread_summary: finalParsed.thread_summary || null,
+      sender_category: finalCategory,
+      matched_tour_id: matchedTour?.id || null,
+      matched_tour_label: matchedTour?.label || null,
+      assigned_spoc_id: matchedTour?.assigned_spoc_id || null,
+      assigned_spoc_name: matchedTour?.assigned_spoc_name || null,
+      assigned_spoc_email: matchedTour?.assigned_spoc_email || null,
+      match_confidence: Math.min(100, Math.max(0, Number(finalParsed.match_confidence ?? preConfidence ?? 0))),
+      match_reasoning: finalParsed.match_reasoning || preReason || null,
+      detected_intent: finalParsed.detected_intent || null,
+      urgency: (['low', 'normal', 'high', 'urgent'].includes(finalParsed.urgency) ? finalParsed.urgency : 'normal') as SpocUrgency,
+      spoc_briefing_notes: finalParsed.spoc_briefing_notes || null,
+      risk_flags: Array.isArray(finalParsed.risk_flags) ? finalParsed.risk_flags.map(String) : [],
+      suggested_actions: structuredProposedTasks,
+      draft_from_alias: 'WhatsApp Business',
+      draft_to: `+${phoneDigits}`,
+      draft_cc: null,
+      draft_subject: subjectLine,
+      draft_body_html: plainTextToEmailHtml(draftBodyText),
+      draft_body_text: draftBodyText,
+      status: finalCategory === 'noise' ? 'ignored' : 'pending_approval',
+      model_used: `${agent.model_provider}/${agent.model_name}`,
+      prompt_tokens: totalPromptTokens,
+      completion_tokens: totalCompletionTokens,
+      estimated_cost_usd: costUsd,
+      updated_at: new Date().toISOString(),
+    };
+
+    const { data: saved, error: saveErr } = await db
+      .from('ai_spoc_email_drafts')
+      .upsert(recordPayload, { onConflict: 'gmail_message_id' })
+      .select('*')
+      .single();
+
+    if (saveErr) throw saveErr;
+    return mapDraftRow(saved);
+  }
+
+  /**
    * Lists SPOC email drafts visible to the current user (Admins see all;
    * Agents/Supervisors see drafts for their assigned tours + unassigned inquiries).
    */
@@ -1284,6 +1636,28 @@ Analyze the email, classify sender_category (use "noise" ONLY for automated news
     const mapped = mapDraftRow(existing);
     this.assertCanActOnDraft(actor, mapped);
 
+    const targetTourId = options.tourId !== undefined ? options.tourId : mapped.matched_tour_id;
+
+    // Handle WhatsApp channel re-drafts
+    if (mapped.channel === 'whatsapp') {
+      const redrafted = await this.triageInboundWhatsAppMessage(
+        {
+          wamid: mapped.gmail_message_id.replace(/^wa:/, ''),
+          fromPhone: mapped.sender_phone || mapped.sender_email,
+          senderName: mapped.sender_name || '',
+          text: mapped.incoming_body_text || mapped.incoming_snippet || '',
+          timestampIso: mapped.received_at,
+          messageType: 'text',
+        },
+        {
+          forcedTourId: targetTourId,
+          extraInstructions: options.instructions,
+        }
+      );
+      if (!redrafted) throw new Error('Failed to regenerate WhatsApp draft.');
+      return redrafted;
+    }
+
     const { data: agent } = await db
       .from('ai_agents')
       .select('*')
@@ -1317,8 +1691,6 @@ Analyze the email, classify sender_category (use "noise" ONLY for automated news
       bodyText: mapped.incoming_body_text || '',
       messageIdHeader: mapped.message_id_header || '',
     };
-
-    const targetTourId = options.tourId !== undefined ? options.tourId : mapped.matched_tour_id;
 
     return this.triageAndDraftSingleMessage({
       agent,
@@ -1470,34 +1842,46 @@ Analyze the email, classify sender_category (use "noise" ONLY for automated news
       draft = await this.updateDraft(draftId, override);
     }
 
-    const fromHeader = draft.draft_from_alias.includes('<')
-      ? draft.draft_from_alias
-      : `Nilathra Collection Concierge <${draft.draft_from_alias}>`;
+    let sendRes: { success: boolean; sentMessageId?: string; error?: string };
 
-    const sendRes = await gmailService.sendThreadedReply({
-      threadId: draft.gmail_thread_id,
-      to: draft.draft_to,
-      cc: draft.draft_cc || undefined,
-      fromAlias: fromHeader,
-      subject: draft.draft_subject,
-      originalMessageId: draft.message_id_header || undefined,
-      replyHtml: draft.draft_body_html || plainTextToEmailHtml(draft.draft_body_text || ''),
-    });
+    if (draft.channel === 'whatsapp') {
+      sendRes = await WhatsAppService.sendTextMessage({
+        toPhone: draft.draft_to || draft.sender_phone || '',
+        bodyText: draft.draft_body_text || '',
+        replyToWamid: draft.message_id_header || draft.gmail_message_id,
+      });
+      if (sendRes.success && markInboundRead) {
+        await WhatsAppService.markMessageAsRead(draft.message_id_header || draft.gmail_message_id);
+      }
+    } else {
+      const fromHeader = draft.draft_from_alias.includes('<')
+        ? draft.draft_from_alias
+        : `Nilathra Collection Concierge <${draft.draft_from_alias}>`;
+
+      sendRes = await gmailService.sendThreadedReply({
+        threadId: draft.gmail_thread_id,
+        to: draft.draft_to,
+        cc: draft.draft_cc || undefined,
+        fromAlias: fromHeader,
+        subject: draft.draft_subject,
+        originalMessageId: draft.message_id_header || undefined,
+        replyHtml: draft.draft_body_html || plainTextToEmailHtml(draft.draft_body_text || ''),
+      });
+      if (sendRes.success && markInboundRead && draft.gmail_message_id) {
+        await gmailService.markAsRead(draft.gmail_message_id).catch(() => {});
+      }
+    }
 
     if (!sendRes.success) {
       await db
         .from('ai_spoc_email_drafts')
         .update({
           status: 'failed',
-          error_message: sendRes.error || 'Failed to send reply via Gmail.',
+          error_message: sendRes.error || `Failed to send ${draft.channel} reply.`,
           updated_at: new Date().toISOString(),
         })
         .eq('id', draftId);
-      throw new Error(sendRes.error || 'Failed to send reply via Gmail.');
-    }
-
-    if (markInboundRead && draft.gmail_message_id) {
-      await gmailService.markAsRead(draft.gmail_message_id).catch(() => {});
+      throw new Error(sendRes.error || `Failed to send ${draft.channel} reply.`);
     }
 
     const { data: updated, error: updErr } = await db

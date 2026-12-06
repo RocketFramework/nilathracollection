@@ -1,4 +1,4 @@
-import { SpocDraftStatus, SpocSenderCategory, SpocUrgency } from '@/types/ai-workforce.type';
+import { SpocChannel, SpocDraftStatus, SpocSenderCategory, SpocUrgency } from '@/types/ai-workforce.type';
 import { TaskPriority } from '@/types/types';
 
 export interface SpocProposedTaskDTO {
@@ -18,11 +18,13 @@ export interface SpocProposedTaskDTO {
 export interface SpocEmailDraftDTO {
   id: string;
   agent_id: string | null;
+  channel: SpocChannel;
   gmail_message_id: string;
   gmail_thread_id: string;
   message_id_header: string | null;
 
   sender_email: string;
+  sender_phone: string | null;
   sender_name: string | null;
   recipient_alias: string;
   cc_header: string | null;
@@ -79,6 +81,7 @@ export interface SpocTourOptionDTO {
   end_date: string | null;
   tourist_name: string;
   tourist_email: string | null;
+  tourist_phone: string | null;
   assigned_spoc_id: string | null;
   assigned_spoc_name: string | null;
   assigned_spoc_email: string | null;

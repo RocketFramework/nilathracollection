@@ -21,6 +21,7 @@ import {
   Wand2,
   ListChecks,
   Plus,
+  MessageCircle,
 } from 'lucide-react';
 import { AiAgentDTO } from '@/dtos/ai-workforce.dto';
 import { SpocEmailDraftDTO, SpocProposedTaskDTO, SpocTourOptionDTO } from '@/dtos/concierge-spoc.dto';
@@ -71,6 +72,7 @@ export default function ConciergeSpocStudioPanel({
   onNotifyError,
 }: Props) {
   const [statusFilter, setStatusFilter] = useState<SpocDraftStatus | 'all'>('pending_approval');
+  const [channelFilter, setChannelFilter] = useState<'all' | 'email' | 'whatsapp'>('all');
   const [drafts, setDrafts] = useState<SpocEmailDraftDTO[]>([]);
   const [tours, setTours] = useState<SpocTourOptionDTO[]>([]);
   const [assignableUsers, setAssignableUsers] = useState<TaskUserOptionDTO[]>([]);
@@ -142,9 +144,14 @@ export default function ConciergeSpocStudioPanel({
     loadWorkspace(statusFilter);
   }, [statusFilter, loadWorkspace]);
 
+  const visibleDrafts = useMemo(() => {
+    if (channelFilter === 'all') return drafts;
+    return drafts.filter((d) => (d.channel || 'email') === channelFilter);
+  }, [drafts, channelFilter]);
+
   const selectedDraft = useMemo(
-    () => drafts.find((d) => d.id === selectedId) || null,
-    [drafts, selectedId]
+    () => visibleDrafts.find((d) => d.id === selectedId) || visibleDrafts[0] || null,
+    [visibleDrafts, selectedId]
   );
 
   useEffect(() => {
@@ -322,7 +329,12 @@ export default function ConciergeSpocStudioPanel({
         ? `\n\nThis will also create ${pendingSelectedTasks.length} selected follow-up task(s) in the Task Manager.`
         : '';
 
-    if (!window.confirm(`Approve and send this reply from "${draftFromAlias}" to "${draftTo}" via Gmail?${taskSuffix}`)) {
+    const isWa = selectedDraft.channel === 'whatsapp';
+    const confirmMsg = isWa
+      ? `Approve and send this WhatsApp reply to "${draftTo}"?${taskSuffix}`
+      : `Approve and send this reply from "${draftFromAlias}" to "${draftTo}" via Gmail?${taskSuffix}`;
+
+    if (!window.confirm(confirmMsg)) {
       return;
     }
     setSending(true);
@@ -434,22 +446,48 @@ export default function ConciergeSpocStudioPanel({
         </div>
       </div>
 
-      {/* Status Filter Tabs */}
-      <div className="flex items-center gap-1.5 flex-wrap border-b border-neutral-200 pb-3">
-        {STATUS_TABS.map((tab) => (
-          <button
-            key={tab.key}
-            type="button"
-            onClick={() => setStatusFilter(tab.key)}
-            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all ${
-              statusFilter === tab.key
-                ? 'bg-[#0F2421] text-white shadow-sm'
-                : 'bg-white border border-neutral-200 text-neutral-600 hover:bg-neutral-50'
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
+      {/* Status & Channel Filter Tabs */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-200 pb-3">
+        <div className="flex items-center gap-1.5 flex-wrap">
+          {STATUS_TABS.map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => setStatusFilter(tab.key)}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                statusFilter === tab.key
+                  ? 'bg-[#0F2421] text-white shadow-sm'
+                  : 'bg-white border border-neutral-200 text-neutral-600 hover:bg-neutral-50'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+        <div className="flex items-center gap-1 bg-neutral-100 p-1 rounded-xl">
+          {([
+            { key: 'all', label: 'All Channels' },
+            { key: 'email', label: 'Email' },
+            { key: 'whatsapp', label: 'WhatsApp' },
+          ] as const).map((ch) => (
+            <button
+              key={ch.key}
+              type="button"
+              onClick={() => setChannelFilter(ch.key)}
+              className={`px-3 py-1 rounded-lg text-[11px] font-bold transition-all inline-flex items-center gap-1 ${
+                channelFilter === ch.key
+                  ? ch.key === 'whatsapp'
+                    ? 'bg-green-600 text-white shadow-xs'
+                    : 'bg-white text-[#0F2421] shadow-xs'
+                  : 'text-neutral-600 hover:text-neutral-900'
+              }`}
+            >
+              {ch.key === 'whatsapp' && <MessageCircle size={12} />}
+              {ch.key === 'email' && <Mail size={12} />}
+              {ch.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Main Split-Pane Workspace */}
@@ -458,20 +496,21 @@ export default function ConciergeSpocStudioPanel({
           <Loader2 size={24} className="animate-spin text-emerald-800" />
           <span className="text-xs font-semibold">Loading Concierge SPOC Approval Queue...</span>
         </div>
-      ) : drafts.length === 0 ? (
+      ) : visibleDrafts.length === 0 ? (
         <div className="py-14 px-6 rounded-2xl border border-dashed border-neutral-300 bg-neutral-50/70 text-center space-y-2">
           <Mail size={28} className="mx-auto text-neutral-300" />
-          <p className="text-sm font-bold text-neutral-700">No emails in this queue</p>
+          <p className="text-sm font-bold text-neutral-700">No messages in this queue</p>
           <p className="text-xs text-neutral-500 max-w-md mx-auto">
-            Click <strong>Scan Recent Inbox</strong> above to pull inbound <span className="font-mono">@nilathra.com</span> emails from Gmail and generate tour-aware SPOC reply drafts.
+            Click <strong>Scan Recent Inbox</strong> to pull inbound <span className="font-mono">@nilathra.com</span> emails, or connect your Meta WhatsApp webhook to <span className="font-mono">/api/webhooks/whatsapp</span> for real-time WhatsApp triage.
           </p>
         </div>
       ) : (
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
           {/* Left Pane: Triage Queue */}
           <div className="xl:col-span-4 space-y-2.5 max-h-[760px] overflow-y-auto pr-1">
-            {drafts.map((d) => {
-              const isSelected = d.id === selectedId;
+            {visibleDrafts.map((d) => {
+              const isSelected = d.id === selectedDraft?.id;
+              const isWa = d.channel === 'whatsapp';
               const cat = CATEGORY_BADGES[d.sender_category] || CATEGORY_BADGES.inquiry;
               return (
                 <button
@@ -485,9 +524,21 @@ export default function ConciergeSpocStudioPanel({
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className={`px-2 py-0.5 rounded-full border text-[9px] font-bold uppercase ${cat.cls}`}>
-                      {cat.label}
-                    </span>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[9px] font-extrabold uppercase ${
+                          isWa
+                            ? 'bg-green-50 text-green-700 border-green-200'
+                            : 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                        }`}
+                      >
+                        {isWa ? <MessageCircle size={9} /> : <Mail size={9} />}
+                        {isWa ? 'WhatsApp' : 'Email'}
+                      </span>
+                      <span className={`px-2 py-0.5 rounded-full border text-[9px] font-bold uppercase ${cat.cls}`}>
+                        {cat.label}
+                      </span>
+                    </div>
                     <div className="flex items-center gap-1.5">
                       {(d.urgency === 'urgent' || d.urgency === 'high') && (
                         <span className={`px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase ${URGENCY_BADGES[d.urgency]}`}>
@@ -844,7 +895,7 @@ export default function ConciergeSpocStudioPanel({
                 </div>
               </div>
 
-              {/* 3. Incoming Email View */}
+              {/* 3. Incoming Message View */}
               <div className="rounded-2xl border border-neutral-200 bg-white overflow-hidden">
                 <button
                   type="button"
@@ -852,8 +903,15 @@ export default function ConciergeSpocStudioPanel({
                   className="w-full px-4 py-3 bg-neutral-50 border-b border-neutral-100 flex items-center justify-between text-left"
                 >
                   <div className="flex items-center gap-2 text-xs font-bold text-neutral-800">
-                    <Mail size={14} className="text-neutral-500" />
-                    <span>Incoming Email from {selectedDraft.sender_name || selectedDraft.sender_email}</span>
+                    {selectedDraft.channel === 'whatsapp' ? (
+                      <MessageCircle size={14} className="text-green-600" />
+                    ) : (
+                      <Mail size={14} className="text-neutral-500" />
+                    )}
+                    <span>
+                      Incoming {selectedDraft.channel === 'whatsapp' ? 'WhatsApp Message' : 'Email'} from{' '}
+                      {selectedDraft.sender_name || selectedDraft.sender_phone || selectedDraft.sender_email}
+                    </span>
                   </div>
                   <span className="text-[10px] font-bold text-emerald-800">
                     {showIncomingBody ? 'Hide' : 'Show'}
@@ -862,9 +920,18 @@ export default function ConciergeSpocStudioPanel({
                 {showIncomingBody && (
                   <div className="p-4 space-y-2 text-xs">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-1 text-[11px] text-neutral-500 pb-2 border-b border-neutral-100">
-                      <div><strong>From:</strong> {selectedDraft.sender_name ? `${selectedDraft.sender_name} <${selectedDraft.sender_email}>` : selectedDraft.sender_email}</div>
-                      <div><strong>Received To:</strong> <span className="font-mono text-neutral-700">{selectedDraft.recipient_alias}</span></div>
-                      <div className="sm:col-span-2"><strong>Subject:</strong> <span className="text-neutral-800 font-semibold">{selectedDraft.subject}</span></div>
+                      {selectedDraft.channel === 'whatsapp' ? (
+                        <>
+                          <div><strong>WhatsApp Number:</strong> <span className="font-mono text-neutral-800">{selectedDraft.sender_phone || selectedDraft.sender_email}</span></div>
+                          <div><strong>Received:</strong> {new Date(selectedDraft.received_at).toLocaleString()}</div>
+                        </>
+                      ) : (
+                        <>
+                          <div><strong>From:</strong> {selectedDraft.sender_name ? `${selectedDraft.sender_name} <${selectedDraft.sender_email}>` : selectedDraft.sender_email}</div>
+                          <div><strong>Received To:</strong> <span className="font-mono text-neutral-700">{selectedDraft.recipient_alias}</span></div>
+                          <div className="sm:col-span-2"><strong>Subject:</strong> <span className="text-neutral-800 font-semibold">{selectedDraft.subject}</span></div>
+                        </>
+                      )}
                     </div>
                     <pre className="whitespace-pre-wrap font-sans text-xs text-neutral-700 leading-relaxed max-h-56 overflow-y-auto bg-neutral-50/60 p-3 rounded-xl border border-neutral-100">
                       {selectedDraft.incoming_body_text || selectedDraft.incoming_snippet || '(Empty message body)'}
@@ -874,12 +941,18 @@ export default function ConciergeSpocStudioPanel({
               </div>
 
               {/* 4. Drafted Reply Composer + Regenerate + Approval Gate */}
-              <div className="rounded-2xl border border-emerald-800/25 bg-white p-5 shadow-sm space-y-4">
+              <div className={`rounded-2xl border bg-white p-5 shadow-sm space-y-4 ${selectedDraft.channel === 'whatsapp' ? 'border-green-600/30' : 'border-emerald-800/25'}`}>
                 <div className="flex items-center justify-between flex-wrap gap-2 border-b border-neutral-100 pb-3">
                   <div className="flex items-center gap-2">
-                    <Send size={15} className="text-emerald-800" />
+                    {selectedDraft.channel === 'whatsapp' ? (
+                      <MessageCircle size={15} className="text-green-600" />
+                    ) : (
+                      <Send size={15} className="text-emerald-800" />
+                    )}
                     <h4 className="text-xs font-extrabold uppercase tracking-wider text-neutral-900">
-                      Drafted Reply (Gmail Send-As)
+                      {selectedDraft.channel === 'whatsapp'
+                        ? 'Drafted WhatsApp Reply (Meta Cloud API)'
+                        : 'Drafted Reply (Gmail Send-As)'}
                     </h4>
                   </div>
                   <span className="text-[10px] text-neutral-400 font-mono flex items-center gap-1">
@@ -887,23 +960,10 @@ export default function ConciergeSpocStudioPanel({
                   </span>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {selectedDraft.channel === 'whatsapp' ? (
                   <div>
                     <label className="text-[10px] font-bold text-neutral-500 uppercase block mb-1">
-                      From (Verified Gmail Send-As Alias)
-                    </label>
-                    <input
-                      type="text"
-                      value={draftFromAlias}
-                      onChange={(e) => setDraftFromAlias(e.target.value)}
-                      disabled={selectedDraft.status === 'approved_sent'}
-                      className="w-full px-3 py-2 rounded-xl border border-neutral-200 text-xs font-mono bg-white disabled:bg-neutral-50"
-                      placeholder="concierge@nilathra.com"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[10px] font-bold text-neutral-500 uppercase block mb-1">
-                      To
+                      To WhatsApp Number
                     </label>
                     <input
                       type="text"
@@ -913,39 +973,67 @@ export default function ConciergeSpocStudioPanel({
                       className="w-full px-3 py-2 rounded-xl border border-neutral-200 text-xs font-mono bg-white disabled:bg-neutral-50"
                     />
                   </div>
-                  <div>
-                    <label className="text-[10px] font-bold text-neutral-500 uppercase block mb-1">
-                      CC (Optional)
-                    </label>
-                    <input
-                      type="text"
-                      value={draftCc}
-                      onChange={(e) => setDraftCc(e.target.value)}
-                      disabled={selectedDraft.status === 'approved_sent'}
-                      placeholder="Optional CC addresses"
-                      className="w-full px-3 py-2 rounded-xl border border-neutral-200 text-xs font-mono bg-white disabled:bg-neutral-50"
-                    />
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-[10px] font-bold text-neutral-500 uppercase block mb-1">
+                        From (Verified Gmail Send-As Alias)
+                      </label>
+                      <input
+                        type="text"
+                        value={draftFromAlias}
+                        onChange={(e) => setDraftFromAlias(e.target.value)}
+                        disabled={selectedDraft.status === 'approved_sent'}
+                        className="w-full px-3 py-2 rounded-xl border border-neutral-200 text-xs font-mono bg-white disabled:bg-neutral-50"
+                        placeholder="concierge@nilathra.com"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-bold text-neutral-500 uppercase block mb-1">
+                        To
+                      </label>
+                      <input
+                        type="text"
+                        value={draftTo}
+                        onChange={(e) => setDraftTo(e.target.value)}
+                        disabled={selectedDraft.status === 'approved_sent'}
+                        className="w-full px-3 py-2 rounded-xl border border-neutral-200 text-xs font-mono bg-white disabled:bg-neutral-50"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-bold text-neutral-500 uppercase block mb-1">
+                        CC (Optional)
+                      </label>
+                      <input
+                        type="text"
+                        value={draftCc}
+                        onChange={(e) => setDraftCc(e.target.value)}
+                        disabled={selectedDraft.status === 'approved_sent'}
+                        placeholder="Optional CC addresses"
+                        className="w-full px-3 py-2 rounded-xl border border-neutral-200 text-xs font-mono bg-white disabled:bg-neutral-50"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-bold text-neutral-500 uppercase block mb-1">
+                        Reply Subject
+                      </label>
+                      <input
+                        type="text"
+                        value={draftSubject}
+                        onChange={(e) => setDraftSubject(e.target.value)}
+                        disabled={selectedDraft.status === 'approved_sent'}
+                        className="w-full px-3 py-2 rounded-xl border border-neutral-200 text-xs font-semibold bg-white disabled:bg-neutral-50"
+                      />
+                    </div>
                   </div>
-                  <div>
-                    <label className="text-[10px] font-bold text-neutral-500 uppercase block mb-1">
-                      Reply Subject
-                    </label>
-                    <input
-                      type="text"
-                      value={draftSubject}
-                      onChange={(e) => setDraftSubject(e.target.value)}
-                      disabled={selectedDraft.status === 'approved_sent'}
-                      className="w-full px-3 py-2 rounded-xl border border-neutral-200 text-xs font-semibold bg-white disabled:bg-neutral-50"
-                    />
-                  </div>
-                </div>
+                )}
 
                 <div>
                   <label className="text-[10px] font-bold text-neutral-500 uppercase block mb-1">
-                    Reply Message Body (Editable before approval)
+                    {selectedDraft.channel === 'whatsapp' ? 'WhatsApp Reply Message (Editable before approval)' : 'Reply Message Body (Editable before approval)'}
                   </label>
                   <textarea
-                    rows={10}
+                    rows={selectedDraft.channel === 'whatsapp' ? 6 : 10}
                     value={draftBodyText}
                     onChange={(e) => setDraftBodyText(e.target.value)}
                     disabled={selectedDraft.status === 'approved_sent'}
@@ -985,7 +1073,11 @@ export default function ConciergeSpocStudioPanel({
                         onChange={(e) => setMarkInboundRead(e.target.checked)}
                         className="rounded border-neutral-300 text-emerald-800"
                       />
-                      <span>Mark original Gmail email as read after sending</span>
+                      <span>
+                        {selectedDraft.channel === 'whatsapp'
+                          ? 'Send WhatsApp read receipt (blue ticks) after sending'
+                          : 'Mark original Gmail email as read after sending'}
+                      </span>
                     </label>
 
                     <div className="flex items-center gap-2 flex-wrap">
@@ -1011,10 +1103,26 @@ export default function ConciergeSpocStudioPanel({
                         type="button"
                         disabled={sending}
                         onClick={handleApproveAndSend}
-                        className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#0F2421] hover:bg-[#173631] text-white text-xs font-bold shadow-sm disabled:opacity-50"
+                        className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-white text-xs font-bold shadow-sm disabled:opacity-50 ${
+                          selectedDraft.channel === 'whatsapp'
+                            ? 'bg-green-600 hover:bg-green-700'
+                            : 'bg-[#0F2421] hover:bg-[#173631]'
+                        }`}
                       >
-                        {sending ? <Loader2 size={14} className="animate-spin text-[#E8C868]" /> : <Send size={14} className="text-[#E8C868]" />}
-                        {sending ? 'Sending via Gmail...' : 'Approve & Send Reply'}
+                        {sending ? (
+                          <Loader2 size={14} className="animate-spin text-[#E8C868]" />
+                        ) : selectedDraft.channel === 'whatsapp' ? (
+                          <MessageCircle size={14} />
+                        ) : (
+                          <Send size={14} className="text-[#E8C868]" />
+                        )}
+                        {sending
+                          ? selectedDraft.channel === 'whatsapp'
+                            ? 'Sending WhatsApp...'
+                            : 'Sending via Gmail...'
+                          : selectedDraft.channel === 'whatsapp'
+                            ? 'Approve & Send on WhatsApp'
+                            : 'Approve & Send Reply'}
                       </button>
                     </div>
                   </div>
