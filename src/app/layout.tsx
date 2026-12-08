@@ -76,6 +76,7 @@ export default function RootLayout({
     <html lang="en" className={`scroll-smooth ${outfit.variable} ${playfair.variable}`}>
       <head>
         <meta name="ahrefs-site-verification" content="22fc30d51e6331979f27c2c228517f2c5970fd11f1da7bcf396ddc32b41d4e56"></meta>
+        <meta name="p:domain_verify" content="a18c2d8576047907e4c901efe87026a8" />
       </head>
       <body className="antialiased min-h-screen bg-[#F5F3EF] text-[#2B2B2B] font-sans">
         {/* Google tag (gtag.js) */}
