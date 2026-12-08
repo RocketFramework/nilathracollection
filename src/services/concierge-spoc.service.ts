@@ -46,6 +46,45 @@ function extractEmailAddress(raw: string): string {
   return m ? m[1].trim().toLowerCase() : raw.trim().toLowerCase();
 }
 
+/**
+ * Computes a clean Reply-All CC list from the original email's To + Cc headers,
+ * preserving everyone on the thread while excluding the primary sender (already in To),
+ * our own sending alias, and automated/no-reply addresses.
+ */
+function buildReplyAllCc(params: {
+  senderEmail: string;
+  receivingAlias: string;
+  toHeader?: string;
+  ccHeader?: string;
+  deliveredTo?: string;
+}): string | null {
+  const excluded = new Set<string>(
+    [
+      extractEmailAddress(params.senderEmail),
+      extractEmailAddress(params.receivingAlias),
+      extractEmailAddress(params.deliveredTo || ''),
+      'champikanirosh@gmail.com',
+    ].filter(Boolean)
+  );
+
+  const combinedRaw = [params.toHeader, params.ccHeader].filter(Boolean).join(', ');
+  const ccList: string[] = [];
+  const seen = new Set<string>();
+
+  for (const part of combinedRaw.split(/[;\n]|,(?=(?:[^"]*"[^"]*")*[^"]*$)/)) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    const addr = extractEmailAddress(trimmed);
+    if (!addr || !addr.includes('@')) continue;
+    if (excluded.has(addr) || seen.has(addr)) continue;
+    if (/^(no-?reply|mailer-daemon|postmaster)@/i.test(addr)) continue;
+    seen.add(addr);
+    ccList.push(addr);
+  }
+
+  return ccList.length > 0 ? ccList.join(', ') : null;
+}
+
 function extractSenderName(raw: string): string {
   if (!raw) return '';
   const idx = raw.indexOf('<');
@@ -1075,7 +1114,13 @@ Analyze the email, classify sender_category (use "noise" ONLY for automated news
       suggested_actions: structuredProposedTasks,
       draft_from_alias: receivingAlias,
       draft_to: senderEmail || message.from,
-      draft_cc: null,
+      draft_cc: buildReplyAllCc({
+        senderEmail: senderEmail || message.from,
+        receivingAlias,
+        toHeader: message.to,
+        ccHeader: message.cc,
+        deliveredTo: message.deliveredTo,
+      }),
       draft_subject: draftSubject,
       draft_body_html: plainTextToEmailHtml(draftBodyText),
       draft_body_text: draftBodyText,

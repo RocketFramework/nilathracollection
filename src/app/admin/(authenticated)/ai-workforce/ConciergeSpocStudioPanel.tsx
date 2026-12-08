@@ -158,7 +158,28 @@ export default function ConciergeSpocStudioPanel({
     if (!selectedDraft) return;
     setDraftFromAlias(selectedDraft.draft_from_alias || selectedDraft.recipient_alias || 'concierge@nilathra.com');
     setDraftTo(selectedDraft.draft_to || selectedDraft.sender_email || '');
-    setDraftCc(selectedDraft.draft_cc || '');
+    // Reply-All: use saved draft_cc, or auto-populate from original cc_header for already-triaged drafts
+    if (selectedDraft.draft_cc) {
+      setDraftCc(selectedDraft.draft_cc);
+    } else if (selectedDraft.channel !== 'whatsapp' && selectedDraft.cc_header) {
+      const excluded = new Set(
+        [
+          (selectedDraft.sender_email || '').toLowerCase(),
+          (selectedDraft.recipient_alias || '').toLowerCase(),
+          'champikanirosh@gmail.com',
+        ].filter(Boolean)
+      );
+      const parsedCc = selectedDraft.cc_header
+        .split(/[;\n]|,(?=(?:[^"]*"[^"]*")*[^"]*$)/)
+        .map((p) => {
+          const m = p.match(/<\s*([^<>\s@]+@[^<>\s@]+)\s*>/) || p.match(/([^<>\s,;"']+@[^<>\s,;"']+)/);
+          return m ? m[1].trim().toLowerCase() : '';
+        })
+        .filter((addr) => addr && !excluded.has(addr));
+      setDraftCc(Array.from(new Set(parsedCc)).join(', '));
+    } else {
+      setDraftCc('');
+    }
     setDraftSubject(selectedDraft.draft_subject || '');
     setDraftBodyText(selectedDraft.draft_body_text || '');
     setRelinkTourId(selectedDraft.matched_tour_id || '');
@@ -929,6 +950,9 @@ export default function ConciergeSpocStudioPanel({
                         <>
                           <div><strong>From:</strong> {selectedDraft.sender_name ? `${selectedDraft.sender_name} <${selectedDraft.sender_email}>` : selectedDraft.sender_email}</div>
                           <div><strong>Received To:</strong> <span className="font-mono text-neutral-700">{selectedDraft.recipient_alias}</span></div>
+                          {selectedDraft.cc_header && (
+                            <div className="sm:col-span-2"><strong>Original CC:</strong> <span className="font-mono text-neutral-700 break-all">{selectedDraft.cc_header}</span></div>
+                          )}
                           <div className="sm:col-span-2"><strong>Subject:</strong> <span className="text-neutral-800 font-semibold">{selectedDraft.subject}</span></div>
                         </>
                       )}
