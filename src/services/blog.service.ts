@@ -1,7 +1,10 @@
 import sharp from 'sharp';
 import { createAdminClient } from '@/utils/supabase/admin';
+import { createClient } from '@/utils/supabase/server';
+import { UserService } from '@/services/user.service';
 import { blogPosts as staticBlogPosts, BlogPost } from '@/data/blog-posts';
 import { BlogDraftOutputDTO } from '@/dtos/ai-workforce.dto';
+import { AdminBlogPostDTO } from '@/dtos/blog.dto';
 
 function formatBlogDate(isoOrDate?: string | null): string {
   const d = isoOrDate ? new Date(isoOrDate) : new Date();
@@ -183,5 +186,73 @@ export class BlogService {
 
     const { data: pub } = db.storage.from('payment-proofs').getPublicUrl(filePath);
     return { url: pub.publicUrl };
+  }
+
+  private static async assertAdminAccess(): Promise<void> {
+    const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) {
+      throw new Error('Unauthorized: Please sign in.');
+    }
+    const roles = await UserService.resolveUserRoles(user.id);
+    if (!roles.includes('admin')) {
+      throw new Error('Forbidden: Blog management is restricted to Admin users.');
+    }
+  }
+
+  static async listAdminBlogPosts(): Promise<AdminBlogPostDTO[]> {
+    await this.assertAdminAccess();
+    const db = createAdminClient();
+    const { data, error } = await db
+      .from('blog_posts')
+      .select('id, slug, title, excerpt, category, author, image, status, reading_time, published_at, created_at, source_run_id')
+      .order('published_at', { ascending: false, nullsFirst: false })
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      throw new Error(error.message);
+    }
+
+    return (data || []).map((row: any): AdminBlogPostDTO => ({
+      id: row.id,
+      slug: row.slug,
+      title: row.title,
+      excerpt: row.excerpt || '',
+      category: row.category || 'Luxury Travel',
+      author: row.author || 'Nilathra Editorial',
+      image: row.image || '',
+      status: row.status || 'published',
+      reading_time: row.reading_time || '8 min read',
+      published_at: row.published_at || null,
+      created_at: row.created_at || null,
+      source_run_id: row.source_run_id || null,
+    }));
+  }
+
+  static async deleteBlogPost(id: string): Promise<{ slug: string }> {
+    await this.assertAdminAccess();
+    if (!id) throw new Error('Blog post ID is required.');
+
+    const db = createAdminClient();
+    const { data: existing, error: fetchErr } = await db
+      .from('blog_posts')
+      .select('id, slug')
+      .eq('id', id)
+      .single();
+
+    if (fetchErr || !existing) {
+      throw new Error('Blog post not found.');
+    }
+
+    const { error: deleteErr } = await db
+      .from('blog_posts')
+      .delete()
+      .eq('id', id);
+
+    if (deleteErr) {
+      throw new Error(deleteErr.message);
+    }
+
+    return { slug: existing.slug };
   }
 }
