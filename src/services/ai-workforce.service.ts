@@ -1197,7 +1197,7 @@ export class AiWorkforceService {
         .from('ai_agent_runs')
         .select('id, published_entity_id')
         .eq('agent_id', agent.id)
-        .contains('input_brief', { facebookPostId: cleanPostId })
+        .contains('brief_json', { facebookPostId: cleanPostId })
         .limit(1)
         .maybeSingle();
 
@@ -1298,27 +1298,38 @@ Expand this Facebook post into a rich, magazine-caliber Nilathra Journal article
     const nowIso = new Date().toISOString();
     const costUsd = estimateCostUsd(agent.model_name || 'gemini-2.5-flash', llmRes.promptTokens, llmRes.completionTokens);
 
+    const messages: AiAgentRunMessageDTO[] = [
+      {
+        role: 'user',
+        content: `Imported from Nilathra Collection Facebook Page (${cleanPostId || 'post'}): ${cleanMessage.slice(0, 300)}`,
+        timestamp: nowIso,
+      },
+      {
+        role: 'assistant',
+        content: `Drafted "${draft.title}" from your Facebook post with permanently hosted hero image.`,
+        timestamp: nowIso,
+      },
+    ];
+
     const { data: runRow, error: insertErr } = await db
       .from('ai_agent_runs')
       .insert({
         agent_id: agent.id,
-        task_type: 'facebook_to_blog',
         title: draft.title,
-        input_brief: {
+        brief_json: {
           source: 'facebook_page',
           facebookPostId: cleanPostId || null,
           permalink: params.permalink || null,
           originalMessage: cleanMessage,
           originalImageUrl: params.imageUrl || null,
         },
+        messages_json: messages,
         output_json: draft,
         status: shouldAutoPublish ? 'published' : 'awaiting_approval',
-        model_used: `${agent.model_provider}/${agent.model_name}`,
+        model_used: `${agent.model_provider}:${agent.model_name}`,
         prompt_tokens: llmRes.promptTokens,
         completion_tokens: llmRes.completionTokens,
         estimated_cost_usd: costUsd,
-        created_at: nowIso,
-        updated_at: nowIso,
       })
       .select('*')
       .single();

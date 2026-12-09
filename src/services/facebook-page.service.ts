@@ -57,13 +57,13 @@ export class FacebookPageService {
       const db = createAdminClient();
       const { data: runs } = await db
         .from('ai_agent_runs')
-        .select('input_brief, published_entity_id, status')
-        .eq('task_type', 'facebook_to_blog')
+        .select('brief_json, published_entity_id, status')
+        .contains('brief_json', { source: 'facebook_page' })
         .order('created_at', { ascending: false })
         .limit(100);
 
       (runs || []).forEach((r: any) => {
-        const fbId = r?.input_brief?.facebookPostId;
+        const fbId = r?.brief_json?.facebookPostId;
         if (fbId && !convertedMap.has(fbId)) {
           convertedMap.set(fbId, r.published_entity_id || r.status || 'draft');
         }
