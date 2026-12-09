@@ -59,6 +59,7 @@ export default function BlogContent({ post }: { post: BlogPost }) {
                         src={post.image}
                         alt={post.title}
                         fill
+                        unoptimized={post.image.startsWith("http")}
                         className="object-cover"
                     />
                     <div className="absolute inset-0 bg-black/40" />

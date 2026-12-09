@@ -68,6 +68,7 @@ export default function BlogListingContent({ posts }: { posts?: BlogPost[] }) {
                                         src={post.image}
                                         alt={post.title}
                                         fill
+                                        unoptimized={post.image.startsWith("http")}
                                         className="object-cover transition-transform duration-1000 group-hover:scale-110"
                                     />
                                     <div className="absolute top-4 left-4">
