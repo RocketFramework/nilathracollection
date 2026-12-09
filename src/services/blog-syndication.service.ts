@@ -101,10 +101,20 @@ export class BlogSyndicationService {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        // Unified Make.com schema (matches LinkedIn webhook fields cleanly with zero redetermination needed)
+        target: 'blog_syndication',
+        company: 'Nilathra Collection',
+        title: draft.title.slice(0, 100), // Fits Pinterest's 100-char title limit cleanly
+        commentary: socialCaption,        // Pinterest Description / Facebook Post
+        hook: excerpt,
+        body: teaserHtml,                 // Blogger / WordPress.com / Beehiiv teaser HTML
+        hashtags: tags,
+        linkUrl: canonicalUrl,            // Pinterest Link / Facebook Link
+        imageUrl: heroImageUrl,           // Pinterest Image URL
+        // Extra explicit fields
         eventType: 'blog_published',
         source: 'nilathra-ai-workforce',
         agent: 'aria-blog-writer',
-        title: draft.title.slice(0, 100), // Fits Pinterest's 100-char title limit cleanly
         fullTitle: draft.title,
         slug,
         canonicalUrl,
