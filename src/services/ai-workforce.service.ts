@@ -111,18 +111,21 @@ export class AiWorkforceService {
     const genAI = new GoogleGenerativeAI(apiKey);
     const primaryModel = modelName || 'gemini-2.5-flash';
     const candidateModels = Array.from(
-      new Set([primaryModel, 'gemini-2.5-flash', 'gemini-2.0-flash'])
+      new Set([primaryModel, 'gemini-2.5-flash', 'gemini-2.5-flash-lite'])
     );
 
-    const isTransient = (err: any) => {
+    const isRetryableOrUnavailable = (err: any) => {
       const msg = String(err?.message || err || '').toLowerCase();
       return (
         msg.includes('503') ||
         msg.includes('429') ||
+        msg.includes('404') ||
         msg.includes('service unavailable') ||
         msg.includes('high demand') ||
         msg.includes('overloaded') ||
-        msg.includes('resource_exhausted')
+        msg.includes('resource_exhausted') ||
+        msg.includes('no longer available') ||
+        msg.includes('not found')
       );
     };
 
@@ -150,23 +153,25 @@ export class AiWorkforceService {
           };
         } catch (err: any) {
           lastError = err;
-          if (!isTransient(err)) {
+          if (!isRetryableOrUnavailable(err)) {
             throw err;
           }
           console.warn(
-            `Gemini model "${candidate}" attempt ${attempt}/${maxAttempts} hit transient overload: ${err?.message || err}`
+            `Gemini model "${candidate}" attempt ${attempt}/${maxAttempts} failed (${err?.message || err})`
           );
+          const is404 = String(err?.message || '').includes('404');
+          if (is404) break; // Immediately try next fallback model
           if (attempt < maxAttempts) {
-            await new Promise((r) => setTimeout(r, 2000));
+            await new Promise((r) => setTimeout(r, 1500));
           }
         }
       }
     }
 
-    // Final fallback: if OpenAI is configured and Gemini is completely overloaded, use gpt-4o-mini
+    // Final fallback: if OpenAI is configured and Gemini is unavailable/overloaded, use gpt-4o-mini
     const openAiKey = process.env.OPENAI_API_KEY || process.env.NEXT_PUBLIC_OPENAI_API_KEY;
-    if (openAiKey && isTransient(lastError)) {
-      console.warn('All Gemini models returned 503/429 — falling back to OpenAI gpt-4o-mini.');
+    if (openAiKey && isRetryableOrUnavailable(lastError)) {
+      console.warn('All Gemini candidate models failed (503/429/404) — falling back to OpenAI gpt-4o-mini.');
       const openai = new OpenAI({ apiKey: openAiKey });
       const completion = await openai.chat.completions.create({
         model: 'gpt-4o-mini',
