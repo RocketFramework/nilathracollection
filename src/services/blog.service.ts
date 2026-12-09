@@ -122,17 +122,17 @@ export class BlogService {
 
     const buffer = Buffer.from(await file.arrayBuffer());
     const optimizedBuffer = await sharp(buffer)
-      .resize({ width: 1920, withoutEnlargement: true })
-      .webp({ quality: 85 })
+      .resize({ width: 1600, withoutEnlargement: true })
+      .jpeg({ quality: 88, mozjpeg: true })
       .toBuffer();
 
     const db = createAdminClient();
-    const filePath = `blog-images/${Date.now()}_${Math.random().toString(36).slice(2, 10)}.webp`;
+    const filePath = `blog-images/${Date.now()}_${Math.random().toString(36).slice(2, 10)}.jpg`;
 
     const { error: uploadError } = await db.storage
       .from('payment-proofs')
       .upload(filePath, optimizedBuffer, {
-        contentType: 'image/webp',
+        contentType: 'image/jpeg',
         cacheControl: '31536000',
         upsert: false,
       });
