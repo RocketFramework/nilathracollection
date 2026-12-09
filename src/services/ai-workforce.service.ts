@@ -1090,6 +1090,224 @@ export class AiWorkforceService {
   }
 
   /**
+   * Turns an inbound Nilathra Collection Facebook Page post (caption + image)
+   * into a full luxury Nilathra Journal article via Aria (blog-writer),
+   * re-hosting the Facebook image permanently in Supabase Storage, publishing
+   * (when Aria's authority is autonomous or autoPublish=true), and automatically
+   * triggering BlogSyndicationService (Pinterest, Blogger, WordPress.com).
+   */
+  static async createBlogFromFacebookPost(params: {
+    postId: string;
+    message: string;
+    imageUrl?: string | null;
+    permalink?: string | null;
+    autoPublish?: boolean;
+  }): Promise<{
+    skippedDuplicate?: boolean;
+    run?: AiAgentRunDTO;
+    publishedSlug?: string | null;
+    syndicated?: boolean;
+    heroImageUrl?: string;
+  }> {
+    const db = createAdminClient();
+    const cleanPostId = String(params.postId || '').trim();
+    const cleanMessage = String(params.message || '').trim();
+
+    if (!cleanMessage && !params.imageUrl) {
+      throw new Error('Facebook post must include a caption message or image.');
+    }
+
+    // 1. Load Aria (blog-writer)
+    const { data: agent, error: agentErr } = await db
+      .from('ai_agents')
+      .select('*')
+      .eq('slug', 'blog-writer')
+      .maybeSingle();
+
+    if (agentErr || !agent) {
+      throw new Error('Aria (blog-writer) agent not found in ai_agents.');
+    }
+
+    // 2. Deduplicate on facebookPostId so the same FB post is never turned into 2 blogs
+    if (cleanPostId) {
+      const { data: existing } = await db
+        .from('ai_agent_runs')
+        .select('id, published_entity_id')
+        .eq('agent_id', agent.id)
+        .contains('input_brief', { facebookPostId: cleanPostId })
+        .limit(1)
+        .maybeSingle();
+
+      if (existing) {
+        return {
+          skippedDuplicate: true,
+          publishedSlug: existing.published_entity_id || null,
+        };
+      }
+    }
+
+    // 3. Permanently re-host the Facebook photo in Supabase Storage (FB CDN URLs expire!)
+    let permanentHeroImage = '/images/ceylon_tea_trails_mansion_suv.webp';
+    if (params.imageUrl && /^https?:\/\//i.test(params.imageUrl)) {
+      try {
+        const uploaded = await BlogService.uploadBlogImageFromUrl(params.imageUrl);
+        permanentHeroImage = uploaded.url;
+      } catch (imgErr) {
+        console.error('Failed to re-host Facebook image (falling back to default hero):', imgErr);
+      }
+    }
+
+    // 4. Load Aria's Knowledge Base + existing catalog to avoid slug/topic collisions
+    const [knowledgeEntries, existingPosts] = await Promise.all([
+      this.listKnowledge(agent.id).catch(() => []),
+      BlogService.getAllPublishedPosts().catch(() => []),
+    ]);
+
+    const knowledgeText = knowledgeEntries
+      .filter((k) => k.is_active)
+      .map((k) => `### ${k.title} (${k.category})\n${k.content}`)
+      .join('\n\n');
+
+    const existingSlugs = existingPosts
+      .slice(0, 30)
+      .map((p) => `- ${p.title} (/blog/${p.slug})`)
+      .join('\n');
+
+    const systemPrompt = `${agent.persona_prompt}
+
+${knowledgeText ? `=== KNOWLEDGE BASE ===\n${knowledgeText}\n` : ''}
+You are turning a real Nilathra Collection Facebook Page post into a full, authoritative, SEO & GEO-optimized luxury Nilathra Journal blog article.
+Respond with a SINGLE valid JSON object with this exact schema:
+{
+  "title": "Refined luxury editorial headline (55-85 chars, compelling for search & Pinterest)",
+  "slug": "url-friendly-kebab-case-slug",
+  "category": "Ultra VIP" | "Luxury Travel" | "Wellness" | "Wildlife & Safari" | "Culture & Heritage" | "Culinary" | "Family Luxury",
+  "excerpt": "Compelling 140-165 character meta description / excerpt",
+  "readingTime": "6 min read",
+  "keywords": ["5-7 high-intent luxury travel SEO keywords"],
+  "content": "Full 900-1300 word Markdown article with H2/H3 headings, concrete Sri Lanka luxury details inspired by the Facebook post, and 2-3 natural internal links like [private Sri Lanka itinerary](/custom-plan) or [curated journeys](/tours). Do NOT invent fake prices or fake client names.",
+  "faq": [
+    { "question": "Relevant luxury traveler question?", "answer": "Clear authoritative answer." }
+  ]
+}`;
+
+    const userPrompt = `=== SOURCE FACEBOOK POST (NILATHRA COLLECTION PAGE) ===
+Facebook Post ID: ${cleanPostId || 'N/A'}
+Permalink: ${params.permalink || 'N/A'}
+Caption / Content:
+${cleanMessage || '(Photo post — craft a poetic Sri Lanka luxury feature inspired by Nilathra Collection)'}
+
+=== EXISTING BLOG CATALOG (DO NOT DUPLICATE SLUGS) ===
+${existingSlugs || 'None'}
+
+Expand this Facebook post into a rich, magazine-caliber Nilathra Journal article that stays 100% faithful to the destination, property, or experience mentioned in the Facebook post.`;
+
+    const llmRes = await this.callLlm({
+      provider: (agent.model_provider || 'gemini') as AiModelProvider,
+      modelName: agent.model_name || 'gemini-2.5-flash',
+      systemPrompt,
+      userPrompt,
+      expectJson: true,
+    });
+
+    const parsed = extractJsonObject(llmRes.text);
+    const draft: BlogDraftOutputDTO = {
+      title: String(parsed.title || cleanMessage.slice(0, 80) || 'Nilathra Collection Journal').trim(),
+      slug: slugify(parsed.slug || parsed.title || `nilathra-${Date.now()}`),
+      category: String(parsed.category || 'Luxury Travel'),
+      excerpt: String(parsed.excerpt || cleanMessage.slice(0, 160)).trim(),
+      content: String(parsed.content || '').trim(),
+      image: permanentHeroImage,
+      readingTime: String(parsed.readingTime || '6 min read'),
+      keywords: Array.isArray(parsed.keywords) ? parsed.keywords.map(String) : ['Sri Lanka Luxury Travel', 'Nilathra Collection'],
+      faq: Array.isArray(parsed.faq) ? parsed.faq : [],
+    };
+
+    if (!draft.content) {
+      throw new Error('Aria returned empty blog content for the Facebook post.');
+    }
+
+    const shouldAutoPublish =
+      params.autoPublish !== undefined
+        ? params.autoPublish
+        : agent.authority_level === 'autonomous';
+
+    const nowIso = new Date().toISOString();
+    const costUsd = estimateCostUsd(agent.model_name || 'gemini-2.5-flash', llmRes.promptTokens, llmRes.completionTokens);
+
+    const { data: runRow, error: insertErr } = await db
+      .from('ai_agent_runs')
+      .insert({
+        agent_id: agent.id,
+        task_type: 'facebook_to_blog',
+        title: draft.title,
+        input_brief: {
+          source: 'facebook_page',
+          facebookPostId: cleanPostId || null,
+          permalink: params.permalink || null,
+          originalMessage: cleanMessage,
+          originalImageUrl: params.imageUrl || null,
+        },
+        output_json: draft,
+        status: shouldAutoPublish ? 'published' : 'awaiting_approval',
+        model_used: `${agent.model_provider}/${agent.model_name}`,
+        prompt_tokens: llmRes.promptTokens,
+        completion_tokens: llmRes.completionTokens,
+        estimated_cost_usd: costUsd,
+        created_at: nowIso,
+        updated_at: nowIso,
+      })
+      .select('*')
+      .single();
+
+    if (insertErr) throw new Error(insertErr.message);
+
+    let publishedSlug: string | null = null;
+    let syndicated = false;
+
+    if (shouldAutoPublish) {
+      const pub = await BlogService.publishPostFromDraft(draft, {
+        authorName: 'Nilathra Editorial',
+        sourceRunId: runRow.id,
+        authorAgentId: agent.id,
+      });
+      publishedSlug = pub.slug;
+
+      let syndicationMeta: Record<string, any> = {};
+      try {
+        const synRes = await BlogSyndicationService.syndicateBlogPost(draft, pub.slug);
+        if (synRes.sent) {
+          syndicated = true;
+          syndicationMeta = { syndicated_at: new Date().toISOString(), source_channel: 'facebook' };
+        }
+      } catch (synErr: any) {
+        console.error('Facebook-to-Blog syndication webhook failed (blog still published):', synErr);
+        syndicationMeta = { syndication_error: synErr?.message || 'Syndication webhook failed' };
+      }
+
+      await db
+        .from('ai_agent_runs')
+        .update({
+          published_entity_id: pub.slug,
+          output_json: { ...draft, slug: pub.slug, ...syndicationMeta },
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', runRow.id);
+    }
+
+    return {
+      run: {
+        ...runRow,
+        published_entity_id: publishedSlug,
+        estimated_cost_usd: Number(runRow.estimated_cost_usd || 0),
+      } as AiAgentRunDTO,
+      publishedSlug,
+      syndicated,
+      heroImageUrl: permanentHeroImage,
+    };
+  }
+
+  /**
    * Called by /api/cron/ai-workforce daily. Runs every active agent whose
    * weekly/biweekly/monthly schedule is due today.
    */

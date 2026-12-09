@@ -142,4 +142,46 @@ export class BlogService {
     const { data: pub } = db.storage.from('payment-proofs').getPublicUrl(filePath);
     return { url: pub.publicUrl };
   }
+
+  /**
+   * Downloads an external image URL (e.g., an expiring Facebook CDN photo),
+   * optimizes it to JPEG, and stores it permanently in Supabase Storage.
+   */
+  static async uploadBlogImageFromUrl(sourceUrl: string): Promise<{ url: string }> {
+    const cleanUrl = String(sourceUrl || '').trim();
+    if (!cleanUrl || !/^https?:\/\//i.test(cleanUrl)) {
+      throw new Error('Invalid external image URL.');
+    }
+
+    const res = await fetch(cleanUrl, { redirect: 'follow' });
+    if (!res.ok) {
+      throw new Error(`Failed to download source image (${res.status}).`);
+    }
+
+    const arrayBuf = await res.arrayBuffer();
+    if (arrayBuf.byteLength === 0 || arrayBuf.byteLength > 15 * 1024 * 1024) {
+      throw new Error('Downloaded image is empty or exceeds 15 MB.');
+    }
+
+    const optimizedBuffer = await sharp(Buffer.from(arrayBuf))
+      .resize({ width: 1600, withoutEnlargement: true })
+      .jpeg({ quality: 88, mozjpeg: true })
+      .toBuffer();
+
+    const db = createAdminClient();
+    const filePath = `blog-images/fb_${Date.now()}_${Math.random().toString(36).slice(2, 10)}.jpg`;
+
+    const { error: uploadError } = await db.storage
+      .from('payment-proofs')
+      .upload(filePath, optimizedBuffer, {
+        contentType: 'image/jpeg',
+        cacheControl: '31536000',
+        upsert: false,
+      });
+
+    if (uploadError) throw new Error(uploadError.message);
+
+    const { data: pub } = db.storage.from('payment-proofs').getPublicUrl(filePath);
+    return { url: pub.publicUrl };
+  }
 }
