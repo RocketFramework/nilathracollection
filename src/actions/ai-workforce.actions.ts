@@ -113,6 +113,16 @@ export async function approveAndPublishBlogRunAction(runId: string, editedDraft?
   }
 }
 
+export async function syndicateBlogRunAction(runId: string) {
+  try {
+    const result = await AiWorkforceService.syndicatePublishedBlogRun(runId);
+    revalidatePath('/admin/ai-workforce');
+    return { success: true, run: result.run, canonicalUrl: result.canonicalUrl };
+  } catch (e: any) {
+    return { success: false, error: e?.message || 'Failed to syndicate blog post.' };
+  }
+}
+
 export async function rejectAgentRunAction(runId: string) {
   try {
     await AiWorkforceService.rejectRun(runId);

@@ -56,6 +56,7 @@ import {
   reviseBlogWriterRunAction,
   saveRunDraftManuallyAction,
   approveAndPublishBlogRunAction,
+  syndicateBlogRunAction,
   rejectAgentRunAction,
   runGeneralAgentTaskAction,
   uploadBlogAgentImageAction,
@@ -933,14 +934,34 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
                               </button>
 
                               {activeRun.status === 'published' && activeRun.published_entity_id && (
-                                <a
-                                  href={`/blog/${activeRun.published_entity_id}`}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#FAF8F5] border border-[#D4AF37]/50 text-xs font-semibold text-[#0F2421] hover:underline"
-                                >
-                                  View Live <ExternalLink size={12} />
-                                </a>
+                                <>
+                                  <a
+                                    href={`/blog/${activeRun.published_entity_id}`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#FAF8F5] border border-[#D4AF37]/50 text-xs font-semibold text-[#0F2421] hover:underline"
+                                  >
+                                    View Live <ExternalLink size={12} />
+                                  </a>
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      const res = await syndicateBlogRunAction(activeRun.id);
+                                      if (!res.success) {
+                                        setErrorBanner(res.error || 'Syndication failed.');
+                                      } else if (res.run) {
+                                        setActiveRun(res.run);
+                                        setRuns((prev) => prev.map((r) => (r.id === res.run!.id ? res.run! : r)));
+                                        notifySuccess('Blog syndication event sent to Make.com (Pinterest / Social)!');
+                                      }
+                                    }}
+                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#0F2421] hover:bg-[#173631] text-[#E8C868] text-xs font-semibold cursor-pointer"
+                                    title="Send blog_published event to your Make.com webhook (Pinterest, Facebook, Blogger, WordPress, Beehiiv)"
+                                  >
+                                    <Send size={12} />
+                                    {(activeRun.output_json as any)?.syndicated_at ? 'Re-Syndicate' : 'Syndicate Now'}
+                                  </button>
+                                </>
                               )}
                             </div>
                           </div>

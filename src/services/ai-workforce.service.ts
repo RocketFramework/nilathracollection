@@ -5,6 +5,7 @@ import { createAdminClient } from '@/utils/supabase/admin';
 import { UserService } from '@/services/user.service';
 import { BlogService } from '@/services/blog.service';
 import { LinkedInPublisherService } from '@/services/linkedin-publisher.service';
+import { BlogSyndicationService } from '@/services/blog-syndication.service';
 import {
   AI_MODEL_OPTIONS,
   AiAgentAuthorityLevel,
@@ -651,12 +652,24 @@ export class AiWorkforceService {
       authorAgentId: existingRun.agent_id,
     });
 
+    // Fire blog_published event to Make.com webhook (Pinterest / Facebook / Blogger / WordPress / Beehiiv)
+    let syndicationMeta: Record<string, any> = {};
+    try {
+      const synRes = await BlogSyndicationService.syndicateBlogPost(draft, published.slug);
+      if (synRes.sent) {
+        syndicationMeta = { syndicated_at: new Date().toISOString() };
+      }
+    } catch (synErr: any) {
+      console.error('Blog syndication webhook failed (article still published):', synErr);
+      syndicationMeta = { syndication_error: synErr?.message || 'Syndication webhook failed' };
+    }
+
     const nowIso = new Date().toISOString();
     const { data: updatedRun, error: updErr } = await db
       .from('ai_agent_runs')
       .update({
         title: draft.title,
-        output_json: { ...draft, slug: published.slug },
+        output_json: { ...draft, slug: published.slug, ...syndicationMeta },
         status: 'published',
         published_entity_id: published.slug,
         approved_by: caller.userId,
@@ -671,6 +684,45 @@ export class AiWorkforceService {
     return {
       run: { ...updatedRun, estimated_cost_usd: Number(updatedRun.estimated_cost_usd || 0) } as AiAgentRunDTO,
       slug: published.slug,
+    };
+  }
+
+  static async syndicatePublishedBlogRun(runId: string): Promise<{ run: AiAgentRunDTO; canonicalUrl: string }> {
+    await this.assertAdminAccess();
+    const db = createAdminClient();
+
+    const { data: existingRun, error } = await db
+      .from('ai_agent_runs')
+      .select('*')
+      .eq('id', runId)
+      .single();
+
+    if (error || !existingRun) throw new Error('Run not found.');
+    const draft = existingRun.output_json as BlogDraftOutputDTO;
+    const slug = existingRun.published_entity_id || draft?.slug;
+    if (!draft?.title || !slug) {
+      throw new Error('Publish the article to Nilathra Journal first before syndicating.');
+    }
+
+    const res = await BlogSyndicationService.syndicateBlogPost(draft, slug);
+    if (res.skipped) {
+      throw new Error('No syndication webhook configured. Set LINKEDIN_WEBHOOK_URL or BLOG_SYNDICATION_WEBHOOK_URL in Vercel/.env.local.');
+    }
+
+    const { data: updatedRun, error: updErr } = await db
+      .from('ai_agent_runs')
+      .update({
+        output_json: { ...draft, slug, syndicated_at: new Date().toISOString(), syndication_error: null },
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', runId)
+      .select('*')
+      .single();
+
+    if (updErr) throw new Error(updErr.message);
+    return {
+      run: { ...updatedRun, estimated_cost_usd: Number(updatedRun.estimated_cost_usd || 0) } as AiAgentRunDTO,
+      canonicalUrl: res.canonicalUrl,
     };
   }
 
@@ -999,11 +1051,22 @@ export class AiWorkforceService {
       });
       publishedSlug = pub.slug;
 
+      let syndicationMeta: Record<string, any> = {};
+      try {
+        const synRes = await BlogSyndicationService.syndicateBlogPost(draft, pub.slug);
+        if (synRes.sent) {
+          syndicationMeta = { syndicated_at: new Date().toISOString() };
+        }
+      } catch (synErr: any) {
+        console.error('Blog syndication webhook failed in autonomous blog run:', synErr);
+        syndicationMeta = { syndication_error: synErr?.message || 'Syndication webhook failed' };
+      }
+
       await db
         .from('ai_agent_runs')
         .update({
           published_entity_id: pub.slug,
-          output_json: { ...draft, slug: pub.slug },
+          output_json: { ...draft, slug: pub.slug, ...syndicationMeta },
           updated_at: new Date().toISOString(),
         })
         .eq('id', runRow.id);
