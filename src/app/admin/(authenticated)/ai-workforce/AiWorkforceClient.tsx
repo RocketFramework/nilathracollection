@@ -6,6 +6,7 @@ import remarkGfm from 'remark-gfm';
 import rehypeRaw from 'rehype-raw';
 import LinkedInStudioPanel from './LinkedInStudioPanel';
 import ConciergeSpocStudioPanel from './ConciergeSpocStudioPanel';
+import FacebookPostPickerModal from './FacebookPostPickerModal';
 import {
   Bot,
   Sparkles,
@@ -132,6 +133,7 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
   // Action busy states
   const [generating, setGenerating] = useState(false);
   const [runningAutopilot, setRunningAutopilot] = useState(false);
+  const [fbPickerOpen, setFbPickerOpen] = useState(false);
   const [revising, setRevising] = useState(false);
   const [revisionInput, setRevisionInput] = useState('');
   const [publishing, setPublishing] = useState(false);
@@ -742,13 +744,21 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
                             </button>
                           </div>
 
-                          <div className="flex items-center justify-between pt-1">
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                             <div>
                               <h3 className="font-semibold text-base text-[#2B2B2B]">Or Assign a Specific Blog Brief</h3>
                               <p className="text-xs text-[#6B7280]">
                                 {selectedAgent.name} automatically reads your active Knowledge Base and existing published articles before drafting.
                               </p>
                             </div>
+                            <button
+                              type="button"
+                              onClick={() => setFbPickerOpen(true)}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-900 text-xs font-bold shadow-2xs cursor-pointer"
+                            >
+                              <Sparkles size={13} className="text-blue-700" />
+                              Pick Post from Facebook Page
+                            </button>
                           </div>
 
                           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1907,6 +1917,27 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
           </div>
         </div>
       )}
+
+      {/* Facebook Page Post Picker Modal (Aria Blog Writer) */}
+      <FacebookPostPickerModal
+        isOpen={fbPickerOpen}
+        onClose={() => setFbPickerOpen(false)}
+        onRunCreated={(run, publishedSlug, syndicated) => {
+          setActiveRun(run);
+          if (run.output_json && typeof run.output_json === 'object' && 'content' in run.output_json) {
+            setEditableDraft(run.output_json as BlogDraftOutputDTO);
+          }
+          setRuns((prev) => [run, ...prev.filter((r) => r.id !== run.id)]);
+          refreshAgents();
+          if (publishedSlug) {
+            notifySuccess(
+              `Facebook post converted & published at /blog/${publishedSlug}${syndicated ? ' · Syndicated to Pinterest / Social!' : '!'}`
+            );
+          } else {
+            notifySuccess('Facebook post drafted by Aria — review and click Approve & Publish when ready!');
+          }
+        }}
+      />
     </div>
   );
 }
