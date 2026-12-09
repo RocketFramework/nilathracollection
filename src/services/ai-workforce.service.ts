@@ -103,29 +103,87 @@ export class AiWorkforceService {
       };
     }
 
-    // Default: Gemini
+    // Default: Gemini (with automatic retry + fallback on transient 503/429 high-demand spikes)
     const apiKey = process.env.GEMINI_API_KEY || process.env.NEXT_PUBLIC_GEMINI_API_KEY;
     if (!apiKey) {
       throw new Error('Gemini API key is not configured (set GEMINI_API_KEY in environment).');
     }
     const genAI = new GoogleGenerativeAI(apiKey);
-    const model = genAI.getGenerativeModel({
-      model: modelName || 'gemini-2.5-flash',
-      systemInstruction: systemPrompt,
-      ...(expectJson
-        ? { generationConfig: { responseMimeType: 'application/json' } }
-        : {}),
-    });
+    const primaryModel = modelName || 'gemini-2.5-flash';
+    const candidateModels = Array.from(
+      new Set([primaryModel, 'gemini-2.5-flash', 'gemini-2.0-flash'])
+    );
 
-    const result = await model.generateContent(userPrompt);
-    const response = result.response;
-    const text = response.text();
-    const usage = response.usageMetadata;
-    return {
-      text,
-      promptTokens: usage?.promptTokenCount || 0,
-      completionTokens: usage?.candidatesTokenCount || 0,
+    const isTransient = (err: any) => {
+      const msg = String(err?.message || err || '').toLowerCase();
+      return (
+        msg.includes('503') ||
+        msg.includes('429') ||
+        msg.includes('service unavailable') ||
+        msg.includes('high demand') ||
+        msg.includes('overloaded') ||
+        msg.includes('resource_exhausted')
+      );
     };
+
+    let lastError: any = null;
+    for (const candidate of candidateModels) {
+      const maxAttempts = candidate === primaryModel ? 2 : 1;
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+          const model = genAI.getGenerativeModel({
+            model: candidate,
+            systemInstruction: systemPrompt,
+            ...(expectJson
+              ? { generationConfig: { responseMimeType: 'application/json' } }
+              : {}),
+          });
+
+          const result = await model.generateContent(userPrompt);
+          const response = result.response;
+          const text = response.text();
+          const usage = response.usageMetadata;
+          return {
+            text,
+            promptTokens: usage?.promptTokenCount || 0,
+            completionTokens: usage?.candidatesTokenCount || 0,
+          };
+        } catch (err: any) {
+          lastError = err;
+          if (!isTransient(err)) {
+            throw err;
+          }
+          console.warn(
+            `Gemini model "${candidate}" attempt ${attempt}/${maxAttempts} hit transient overload: ${err?.message || err}`
+          );
+          if (attempt < maxAttempts) {
+            await new Promise((r) => setTimeout(r, 2000));
+          }
+        }
+      }
+    }
+
+    // Final fallback: if OpenAI is configured and Gemini is completely overloaded, use gpt-4o-mini
+    const openAiKey = process.env.OPENAI_API_KEY || process.env.NEXT_PUBLIC_OPENAI_API_KEY;
+    if (openAiKey && isTransient(lastError)) {
+      console.warn('All Gemini models returned 503/429 — falling back to OpenAI gpt-4o-mini.');
+      const openai = new OpenAI({ apiKey: openAiKey });
+      const completion = await openai.chat.completions.create({
+        model: 'gpt-4o-mini',
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+        ...(expectJson ? { response_format: { type: 'json_object' } } : {}),
+      });
+      return {
+        text: completion.choices[0]?.message?.content || '',
+        promptTokens: completion.usage?.prompt_tokens || 0,
+        completionTokens: completion.usage?.completion_tokens || 0,
+      };
+    }
+
+    throw lastError || new Error('LLM generation failed.');
   }
 
   // ==================== AGENT REGISTRY ====================
@@ -472,8 +530,8 @@ export class AiWorkforceService {
       keywords: Array.isArray(parsed.keywords) ? parsed.keywords.map(String) : [],
       faq: Array.isArray(parsed.faq)
         ? parsed.faq
-            .filter((f: any) => f?.question && f?.answer)
-            .map((f: any) => ({ question: String(f.question), answer: String(f.answer) }))
+          .filter((f: any) => f?.question && f?.answer)
+          .map((f: any) => ({ question: String(f.question), answer: String(f.answer) }))
         : [],
       content: String(parsed.content || '').trim(),
       editorNotes: parsed.editorNotes ? String(parsed.editorNotes) : undefined,
@@ -564,8 +622,8 @@ export class AiWorkforceService {
       keywords: Array.isArray(parsed.keywords) ? parsed.keywords.map(String) : (currentDraft.keywords || []),
       faq: Array.isArray(parsed.faq)
         ? parsed.faq
-            .filter((f: any) => f?.question && f?.answer)
-            .map((f: any) => ({ question: String(f.question), answer: String(f.answer) }))
+          .filter((f: any) => f?.question && f?.answer)
+          .map((f: any) => ({ question: String(f.question), answer: String(f.answer) }))
         : (currentDraft.faq || []),
       content: String(parsed.content || currentDraft.content || '').trim(),
       editorNotes: parsed.editorNotes ? String(parsed.editorNotes) : 'Updated draft per your feedback.',
@@ -992,8 +1050,8 @@ export class AiWorkforceService {
       keywords: Array.isArray(parsed.keywords) ? parsed.keywords.map(String) : [],
       faq: Array.isArray(parsed.faq)
         ? parsed.faq
-            .filter((f: any) => f?.question && f?.answer)
-            .map((f: any) => ({ question: String(f.question), answer: String(f.answer) }))
+          .filter((f: any) => f?.question && f?.answer)
+          .map((f: any) => ({ question: String(f.question), answer: String(f.answer) }))
         : [],
       content: String(parsed.content || '').trim(),
       editorNotes: `Trend Signal: ${discovery.trendRationale}${parsed.editorNotes ? ` | ${parsed.editorNotes}` : ''}`,
@@ -1681,18 +1739,18 @@ Expand this Facebook post into a rich, magazine-caliber Nilathra Journal article
 
     const userPrompt = unpromotedBlog
       ? [
-          `Today is ${todayStr}. Turn this newly published Nilathra Collection blog article into a high-trust executive LinkedIn Company Page post:`,
-          `- Article Title: ${unpromotedBlog.title}`,
-          `- URL: https://www.nilathra.com/blog/${unpromotedBlog.slug}`,
-          `- Category: ${unpromotedBlog.category}`,
-          `- Excerpt: ${unpromotedBlog.excerpt}`,
-          `- Hero Image: ${unpromotedBlog.image}`,
-          `- Key Content Snippet:\n${unpromotedBlog.content.slice(0, 2200)}`,
-        ].join('\n')
+        `Today is ${todayStr}. Turn this newly published Nilathra Collection blog article into a high-trust executive LinkedIn Company Page post:`,
+        `- Article Title: ${unpromotedBlog.title}`,
+        `- URL: https://www.nilathra.com/blog/${unpromotedBlog.slug}`,
+        `- Category: ${unpromotedBlog.category}`,
+        `- Excerpt: ${unpromotedBlog.excerpt}`,
+        `- Hero Image: ${unpromotedBlog.image}`,
+        `- Key Content Snippet:\n${unpromotedBlog.content.slice(0, 2200)}`,
+      ].join('\n')
       : [
-          `Today is ${todayStr}. Write a timely, trend-aware executive LinkedIn Company Page post for Nilathra Collection highlighting Sri Lanka & Maldives ultra-luxury travel for family offices, private travel advisors, and GCC/European travelers.`,
-          `Link to https://www.nilathra.com/custom-plan or https://www.nilathra.com/plans/ultra-vip.`,
-        ].join('\n');
+        `Today is ${todayStr}. Write a timely, trend-aware executive LinkedIn Company Page post for Nilathra Collection highlighting Sri Lanka & Maldives ultra-luxury travel for family offices, private travel advisors, and GCC/European travelers.`,
+        `Link to https://www.nilathra.com/custom-plan or https://www.nilathra.com/plans/ultra-vip.`,
+      ].join('\n');
 
     const llmRes = await this.callLlm({
       provider: agent.model_provider,
@@ -1712,7 +1770,7 @@ Expand this Facebook post into a rich, magazine-caliber Nilathra Journal article
         : ['SriLankaLuxury', 'UltraLuxuryTravel', 'NilathraCollection'],
       linkUrl: String(
         parsed.linkUrl ||
-          (unpromotedBlog ? `https://www.nilathra.com/blog/${unpromotedBlog.slug}` : 'https://www.nilathra.com/custom-plan')
+        (unpromotedBlog ? `https://www.nilathra.com/blog/${unpromotedBlog.slug}` : 'https://www.nilathra.com/custom-plan')
       ).trim(),
       linkTitle: String(parsed.linkTitle || unpromotedBlog?.title || 'Nilathra Collection').trim(),
       imageUrl: String(parsed.imageUrl || unpromotedBlog?.image || '/images/hero/hatton-tea-estate.webp').trim(),
