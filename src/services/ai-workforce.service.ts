@@ -530,8 +530,8 @@ export class AiWorkforceService {
       keywords: Array.isArray(parsed.keywords) ? parsed.keywords.map(String) : [],
       faq: Array.isArray(parsed.faq)
         ? parsed.faq
-          .filter((f: any) => f?.question && f?.answer)
-          .map((f: any) => ({ question: String(f.question), answer: String(f.answer) }))
+            .filter((f: any) => f?.question && f?.answer)
+            .map((f: any) => ({ question: String(f.question), answer: String(f.answer) }))
         : [],
       content: String(parsed.content || '').trim(),
       editorNotes: parsed.editorNotes ? String(parsed.editorNotes) : undefined,
@@ -622,8 +622,8 @@ export class AiWorkforceService {
       keywords: Array.isArray(parsed.keywords) ? parsed.keywords.map(String) : (currentDraft.keywords || []),
       faq: Array.isArray(parsed.faq)
         ? parsed.faq
-          .filter((f: any) => f?.question && f?.answer)
-          .map((f: any) => ({ question: String(f.question), answer: String(f.answer) }))
+            .filter((f: any) => f?.question && f?.answer)
+            .map((f: any) => ({ question: String(f.question), answer: String(f.answer) }))
         : (currentDraft.faq || []),
       content: String(parsed.content || currentDraft.content || '').trim(),
       editorNotes: parsed.editorNotes ? String(parsed.editorNotes) : 'Updated draft per your feedback.',
@@ -1050,8 +1050,8 @@ export class AiWorkforceService {
       keywords: Array.isArray(parsed.keywords) ? parsed.keywords.map(String) : [],
       faq: Array.isArray(parsed.faq)
         ? parsed.faq
-          .filter((f: any) => f?.question && f?.answer)
-          .map((f: any) => ({ question: String(f.question), answer: String(f.answer) }))
+            .filter((f: any) => f?.question && f?.answer)
+            .map((f: any) => ({ question: String(f.question), answer: String(f.answer) }))
         : [],
       content: String(parsed.content || '').trim(),
       editorNotes: `Trend Signal: ${discovery.trendRationale}${parsed.editorNotes ? ` | ${parsed.editorNotes}` : ''}`,
@@ -1739,18 +1739,18 @@ Expand this Facebook post into a rich, magazine-caliber Nilathra Journal article
 
     const userPrompt = unpromotedBlog
       ? [
-        `Today is ${todayStr}. Turn this newly published Nilathra Collection blog article into a high-trust executive LinkedIn Company Page post:`,
-        `- Article Title: ${unpromotedBlog.title}`,
-        `- URL: https://www.nilathra.com/blog/${unpromotedBlog.slug}`,
-        `- Category: ${unpromotedBlog.category}`,
-        `- Excerpt: ${unpromotedBlog.excerpt}`,
-        `- Hero Image: ${unpromotedBlog.image}`,
-        `- Key Content Snippet:\n${unpromotedBlog.content.slice(0, 2200)}`,
-      ].join('\n')
+          `Today is ${todayStr}. Turn this newly published Nilathra Collection blog article into a high-trust executive LinkedIn Company Page post:`,
+          `- Article Title: ${unpromotedBlog.title}`,
+          `- URL: https://www.nilathra.com/blog/${unpromotedBlog.slug}`,
+          `- Category: ${unpromotedBlog.category}`,
+          `- Excerpt: ${unpromotedBlog.excerpt}`,
+          `- Hero Image: ${unpromotedBlog.image}`,
+          `- Key Content Snippet:\n${unpromotedBlog.content.slice(0, 2200)}`,
+        ].join('\n')
       : [
-        `Today is ${todayStr}. Write a timely, trend-aware executive LinkedIn Company Page post for Nilathra Collection highlighting Sri Lanka & Maldives ultra-luxury travel for family offices, private travel advisors, and GCC/European travelers.`,
-        `Link to https://www.nilathra.com/custom-plan or https://www.nilathra.com/plans/ultra-vip.`,
-      ].join('\n');
+          `Today is ${todayStr}. Write a timely, trend-aware executive LinkedIn Company Page post for Nilathra Collection highlighting Sri Lanka & Maldives ultra-luxury travel for family offices, private travel advisors, and GCC/European travelers.`,
+          `Link to https://www.nilathra.com/custom-plan or https://www.nilathra.com/plans/ultra-vip.`,
+        ].join('\n');
 
     const llmRes = await this.callLlm({
       provider: agent.model_provider,
@@ -1770,7 +1770,7 @@ Expand this Facebook post into a rich, magazine-caliber Nilathra Journal article
         : ['SriLankaLuxury', 'UltraLuxuryTravel', 'NilathraCollection'],
       linkUrl: String(
         parsed.linkUrl ||
-        (unpromotedBlog ? `https://www.nilathra.com/blog/${unpromotedBlog.slug}` : 'https://www.nilathra.com/custom-plan')
+          (unpromotedBlog ? `https://www.nilathra.com/blog/${unpromotedBlog.slug}` : 'https://www.nilathra.com/custom-plan')
       ).trim(),
       linkTitle: String(parsed.linkTitle || unpromotedBlog?.title || 'Nilathra Collection').trim(),
       imageUrl: String(parsed.imageUrl || unpromotedBlog?.image || '/images/hero/hatton-tea-estate.webp').trim(),
