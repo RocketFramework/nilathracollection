@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { AiWorkforceService } from '@/services/ai-workforce.service';
 import { BlogService } from '@/services/blog.service';
 import { LinkedInPublisherService } from '@/services/linkedin-publisher.service';
+import { FacebookPageService } from '@/services/facebook-page.service';
 import {
   BlogDraftOutputDTO,
   BlogWriterBriefDTO,
@@ -120,6 +121,50 @@ export async function syndicateBlogRunAction(runId: string) {
     return { success: true, run: result.run, canonicalUrl: result.canonicalUrl };
   } catch (e: any) {
     return { success: false, error: e?.message || 'Failed to syndicate blog post.' };
+  }
+}
+
+export async function listFacebookPagePostsAction() {
+  try {
+    await AiWorkforceService.assertAdminAccess();
+    const posts = await FacebookPageService.listRecentPagePosts(15);
+    return { success: true, posts };
+  } catch (e: any) {
+    return { success: false, error: e?.message || 'Failed to load Facebook Page posts.', posts: [] };
+  }
+}
+
+export async function createBlogFromFacebookPostAction(params: {
+  postId: string;
+  message: string;
+  imageUrl?: string | null;
+  permalink?: string | null;
+  autoPublish: boolean;
+}) {
+  try {
+    await AiWorkforceService.assertAdminAccess();
+    const result = await AiWorkforceService.createBlogFromFacebookPost(params);
+    if (result.publishedSlug) {
+      revalidatePath('/blog');
+      revalidatePath(`/blog/${result.publishedSlug}`);
+      revalidatePath('/sitemap.xml');
+      revalidatePath('/blog/feed.xml');
+      revalidatePath('/llms-full.txt');
+    }
+    revalidatePath('/admin/ai-workforce');
+    return {
+      success: true,
+      skippedDuplicate: Boolean(result.skippedDuplicate),
+      run: result.run || null,
+      publishedSlug: result.publishedSlug || null,
+      syndicated: Boolean(result.syndicated),
+    };
+  } catch (e: any) {
+    return {
+      success: false,
+      error: e?.message || 'Failed to convert Facebook post to blog.',
+      run: null,
+    };
   }
 }
 
