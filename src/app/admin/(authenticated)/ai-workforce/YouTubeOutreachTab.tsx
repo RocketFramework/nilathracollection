@@ -260,15 +260,29 @@ export default function YouTubeOutreachTab({ onNotifySuccess, onNotifyError }: P
               Searches live Sri Lanka travel videos (automatically hiding already-commented &amp; dismissed videos), drafts genuine zero-link insider comments, and posts directly as Nilathra Collection upon your approval.
             </p>
           </div>
-          <div
-            className={`px-3 py-1.5 rounded-xl border text-xs font-bold shrink-0 ${
-              quota.remainingToday === 0
-                ? 'bg-rose-50 border-rose-200 text-rose-800'
-                : 'bg-emerald-50 border-emerald-200 text-emerald-800'
-            }`}
-          >
-            Safe Daily Limit (24h): {quota.postedLast24h} / {quota.dailyLimit}
-            {quota.cooldownMinutesLeft > 0 ? ` · Wait ${quota.cooldownMinutesLeft}m` : ''}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div
+              className={`px-3 py-1.5 rounded-xl border text-xs font-bold ${
+                quota.remainingToday === 0
+                  ? 'bg-rose-50 border-rose-200 text-rose-800'
+                  : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              }`}
+            >
+              Posted (24h): {quota.postedLast24h} / {quota.dailyLimit}
+            </div>
+            <div className="px-3 py-1.5 rounded-xl border border-amber-200 bg-amber-50 text-amber-900 text-xs font-bold inline-flex items-center gap-1.5">
+              <Clock size={12} />
+              <span>
+                Auto-Drip Queue: {counts.queued}
+                {counts.queued > 0
+                  ? quota.remainingToday <= 0
+                    ? ' · Resumes when 24h window resets'
+                    : quota.cooldownMinutesLeft > 0
+                      ? ` · Next auto-post in ~${quota.cooldownMinutesLeft}m (15m cron)`
+                      : ' · Next auto-post on next 15m cron'
+                  : ' · Approve anytime'}
+              </span>
+            </div>
           </div>
         </div>
 
