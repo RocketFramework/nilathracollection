@@ -134,6 +134,7 @@ export default function CommunityGrowthStudioPanel({
   const [scouting, setScouting] = useState(false);
   const [scoutResults, setScoutResults] = useState<ScoutedCommunitySuggestionDTO[]>([]);
   const [savingScoutIdx, setSavingScoutIdx] = useState<number | null>(null);
+  const [requestedScoutIdxs, setRequestedScoutIdxs] = useState<Record<number, boolean>>({});
 
   const loadWorkspace = useCallback(async () => {
     setLoading(true);
@@ -357,13 +358,18 @@ export default function CommunityGrowthStudioPanel({
         return;
       }
       setScoutResults(res.suggestions);
+      setRequestedScoutIdxs({});
       onNotifySuccess(`Maya scouted ${res.suggestions.length} high-potential communities!`);
     } finally {
       setScouting(false);
     }
   };
 
-  const handleSaveScouted = async (s: ScoutedCommunitySuggestionDTO, idx: number) => {
+  const handleSaveScouted = async (
+    s: ScoutedCommunitySuggestionDTO,
+    idx: number,
+    joinStatus: CommunityJoinStatus = 'discovered'
+  ) => {
     setSavingScoutIdx(idx);
     try {
       const res = await saveCommunityTargetAction({
@@ -374,7 +380,7 @@ export default function CommunityGrowthStudioPanel({
         country_or_hub: s.country_or_hub,
         audience_persona: s.audience_persona,
         link_rule: s.recommended_link_rule,
-        join_status: 'discovered',
+        join_status: joinStatus,
         discovery_reason: s.why_it_fits_nilathra,
         join_answer_suggestion: s.join_answer_suggestion,
         notes: s.content_angle_tip,
@@ -384,10 +390,28 @@ export default function CommunityGrowthStudioPanel({
         return;
       }
       setTargets((prev) => [res.target!, ...prev]);
-      onNotifySuccess(`Saved "${s.name}" to Directory as Discovered. Open it on Facebook to join!`);
+      if (joinStatus === 'requested') {
+        setRequestedScoutIdxs((prev) => ({ ...prev, [idx]: true }));
+        onNotifySuccess(
+          `Opened Facebook, copied join answer, and saved "${s.name}" as Join Requested!`
+        );
+      } else {
+        onNotifySuccess(`Saved "${s.name}" to Directory as Discovered.`);
+      }
     } finally {
       setSavingScoutIdx(null);
     }
+  };
+
+  const handleOpenAndRequestJoin = async (s: ScoutedCommunitySuggestionDTO, idx: number) => {
+    // Open Facebook immediately on the user click gesture so popups aren't blocked
+    window.open(s.facebook_search_url, '_blank', 'noopener,noreferrer');
+    if (s.join_answer_suggestion) {
+      navigator.clipboard.writeText(s.join_answer_suggestion).catch(() => {});
+      setCopiedKey(`join_${idx}`);
+      setTimeout(() => setCopiedKey(null), 2500);
+    }
+    await handleSaveScouted(s, idx, 'requested');
   };
 
   const handleMarkShared = async (postId: string) => {
@@ -1198,24 +1222,38 @@ export default function CommunityGrowthStudioPanel({
                       )}
                     </div>
 
-                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-neutral-100">
-                      <a
-                        href={s.facebook_search_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-blue-200 bg-blue-50 text-blue-800 text-xs font-bold hover:bg-blue-100"
-                      >
-                        <ExternalLink size={12} /> Search on Facebook
-                      </a>
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-neutral-100 flex-wrap">
                       <button
                         type="button"
                         disabled={savingScoutIdx === idx}
-                        onClick={() => handleSaveScouted(s, idx)}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#0F2421] hover:bg-black text-white text-xs font-bold disabled:opacity-50"
+                        onClick={() => handleOpenAndRequestJoin(s, idx)}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors disabled:opacity-50 ${
+                          requestedScoutIdxs[idx]
+                            ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                            : 'bg-[#0F2421] hover:bg-black text-white'
+                        }`}
                       >
-                        {savingScoutIdx === idx ? <Loader2 size={12} className="animate-spin" /> : <Plus size={12} />}
-                        Save to Directory
+                        {savingScoutIdx === idx ? (
+                          <Loader2 size={12} className="animate-spin" />
+                        ) : requestedScoutIdxs[idx] ? (
+                          <CheckCircle2 size={12} />
+                        ) : (
+                          <ExternalLink size={12} className="text-[#E8C868]" />
+                        )}
+                        {requestedScoutIdxs[idx]
+                          ? 'Requested & Copied ✓'
+                          : 'Open FB, Copy Answer & Mark Requested'}
                       </button>
+                      {!requestedScoutIdxs[idx] && (
+                        <button
+                          type="button"
+                          disabled={savingScoutIdx === idx}
+                          onClick={() => handleSaveScouted(s, idx, 'discovered')}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-white hover:bg-neutral-50 text-neutral-700 text-xs font-semibold disabled:opacity-50"
+                        >
+                          <Plus size={12} /> Save Only
+                        </button>
+                      )}
                     </div>
                   </div>
                 );
