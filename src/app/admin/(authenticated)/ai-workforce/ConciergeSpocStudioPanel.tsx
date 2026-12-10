@@ -66,6 +66,31 @@ const STATUS_TABS: Array<{ key: SpocDraftStatus | 'all'; label: string }> = [
   { key: 'all', label: 'All' },
 ];
 
+function formatReceivedDateTime(iso?: string | null): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function formatFullReceivedDateTime(iso?: string | null): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleString('en-US', {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
 export default function ConciergeSpocStudioPanel({
   agent,
   onNotifySuccess,
@@ -441,7 +466,7 @@ export default function ConciergeSpocStudioPanel({
             )}
           </div>
           <p className="text-xs text-neutral-600">
-            Scans Cloudflare-routed <span className="font-mono">@nilathra.com</span> emails in Gmail, matches each email to the live tour &amp; procurement state, and drafts replies with a strict Tourist vs. Supplier confidentiality firewall.
+            Scans unreplied emails sent directly to <span className="font-mono">@nilathra.com</span> (ignoring CC-only and already-replied threads), matches each to the live tour &amp; procurement state, and drafts replies with a strict Tourist vs. Supplier confidentiality firewall.
           </p>
         </div>
 
@@ -566,8 +591,12 @@ export default function ConciergeSpocStudioPanel({
                           {d.urgency}
                         </span>
                       )}
-                      <span className="text-[10px] text-neutral-400 font-mono">
-                        {new Date(d.received_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                      <span
+                        title={formatFullReceivedDateTime(d.received_at)}
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-neutral-100 text-neutral-700 text-[10px] font-semibold font-mono shrink-0"
+                      >
+                        <Clock size={10} className="text-neutral-500" />
+                        {formatReceivedDateTime(d.received_at)}
                       </span>
                     </div>
                   </div>
@@ -923,7 +952,7 @@ export default function ConciergeSpocStudioPanel({
                   onClick={() => setShowIncomingBody((v) => !v)}
                   className="w-full px-4 py-3 bg-neutral-50 border-b border-neutral-100 flex items-center justify-between text-left"
                 >
-                  <div className="flex items-center gap-2 text-xs font-bold text-neutral-800">
+                  <div className="flex items-center gap-2 text-xs font-bold text-neutral-800 flex-wrap">
                     {selectedDraft.channel === 'whatsapp' ? (
                       <MessageCircle size={14} className="text-green-600" />
                     ) : (
@@ -932,6 +961,10 @@ export default function ConciergeSpocStudioPanel({
                     <span>
                       Incoming {selectedDraft.channel === 'whatsapp' ? 'WhatsApp Message' : 'Email'} from{' '}
                       {selectedDraft.sender_name || selectedDraft.sender_phone || selectedDraft.sender_email}
+                    </span>
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white border border-neutral-200 text-[10px] font-semibold font-mono text-neutral-700">
+                      <Clock size={10} className="text-amber-600" />
+                      {formatFullReceivedDateTime(selectedDraft.received_at)}
                     </span>
                   </div>
                   <span className="text-[10px] font-bold text-emerald-800">
@@ -944,12 +977,13 @@ export default function ConciergeSpocStudioPanel({
                       {selectedDraft.channel === 'whatsapp' ? (
                         <>
                           <div><strong>WhatsApp Number:</strong> <span className="font-mono text-neutral-800">{selectedDraft.sender_phone || selectedDraft.sender_email}</span></div>
-                          <div><strong>Received:</strong> {new Date(selectedDraft.received_at).toLocaleString()}</div>
+                          <div><strong>Received:</strong> <span className="font-mono text-neutral-800 font-semibold">{formatFullReceivedDateTime(selectedDraft.received_at)}</span></div>
                         </>
                       ) : (
                         <>
                           <div><strong>From:</strong> {selectedDraft.sender_name ? `${selectedDraft.sender_name} <${selectedDraft.sender_email}>` : selectedDraft.sender_email}</div>
                           <div><strong>Received To:</strong> <span className="font-mono text-neutral-700">{selectedDraft.recipient_alias}</span></div>
+                          <div><strong>Received At:</strong> <span className="font-mono text-neutral-800 font-semibold">{formatFullReceivedDateTime(selectedDraft.received_at)}</span></div>
                           {selectedDraft.cc_header && (
                             <div className="sm:col-span-2"><strong>Original CC:</strong> <span className="font-mono text-neutral-700 break-all">{selectedDraft.cc_header}</span></div>
                           )}

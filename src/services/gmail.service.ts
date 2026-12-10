@@ -223,8 +223,9 @@ export class GmailService {
     }
 
     /**
-     * Fetch recent inbound emails routed to @nilathra.com (via Cloudflare -> Gmail)
-     * excluding our own sent replies, drafts, spam, and trash.
+     * Fetch recent inbound emails addressed directly TO @nilathra.com (via Cloudflare -> Gmail),
+     * ignoring CC-only emails, our own sent messages, drafts, spam, trash, and threads
+     * where we have already sent a reply after the inbound message.
      */
     async getRecentInboundForSpoc(maxResults = 15, unreadOnly = false): Promise<GmailMessage[]> {
         if (!process.env.GOOGLE_REFRESH_TOKEN) {
@@ -237,15 +238,17 @@ export class GmailService {
             '-in:chats',
             '-in:trash',
             '-in:spam',
-            '(to:@nilathra.com OR cc:@nilathra.com OR deliveredto:@nilathra.com)',
+            'to:@nilathra.com',
         ];
         if (unreadOnly) {
             queryParts.push('is:unread');
         }
 
+        // Fetch a wider candidate window so filtering out CC-only / already-replied threads still returns enough items
+        const fetchLimit = Math.min(Math.max(maxResults * 3, 25), 50);
         const response = await this.gmail.users.messages.list({
             userId: 'me',
-            maxResults,
+            maxResults: fetchLimit,
             q: queryParts.join(' '),
         });
 
@@ -256,16 +259,80 @@ export class GmailService {
             messages.map((m) => this.getMessageDetails(m.id!))
         );
 
-        return detailed
+        const directInbound = detailed
             .filter((msg): msg is GmailMessage => msg !== null)
             .filter((msg) => {
                 // Skip messages authored by our own domain or mailer-daemon bounces
                 const fromLower = (msg.from || '').toLowerCase();
                 if (fromLower.includes('@nilathra.com')) return false;
                 if (fromLower.includes('mailer-daemon@') || fromLower.includes('postmaster@')) return false;
+
+                // Strictly require @nilathra.com in the To: header (ignore CC-only emails)
+                const toLower = (msg.to || '').toLowerCase();
+                if (!toLower.includes('@nilathra.com')) return false;
+
                 return true;
             })
             .sort((a, b) => Number(b.internalDate) - Number(a.internalDate));
+
+        // Keep only the latest inbound message per thread
+        const latestByThread = new Map<string, GmailMessage>();
+        for (const msg of directInbound) {
+            if (!latestByThread.has(msg.threadId)) {
+                latestByThread.set(msg.threadId, msg);
+            }
+        }
+
+        // Exclude threads where we have already replied after this inbound email
+        const candidates = Array.from(latestByThread.values());
+        const repliedChecks = await Promise.all(
+            candidates.map(async (msg) => {
+                const alreadyReplied = await this.hasOurReplyAfterMessage(msg.threadId, Number(msg.internalDate || 0));
+                return { msg, alreadyReplied };
+            })
+        );
+
+        return repliedChecks
+            .filter((item) => !item.alreadyReplied)
+            .map((item) => item.msg)
+            .slice(0, maxResults);
+    }
+
+    /**
+     * Checks whether any message in the Gmail thread sent AFTER `inboundInternalDate`
+     * was authored by us (SENT label, @nilathra.com, or the connected mailbox).
+     */
+    private async hasOurReplyAfterMessage(threadId: string, inboundInternalDate: number): Promise<boolean> {
+        try {
+            if (!threadId) return false;
+            const res = await this.gmail.users.threads.get({
+                userId: 'me',
+                id: threadId,
+                format: 'metadata',
+                metadataHeaders: ['From'],
+            });
+            const msgs = res.data.messages || [];
+            for (const m of msgs) {
+                const ts = Number(m.internalDate || 0);
+                if (ts <= inboundInternalDate) continue;
+                const labels = m.labelIds || [];
+                if (labels.includes('DRAFT') || labels.includes('TRASH') || labels.includes('SPAM')) continue;
+
+                const fromHeader = (m.payload?.headers?.find((h) => h.name?.toLowerCase() === 'from')?.value || '').toLowerCase();
+                const isFromUs =
+                    labels.includes('SENT') ||
+                    fromHeader.includes('@nilathra.com') ||
+                    fromHeader.includes('champikanirosh@gmail.com');
+
+                if (isFromUs) {
+                    return true;
+                }
+            }
+            return false;
+        } catch (err) {
+            console.warn(`Could not check thread reply status for ${threadId}:`, err);
+            return false;
+        }
     }
 
     /**
