@@ -1,0 +1,118 @@
+'use server';
+
+import { revalidatePath } from 'next/cache';
+import { CommunityGrowthService } from '@/services/community-growth.service';
+import { BlogService } from '@/services/blog.service';
+import { FacebookPageService } from '@/services/facebook-page.service';
+import {
+  CommunityJoinStatus,
+  CommunityMarketRegion,
+  CommunityPlatformType,
+  GenerateSharePackInputDTO,
+  SaveSocialCommunityTargetDTO,
+} from '@/dtos/community-growth.dto';
+
+export async function getCommunityWorkspaceAction() {
+  try {
+    const [targets, posts, blogs] = await Promise.all([
+      CommunityGrowthService.listTargets(),
+      CommunityGrowthService.listPosts(50),
+      BlogService.listAdminBlogPosts().catch(() => []),
+    ]);
+    return { success: true, targets, posts, blogs };
+  } catch (e: any) {
+    return {
+      success: false,
+      error: e?.message || 'Failed to load Community Growth workspace.',
+      targets: [],
+      posts: [],
+      blogs: [],
+    };
+  }
+}
+
+export async function listFacebookPostsForCommunityAction() {
+  try {
+    const posts = await FacebookPageService.listRecentPagePosts(15);
+    return { success: true, posts };
+  } catch (e: any) {
+    return { success: false, error: e?.message || 'Failed to fetch Facebook Page posts.', posts: [] };
+  }
+}
+
+export async function saveCommunityTargetAction(dto: SaveSocialCommunityTargetDTO) {
+  try {
+    const target = await CommunityGrowthService.saveTarget(dto);
+    revalidatePath('/admin/ai-workforce');
+    return { success: true, target };
+  } catch (e: any) {
+    return { success: false, error: e?.message || 'Failed to save community target.' };
+  }
+}
+
+export async function updateCommunityJoinStatusAction(id: string, joinStatus: CommunityJoinStatus) {
+  try {
+    const target = await CommunityGrowthService.updateTargetJoinStatus(id, joinStatus);
+    return { success: true, target };
+  } catch (e: any) {
+    return { success: false, error: e?.message || 'Failed to update status.' };
+  }
+}
+
+export async function deleteCommunityTargetAction(id: string) {
+  try {
+    await CommunityGrowthService.deleteTarget(id);
+    return { success: true };
+  } catch (e: any) {
+    return { success: false, error: e?.message || 'Failed to delete community target.' };
+  }
+}
+
+export async function scoutNewCommunitiesAction(params: {
+  marketFocus: string;
+  region: CommunityMarketRegion | 'both';
+  platformType: CommunityPlatformType | 'both';
+}) {
+  try {
+    const suggestions = await CommunityGrowthService.scoutNewCommunities(params);
+    return { success: true, suggestions };
+  } catch (e: any) {
+    return { success: false, error: e?.message || 'Failed to scout communities.', suggestions: [] };
+  }
+}
+
+export async function generateCommunitySharePackAction(input: GenerateSharePackInputDTO) {
+  try {
+    const posts = await CommunityGrowthService.generateSharePack(input);
+    return { success: true, posts };
+  } catch (e: any) {
+    return { success: false, error: e?.message || 'Failed to generate Share Pack.', posts: [] };
+  }
+}
+
+export async function markCommunityPostSharedAction(postId: string) {
+  try {
+    await CommunityGrowthService.markPostShared(postId);
+    return { success: true };
+  } catch (e: any) {
+    return { success: false, error: e?.message || 'Failed to mark post as shared.' };
+  }
+}
+
+export async function recordCommunityPostLeadAction(postId: string) {
+  try {
+    await CommunityGrowthService.recordLeadOnPost(postId);
+    return { success: true };
+  } catch (e: any) {
+    return { success: false, error: e?.message || 'Failed to record lead.' };
+  }
+}
+
+export async function deleteCommunityPostAction(postId: string) {
+  try {
+    await CommunityGrowthService.deletePost(postId);
+    return { success: true };
+  } catch (e: any) {
+    return { success: false, error: e?.message || 'Failed to delete post.' };
+  }
+}

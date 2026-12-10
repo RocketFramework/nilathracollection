@@ -6,6 +6,7 @@ import remarkGfm from 'remark-gfm';
 import rehypeRaw from 'rehype-raw';
 import LinkedInStudioPanel from './LinkedInStudioPanel';
 import ConciergeSpocStudioPanel from './ConciergeSpocStudioPanel';
+import CommunityGrowthStudioPanel from './CommunityGrowthStudioPanel';
 import FacebookPostPickerModal from './FacebookPostPickerModal';
 import {
   Bot,
@@ -189,6 +190,11 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
   const isConciergeSpocAgent = Boolean(
     selectedAgent &&
       (selectedAgent.slug === 'concierge-spoc' || selectedAgent.allowed_tools.includes('draft_spoc_reply'))
+  );
+
+  const isCommunityGrowthAgent = Boolean(
+    selectedAgent &&
+      (selectedAgent.slug === 'community-growth' || selectedAgent.allowed_tools.includes('generate_group_share_pack'))
   );
 
   const notifySuccess = (msg: string) => {
@@ -684,7 +690,7 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
                 <div className="flex gap-1 overflow-x-auto text-xs font-semibold">
                   {(
                     [
-                      { id: 'studio', label: isBlogWriter ? 'Draft Studio' : isLinkedInAgent ? 'LinkedIn Studio' : isConciergeSpocAgent ? 'Concierge SPOC Inbox' : 'Task Workspace', icon: Sparkles },
+                      { id: 'studio', label: isBlogWriter ? 'Draft Studio' : isLinkedInAgent ? 'LinkedIn Studio' : isConciergeSpocAgent ? 'Concierge SPOC Inbox' : isCommunityGrowthAgent ? 'Community Growth Studio' : 'Task Workspace', icon: Sparkles },
                       { id: 'history', label: `Run History (${runs.length})`, icon: History },
                       { id: 'knowledge', label: `Knowledge Base (${knowledge.length})`, icon: BookOpen },
                       { id: 'authority', label: 'Role, Authority & Budget', icon: Shield },
@@ -1205,6 +1211,12 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
                       onNotifySuccess={notifySuccess}
                       onNotifyError={(msg) => setErrorBanner(msg)}
                     />
+                  ) : isCommunityGrowthAgent ? (
+                    <CommunityGrowthStudioPanel
+                      agent={selectedAgent}
+                      onNotifySuccess={notifySuccess}
+                      onNotifyError={(msg) => setErrorBanner(msg)}
+                    />
                   ) : (
                     /* Generic Virtual Employee Task Runner */
                     <div className="space-y-5">
@@ -1592,6 +1604,7 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
                       {AI_AGENT_AVAILABLE_TOOLS.filter((tool) => {
                         if (isConciergeSpocAgent) return tool.group === 'spoc' || tool.group === 'shared';
                         if (isLinkedInAgent) return tool.group === 'linkedin' || tool.group === 'shared';
+                        if (isCommunityGrowthAgent) return tool.group === 'community' || tool.group === 'shared';
                         if (isBlogWriter) return tool.group === 'editorial' || tool.group === 'shared';
                         return true;
                       }).map((tool) => {

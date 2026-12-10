@@ -68,6 +68,10 @@ export const AI_AGENT_AVAILABLE_TOOLS = [
   { id: 'draft_spoc_reply', label: 'Draft Concierge SPOC Replies (Email & WhatsApp)', group: 'spoc' },
   { id: 'send_spoc_reply', label: 'Send Approved Email Replies via Gmail Send-As', group: 'spoc' },
   { id: 'send_whatsapp_reply', label: 'Send Approved WhatsApp Replies via Meta Cloud API', group: 'spoc' },
+  { id: 'scout_communities', label: 'Scout Local & International Facebook Groups & Pages', group: 'community' },
+  { id: 'generate_group_share_pack', label: 'Generate Persona-Tailored Group Share Packs & UTM Funnels', group: 'community' },
+  { id: 'read_published_blogs', label: 'Read Published Nilathra Blog Articles', group: 'community' },
+  { id: 'read_facebook_posts', label: 'Read Nilathra Facebook Page Posts', group: 'community' },
 ] as const;
 
 export type SpocChannel = 'email' | 'whatsapp';
