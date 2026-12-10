@@ -8,6 +8,7 @@ import {
   CommunityJoinStatus,
   CommunityMarketRegion,
   CommunityPlatformType,
+  CommunityPostStatus,
   GenerateSharePackInputDTO,
   SaveSocialCommunityTargetDTO,
 } from '@/dtos/community-growth.dto';
@@ -96,6 +97,15 @@ export async function markCommunityPostSharedAction(postId: string) {
     return { success: true };
   } catch (e: any) {
     return { success: false, error: e?.message || 'Failed to mark post as shared.' };
+  }
+}
+
+export async function updateCommunityPostStatusAction(postId: string, status: CommunityPostStatus) {
+  try {
+    await CommunityGrowthService.updatePostStatus(postId, status);
+    return { success: true };
+  } catch (e: any) {
+    return { success: false, error: e?.message || 'Failed to update post status.' };
   }
 }
 

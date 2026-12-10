@@ -10,6 +10,7 @@ import {
   CommunityLinkRule,
   CommunityMarketRegion,
   CommunityPlatformType,
+  CommunityPostStatus,
   GenerateSharePackInputDTO,
   SaveSocialCommunityTargetDTO,
   ScoutedCommunitySuggestionDTO,
@@ -562,6 +563,25 @@ Generate the tailored, non-duplicate Share Pack JSON now.`;
         })
         .eq('id', post.target_id);
     }
+  }
+
+  static async updatePostStatus(postId: string, status: CommunityPostStatus): Promise<void> {
+    if (status === 'shared') {
+      await this.markPostShared(postId);
+      return;
+    }
+    await this.assertAdminAccess();
+    const db = createAdminClient();
+    const nowIso = new Date().toISOString();
+    const { error } = await db
+      .from('social_community_posts')
+      .update({
+        status,
+        ...(status === 'pending_admin' ? { shared_at: nowIso } : {}),
+        updated_at: nowIso,
+      })
+      .eq('id', postId);
+    if (error) throw new Error(error.message);
   }
 
   static async recordLeadOnPost(postId: string): Promise<void> {

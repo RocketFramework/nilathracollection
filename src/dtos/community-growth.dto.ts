@@ -2,7 +2,7 @@ export type CommunityPlatformType = 'fb_group' | 'fb_page';
 export type CommunityMarketRegion = 'local' | 'international';
 export type CommunityLinkRule = 'no_links' | 'links_in_comments' | 'promo_allowed';
 export type CommunityJoinStatus = 'discovered' | 'requested' | 'joined' | 'paused';
-export type CommunityPostStatus = 'draft' | 'shared' | 'skipped';
+export type CommunityPostStatus = 'draft' | 'pending_admin' | 'shared' | 'declined' | 'skipped';
 export type CommunitySourceType = 'blog' | 'facebook' | 'custom';
 
 export interface SocialCommunityTargetDTO {

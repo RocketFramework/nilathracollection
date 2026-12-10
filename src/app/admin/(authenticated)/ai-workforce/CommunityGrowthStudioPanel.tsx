@@ -21,6 +21,7 @@ import {
   BookOpen,
   PenLine,
   MessageSquare,
+  XCircle,
 } from 'lucide-react';
 import { AiAgentDTO } from '@/dtos/ai-workforce.dto';
 import { AdminBlogPostDTO } from '@/dtos/blog.dto';
@@ -29,6 +30,7 @@ import {
   CommunityLinkRule,
   CommunityMarketRegion,
   CommunityPlatformType,
+  CommunityPostStatus,
   CommunitySourceType,
   SaveSocialCommunityTargetDTO,
   ScoutedCommunitySuggestionDTO,
@@ -44,6 +46,7 @@ import {
   scoutNewCommunitiesAction,
   generateCommunitySharePackAction,
   markCommunityPostSharedAction,
+  updateCommunityPostStatusAction,
   recordCommunityPostLeadAction,
   deleteCommunityPostAction,
 } from '@/actions/community-growth.actions';
@@ -106,7 +109,7 @@ export default function CommunityGrowthStudioPanel({
   const [extraAngle, setExtraAngle] = useState('');
   const [selectedTargetIds, setSelectedTargetIds] = useState<string[]>([]);
   const [generatingPack, setGeneratingPack] = useState(false);
-  const [postFilter, setPostFilter] = useState<'draft' | 'shared' | 'all'>('draft');
+  const [postFilter, setPostFilter] = useState<'draft' | 'pending_admin' | 'shared' | 'declined' | 'all'>('draft');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   // Directory CRM state
@@ -205,6 +208,11 @@ export default function CommunityGrowthStudioPanel({
         return true;
       }),
     [targets, regionFilter, statusFilter]
+  );
+
+  const pendingAdminCount = useMemo(
+    () => posts.filter((p) => p.status === 'pending_admin').length,
+    [posts]
   );
 
   const filteredPosts = useMemo(
@@ -421,6 +429,22 @@ export default function CommunityGrowthStudioPanel({
       return;
     }
     onNotifySuccess('Marked as Shared! Group 7-day cooldown updated.');
+    await loadWorkspace();
+  };
+
+  const handleSetPostStatus = async (postId: string, status: CommunityPostStatus) => {
+    const res = await updateCommunityPostStatusAction(postId, status);
+    if (!res.success) {
+      onNotifyError(res.error || 'Failed to update status.');
+      return;
+    }
+    if (status === 'pending_admin') {
+      onNotifySuccess('Moved to Pending Admin — drop your First Comment once Facebook notifies you it is approved.');
+    } else if (status === 'declined') {
+      onNotifySuccess('Marked as Declined. Consider switching this group to No Links or Paused if it repeats.');
+    } else {
+      onNotifySuccess('Post status updated.');
+    }
     await loadWorkspace();
   };
 
@@ -710,17 +734,29 @@ export default function CommunityGrowthStudioPanel({
           <div className="space-y-3">
             <div className="flex items-center justify-between flex-wrap gap-2">
               <h3 className="text-sm font-bold text-[#2B2B2B]">Share Pack Queue</h3>
-              <div className="flex items-center gap-1.5">
-                {(['draft', 'shared', 'all'] as const).map((f) => (
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {([
+                  { key: 'draft', label: 'Ready to Share' },
+                  { key: 'pending_admin', label: `Pending Admin${pendingAdminCount > 0 ? ` (${pendingAdminCount})` : ''}` },
+                  { key: 'shared', label: 'Shared' },
+                  { key: 'declined', label: 'Declined' },
+                  { key: 'all', label: 'All' },
+                ] as const).map((f) => (
                   <button
-                    key={f}
+                    key={f.key}
                     type="button"
-                    onClick={() => setPostFilter(f)}
-                    className={`px-3 py-1 rounded-lg text-xs font-bold capitalize ${
-                      postFilter === f ? 'bg-[#0F2421] text-white' : 'bg-neutral-100 text-neutral-600'
+                    onClick={() => setPostFilter(f.key)}
+                    className={`px-3 py-1 rounded-lg text-xs font-bold transition-colors ${
+                      postFilter === f.key
+                        ? f.key === 'pending_admin'
+                          ? 'bg-amber-600 text-white'
+                          : f.key === 'declined'
+                            ? 'bg-rose-600 text-white'
+                            : 'bg-[#0F2421] text-white'
+                        : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200'
                     }`}
                   >
-                    {f === 'draft' ? 'Ready to Share' : f}
+                    {f.label}
                   </button>
                 ))}
               </div>
@@ -751,6 +787,16 @@ export default function CommunityGrowthStudioPanel({
                                 <CheckCircle2 size={11} /> Shared
                               </span>
                             )}
+                            {p.status === 'pending_admin' && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">
+                                <Clock size={11} /> Pending Admin Approval
+                              </span>
+                            )}
+                            {p.status === 'declined' && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[10px] font-bold">
+                                <XCircle size={11} /> Declined by Admin
+                              </span>
+                            )}
                           </div>
                           <div className="text-[11px] text-neutral-500">
                             Source: <strong>{p.source_title}</strong> · Leads: <strong>{p.leads_count}</strong>
@@ -774,7 +820,25 @@ export default function CommunityGrowthStudioPanel({
                               onClick={() => handleMarkShared(p.id)}
                               className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold"
                             >
-                              <CheckCircle2 size={12} /> Mark Shared
+                              <CheckCircle2 size={12} /> {p.status === 'pending_admin' ? 'Approved & Shared' : 'Mark Shared'}
+                            </button>
+                          )}
+                          {p.status === 'draft' && (
+                            <button
+                              type="button"
+                              onClick={() => handleSetPostStatus(p.id, 'pending_admin')}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 text-xs font-bold hover:bg-amber-100"
+                            >
+                              <Clock size={12} /> Pending Admin
+                            </button>
+                          )}
+                          {(p.status === 'draft' || p.status === 'pending_admin') && (
+                            <button
+                              type="button"
+                              onClick={() => handleSetPostStatus(p.id, 'declined')}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 text-xs font-bold hover:bg-rose-100"
+                            >
+                              <XCircle size={12} /> Declined
                             </button>
                           )}
                           <button

@@ -122,7 +122,7 @@ CREATE TABLE IF NOT EXISTS public.social_community_posts (
     first_comment_text TEXT DEFAULT '',
     utm_url TEXT DEFAULT '',
     call_to_action_type TEXT DEFAULT 'comment_trigger',
-    status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'shared', 'skipped')),
+    status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'pending_admin', 'shared', 'declined', 'skipped')),
     shared_at TIMESTAMPTZ,
     leads_count INTEGER NOT NULL DEFAULT 0,
     notes TEXT DEFAULT '',
