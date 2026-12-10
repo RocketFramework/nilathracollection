@@ -2,6 +2,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { CommunityGrowthService } from '@/services/community-growth.service';
+import { YouTubeOutreachService } from '@/services/youtube-outreach.service';
 import { BlogService } from '@/services/blog.service';
 import { FacebookPageService } from '@/services/facebook-page.service';
 import {
@@ -11,6 +12,7 @@ import {
   CommunityPostStatus,
   GenerateSharePackInputDTO,
   SaveSocialCommunityTargetDTO,
+  YouTubeSearchVideoDTO,
 } from '@/dtos/community-growth.dto';
 
 export async function getCommunityWorkspaceAction() {
@@ -124,5 +126,80 @@ export async function deleteCommunityPostAction(postId: string) {
     return { success: true };
   } catch (e: any) {
     return { success: false, error: e?.message || 'Failed to delete post.' };
+  }
+}
+
+export async function getYouTubeOutreachWorkspaceAction() {
+  try {
+    const [comments, config] = await Promise.all([
+      YouTubeOutreachService.listComments(50),
+      Promise.resolve(YouTubeOutreachService.getConfigStatus()),
+    ]);
+    return { success: true, comments, config };
+  } catch (e: any) {
+    return {
+      success: false,
+      error: e?.message || 'Failed to load YouTube outreach queue.',
+      comments: [],
+      config: { canSearch: false, canPost: false },
+    };
+  }
+}
+
+export async function searchYouTubeVideosAction(params: {
+  query: string;
+  publishedWithinDays?: number;
+  maxResults?: number;
+}) {
+  try {
+    const videos = await YouTubeOutreachService.searchVideos(params);
+    return { success: true, videos };
+  } catch (e: any) {
+    return { success: false, error: e?.message || 'YouTube search failed.', videos: [] };
+  }
+}
+
+export async function draftYouTubeCommentAction(video: YouTubeSearchVideoDTO) {
+  try {
+    const comment = await YouTubeOutreachService.draftCommentForVideo(video);
+    return { success: true, comment };
+  } catch (e: any) {
+    return { success: false, error: e?.message || 'Failed to draft YouTube comment.' };
+  }
+}
+
+export async function dismissYouTubeVideoAction(video: YouTubeSearchVideoDTO) {
+  try {
+    await YouTubeOutreachService.dismissVideo(video);
+    return { success: true };
+  } catch (e: any) {
+    return { success: false, error: e?.message || 'Failed to dismiss video.' };
+  }
+}
+
+export async function saveYouTubeDraftCommentAction(id: string, draftComment: string) {
+  try {
+    const comment = await YouTubeOutreachService.updateDraftComment(id, draftComment);
+    return { success: true, comment };
+  } catch (e: any) {
+    return { success: false, error: e?.message || 'Failed to save comment draft.' };
+  }
+}
+
+export async function dismissYouTubeCommentAction(id: string) {
+  try {
+    await YouTubeOutreachService.dismissComment(id);
+    return { success: true };
+  } catch (e: any) {
+    return { success: false, error: e?.message || 'Failed to dismiss comment.' };
+  }
+}
+
+export async function approveAndPostYouTubeCommentAction(id: string, editedComment?: string) {
+  try {
+    const comment = await YouTubeOutreachService.approveAndPostComment(id, editedComment);
+    return { success: true, comment };
+  } catch (e: any) {
+    return { success: false, error: e?.message || 'Failed to post YouTube comment.' };
   }
 }

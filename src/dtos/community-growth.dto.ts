@@ -90,3 +90,40 @@ export interface GenerateSharePackInputDTO {
   targetIds: string[];
   extraAngle?: string;
 }
+
+export type YouTubeOutreachStatus = 'draft' | 'posted' | 'dismissed' | 'failed';
+
+export interface YouTubeSearchVideoDTO {
+  video_id: string;
+  video_url: string;
+  video_title: string;
+  channel_title: string;
+  channel_id: string;
+  thumbnail_url: string;
+  video_description: string;
+  published_at: string | null;
+  view_count: number;
+  search_query: string;
+}
+
+export interface YouTubeOutreachCommentDTO {
+  id: string;
+  video_id: string;
+  video_url: string;
+  video_title: string;
+  channel_title: string;
+  channel_id: string;
+  thumbnail_url: string;
+  video_description: string;
+  published_at: string | null;
+  view_count: number;
+  search_query: string;
+  draft_comment: string;
+  status: YouTubeOutreachStatus;
+  posted_comment_id: string | null;
+  posted_at: string | null;
+  error_message: string | null;
+  created_at: string;
+  updated_at: string;
+}
+

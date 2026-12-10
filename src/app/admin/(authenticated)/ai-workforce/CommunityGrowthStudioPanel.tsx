@@ -22,7 +22,9 @@ import {
   PenLine,
   MessageSquare,
   XCircle,
+  Youtube,
 } from 'lucide-react';
+import YouTubeOutreachTab from './YouTubeOutreachTab';
 import { AiAgentDTO } from '@/dtos/ai-workforce.dto';
 import { AdminBlogPostDTO } from '@/dtos/blog.dto';
 import {
@@ -92,7 +94,7 @@ export default function CommunityGrowthStudioPanel({
   onNotifySuccess,
   onNotifyError,
 }: Props) {
-  const [subTab, setSubTab] = useState<'pack' | 'directory' | 'scout'>('pack');
+  const [subTab, setSubTab] = useState<'pack' | 'directory' | 'scout' | 'youtube'>('pack');
   const [loading, setLoading] = useState(true);
   const [targets, setTargets] = useState<SocialCommunityTargetDTO[]>([]);
   const [posts, setPosts] = useState<SocialCommunityPostDTO[]>([]);
@@ -541,6 +543,7 @@ export default function CommunityGrowthStudioPanel({
           { id: 'pack', label: 'Share Pack & Daily Queue', icon: Sparkles },
           { id: 'directory', label: `Groups & Pages CRM (${activeTargetsCount})`, icon: Users },
           { id: 'scout', label: 'Scout New Groups & Pages', icon: Compass },
+          { id: 'youtube', label: 'YouTube Scout & Comments', icon: Youtube },
         ] as const).map((tab) => {
           const Icon = tab.icon;
           return (
@@ -1382,6 +1385,14 @@ export default function CommunityGrowthStudioPanel({
             </div>
           )}
         </div>
+      )}
+
+      {/* TAB 4: YOUTUBE SCOUT & AUTO-COMMENT */}
+      {subTab === 'youtube' && (
+        <YouTubeOutreachTab
+          onNotifySuccess={onNotifySuccess}
+          onNotifyError={onNotifyError}
+        />
       )}
     </div>
   );
