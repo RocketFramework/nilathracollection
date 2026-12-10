@@ -95,7 +95,7 @@ CREATE TABLE IF NOT EXISTS public.social_community_targets (
     country_or_hub TEXT DEFAULT '',
     audience_persona TEXT NOT NULL DEFAULT 'Luxury Travel Enthusiasts',
     link_rule TEXT NOT NULL DEFAULT 'links_in_comments' CHECK (link_rule IN ('no_links', 'links_in_comments', 'promo_allowed')),
-    join_status TEXT NOT NULL DEFAULT 'joined' CHECK (join_status IN ('discovered', 'requested', 'joined', 'paused')),
+    join_status TEXT NOT NULL DEFAULT 'joined' CHECK (join_status IN ('discovered', 'requested', 'joined', 'paused', 'dismissed')),
     member_count_est TEXT DEFAULT '',
     discovery_reason TEXT DEFAULT '',
     join_answer_suggestion TEXT DEFAULT '',

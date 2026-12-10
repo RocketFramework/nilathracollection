@@ -325,7 +325,18 @@ export class CommunityGrowthService {
       this.listTargets().catch(() => []),
     ]);
 
-    const existingNames = existingTargets.map((t) => `- ${t.name} (${t.country_or_hub || t.market_region})`).join('\n');
+    const existingNames = existingTargets
+      .map((t) => `- ${t.name} [${t.join_status}] (${t.country_or_hub || t.market_region})`)
+      .join('\n');
+
+    const normalizeKey = (s: string) =>
+      String(s || '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim();
+
+    const blockedNameKeys = new Set(existingTargets.map((t) => normalizeKey(t.name)).filter(Boolean));
+    const blockedUrls = new Set(existingTargets.map((t) => String(t.url || '').trim().toLowerCase()).filter(Boolean));
 
     const systemPrompt = `${personaPrompt}
 
@@ -350,31 +361,43 @@ Return a single valid JSON object:
   ]
 }`;
 
-    const userPrompt = `Scout 6 high-potential Facebook communities for Nilathra Collection.
+    const userPrompt = `Scout 8 brand-new, high-potential Facebook communities for Nilathra Collection.
 Target Market / Theme: ${params.marketFocus || 'Luxury Sri Lanka Travel, UHNW Families & Honeymoons'}
 Region Preference: ${params.region === 'both' ? 'Mix of International (Dubai/UK/Europe/India/Singapore) and Local (Sri Lanka / Diaspora)' : params.region}
-Platform Preference: ${params.platformType === 'both' ? 'Mostly Facebook Groups (4-5) + 1-2 complementary Facebook Pages' : params.platformType}
+Platform Preference: ${params.platformType === 'both' ? 'Mostly Facebook Groups (6) + 2 complementary Facebook Pages' : params.platformType}
 
-Already in our directory (DO NOT repeat these):
+EXCLUSION LIST — Already in our directory OR previously marked Not Useful/Dismissed (NEVER repeat or suggest close variations of any of these):
 ${existingNames || 'None yet.'}
 
-Return 6 diverse, high-converting community recommendations as valid JSON.`;
+Return 8 fresh, diverse, high-converting community recommendations as valid JSON.`;
 
     const raw = await this.callLlm({ provider, modelName, systemPrompt, userPrompt });
     const parsed = extractJsonObject(raw);
     const list = Array.isArray(parsed.suggestions) ? parsed.suggestions : [];
 
-    return list.map((s: any): ScoutedCommunitySuggestionDTO => {
+    const seenInBatch = new Set<string>();
+    const results: ScoutedCommunitySuggestionDTO[] = [];
+
+    for (const s of list) {
       const pType: CommunityPlatformType = s.platform_type === 'fb_page' ? 'fb_page' : 'fb_group';
       const query = String(s.search_query || s.name || 'Luxury Travel Sri Lanka').trim();
+      const name = String(s.name || query).trim();
+      const nameKey = normalizeKey(name);
       const searchBase =
         pType === 'fb_page'
           ? 'https://www.facebook.com/search/pages/?q='
           : 'https://www.facebook.com/search/groups/?q=';
-      return {
-        name: String(s.name || query).trim(),
+      const searchUrl = `${searchBase}${encodeURIComponent(query)}`;
+
+      // Hard code-level dedup against existing, dismissed, and duplicate batch items
+      if (!nameKey || seenInBatch.has(nameKey)) continue;
+      if (blockedNameKeys.has(nameKey) || blockedUrls.has(searchUrl.toLowerCase())) continue;
+      seenInBatch.add(nameKey);
+
+      results.push({
+        name,
         search_query: query,
-        facebook_search_url: `${searchBase}${encodeURIComponent(query)}`,
+        facebook_search_url: searchUrl,
         platform_type: pType,
         market_region: s.market_region === 'local' ? 'local' : 'international',
         country_or_hub: String(s.country_or_hub || '').trim(),
@@ -385,8 +408,11 @@ Return 6 diverse, high-converting community recommendations as valid JSON.`;
         why_it_fits_nilathra: String(s.why_it_fits_nilathra || '').trim(),
         join_answer_suggestion: String(s.join_answer_suggestion || '').trim(),
         content_angle_tip: String(s.content_angle_tip || '').trim(),
-      };
-    });
+      });
+      if (results.length >= 6) break;
+    }
+
+    return results;
   }
 
   /**

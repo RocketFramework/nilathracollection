@@ -68,6 +68,7 @@ const JOIN_STATUS_LABELS: Record<CommunityJoinStatus, string> = {
   requested: 'Join Requested',
   joined: 'Joined & Active',
   paused: 'Paused',
+  dismissed: 'Dismissed (Not Useful)',
 };
 
 const SCOUT_PRESETS = [
@@ -138,28 +139,30 @@ export default function CommunityGrowthStudioPanel({
   const [scoutResults, setScoutResults] = useState<ScoutedCommunitySuggestionDTO[]>([]);
   const [savingScoutIdx, setSavingScoutIdx] = useState<number | null>(null);
   const [requestedScoutIdxs, setRequestedScoutIdxs] = useState<Record<number, boolean>>({});
+  const [scoutCustomUrls, setScoutCustomUrls] = useState<Record<number, string>>({});
 
-  const loadWorkspace = useCallback(async () => {
-    setLoading(true);
+  const onNotifyErrorRef = React.useRef(onNotifyError);
+  onNotifyErrorRef.current = onNotifyError;
+
+  const loadWorkspace = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const res = await getCommunityWorkspaceAction();
       if (!res.success) {
-        onNotifyError(res.error || 'Failed to load Community Growth workspace.');
+        onNotifyErrorRef.current(res.error || 'Failed to load Community Growth workspace.');
       } else {
         setTargets(res.targets);
         setPosts(res.posts);
         setBlogs(res.blogs);
-        if (res.blogs.length > 0 && !selectedBlogId) {
-          setSelectedBlogId(res.blogs[0].id);
-        }
+        setSelectedBlogId((prev) => prev || res.blogs[0]?.id || '');
       }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
-  }, [onNotifyError, selectedBlogId]);
+  }, []);
 
   useEffect(() => {
-    loadWorkspace();
+    loadWorkspace(false);
   }, [loadWorkspace]);
 
   const loadFacebookPosts = async () => {
@@ -200,20 +203,34 @@ export default function CommunityGrowthStudioPanel({
     [targets]
   );
 
+  const activeTargetsCount = useMemo(
+    () => targets.filter((t) => t.join_status !== 'dismissed').length,
+    [targets]
+  );
+
   const filteredDirectory = useMemo(
     () =>
       targets.filter((t) => {
         if (regionFilter !== 'all' && t.market_region !== regionFilter) return false;
-        if (statusFilter !== 'all' && t.join_status !== statusFilter) return false;
+        if (statusFilter === 'all') {
+          return t.join_status !== 'dismissed';
+        }
+        if (t.join_status !== statusFilter) return false;
         return true;
       }),
     [targets, regionFilter, statusFilter]
   );
 
-  const pendingAdminCount = useMemo(
-    () => posts.filter((p) => p.status === 'pending_admin').length,
-    [posts]
-  );
+  const postStatusCounts = useMemo(() => {
+    const counts = { draft: 0, pending_admin: 0, shared: 0, declined: 0, all: posts.length };
+    for (const p of posts) {
+      if (p.status === 'draft') counts.draft++;
+      else if (p.status === 'pending_admin') counts.pending_admin++;
+      else if (p.status === 'shared') counts.shared++;
+      else if (p.status === 'declined') counts.declined++;
+    }
+    return counts;
+  }, [posts]);
 
   const filteredPosts = useMemo(
     () =>
@@ -367,6 +384,7 @@ export default function CommunityGrowthStudioPanel({
       }
       setScoutResults(res.suggestions);
       setRequestedScoutIdxs({});
+      setScoutCustomUrls({});
       onNotifySuccess(`Maya scouted ${res.suggestions.length} high-potential communities!`);
     } finally {
       setScouting(false);
@@ -380,9 +398,10 @@ export default function CommunityGrowthStudioPanel({
   ) => {
     setSavingScoutIdx(idx);
     try {
+      const resolvedUrl = (scoutCustomUrls[idx] || '').trim() || s.facebook_search_url;
       const res = await saveCommunityTargetAction({
         name: s.name,
-        url: s.facebook_search_url,
+        url: resolvedUrl,
         platform_type: s.platform_type,
         market_region: s.market_region,
         country_or_hub: s.country_or_hub,
@@ -398,7 +417,10 @@ export default function CommunityGrowthStudioPanel({
         return;
       }
       setTargets((prev) => [res.target!, ...prev]);
-      if (joinStatus === 'requested') {
+      if (joinStatus === 'dismissed') {
+        setScoutResults((prev) => prev.filter((_, i) => i !== idx));
+        onNotifySuccess(`Dismissed "${s.name}" — Maya won't suggest it again.`);
+      } else if (joinStatus === 'requested') {
         setRequestedScoutIdxs((prev) => ({ ...prev, [idx]: true }));
         onNotifySuccess(
           `Opened Facebook, copied join answer, and saved "${s.name}" as Join Requested!`
@@ -423,29 +445,40 @@ export default function CommunityGrowthStudioPanel({
   };
 
   const handleMarkShared = async (postId: string) => {
+    const nowIso = new Date().toISOString();
+    // Immediately move card out of Ready to Share / Pending Admin into Shared
+    setPosts((prev) =>
+      prev.map((p) => (p.id === postId ? { ...p, status: 'shared', shared_at: nowIso } : p))
+    );
     const res = await markCommunityPostSharedAction(postId);
     if (!res.success) {
       onNotifyError(res.error || 'Failed to mark shared.');
+      await loadWorkspace(true);
       return;
     }
-    onNotifySuccess('Marked as Shared! Group 7-day cooldown updated.');
-    await loadWorkspace();
+    onNotifySuccess('Moved to Shared! Group 7-day cooldown updated.');
+    await loadWorkspace(true);
   };
 
   const handleSetPostStatus = async (postId: string, status: CommunityPostStatus) => {
+    // Immediately move card to its new status bucket
+    setPosts((prev) =>
+      prev.map((p) => (p.id === postId ? { ...p, status } : p))
+    );
     const res = await updateCommunityPostStatusAction(postId, status);
     if (!res.success) {
       onNotifyError(res.error || 'Failed to update status.');
+      await loadWorkspace(true);
       return;
     }
     if (status === 'pending_admin') {
       onNotifySuccess('Moved to Pending Admin — drop your First Comment once Facebook notifies you it is approved.');
     } else if (status === 'declined') {
-      onNotifySuccess('Marked as Declined. Consider switching this group to No Links or Paused if it repeats.');
+      onNotifySuccess('Moved to Declined. Consider switching this group to No Links or Paused if it repeats.');
     } else {
       onNotifySuccess('Post status updated.');
     }
-    await loadWorkspace();
+    await loadWorkspace(true);
   };
 
   const handleRecordLead = async (postId: string) => {
@@ -455,7 +488,7 @@ export default function CommunityGrowthStudioPanel({
       return;
     }
     onNotifySuccess('+1 Lead recorded for this community!');
-    await loadWorkspace();
+    await loadWorkspace(true);
   };
 
   const handleDeletePost = async (postId: string) => {
@@ -483,7 +516,7 @@ export default function CommunityGrowthStudioPanel({
         <div className="rounded-2xl border border-neutral-200 bg-white p-3.5">
           <div className="text-[10px] font-bold uppercase tracking-wider text-neutral-400">Joined Communities</div>
           <div className="text-2xl font-bold text-[#0F2421] mt-1">{joinedTargets.length}</div>
-          <div className="text-[11px] text-neutral-500">{targets.length} total tracked</div>
+          <div className="text-[11px] text-neutral-500">{activeTargetsCount} active tracked</div>
         </div>
         <div className="rounded-2xl border border-emerald-200 bg-emerald-50/50 p-3.5">
           <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">Ready Today (7d+ Cool)</div>
@@ -506,7 +539,7 @@ export default function CommunityGrowthStudioPanel({
       <div className="flex flex-wrap items-center gap-2 border-b border-neutral-200 pb-3">
         {([
           { id: 'pack', label: 'Share Pack & Daily Queue', icon: Sparkles },
-          { id: 'directory', label: `Groups & Pages CRM (${targets.length})`, icon: Users },
+          { id: 'directory', label: `Groups & Pages CRM (${activeTargetsCount})`, icon: Users },
           { id: 'scout', label: 'Scout New Groups & Pages', icon: Compass },
         ] as const).map((tab) => {
           const Icon = tab.icon;
@@ -736,11 +769,11 @@ export default function CommunityGrowthStudioPanel({
               <h3 className="text-sm font-bold text-[#2B2B2B]">Share Pack Queue</h3>
               <div className="flex items-center gap-1.5 flex-wrap">
                 {([
-                  { key: 'draft', label: 'Ready to Share' },
-                  { key: 'pending_admin', label: `Pending Admin${pendingAdminCount > 0 ? ` (${pendingAdminCount})` : ''}` },
-                  { key: 'shared', label: 'Shared' },
-                  { key: 'declined', label: 'Declined' },
-                  { key: 'all', label: 'All' },
+                  { key: 'draft', label: `Ready to Share (${postStatusCounts.draft})` },
+                  { key: 'pending_admin', label: `Pending Admin (${postStatusCounts.pending_admin})` },
+                  { key: 'shared', label: `Shared (${postStatusCounts.shared})` },
+                  { key: 'declined', label: `Declined (${postStatusCounts.declined})` },
+                  { key: 'all', label: `All (${postStatusCounts.all})` },
                 ] as const).map((f) => (
                   <button
                     key={f.key}
@@ -950,11 +983,12 @@ export default function CommunityGrowthStudioPanel({
                 onChange={(e) => setStatusFilter(e.target.value as any)}
                 className="px-3 py-1.5 rounded-xl border border-neutral-200 text-xs bg-white font-semibold"
               >
-                <option value="all">All Statuses</option>
+                <option value="all">All Active Statuses</option>
                 <option value="joined">Joined &amp; Active</option>
                 <option value="requested">Join Requested</option>
                 <option value="discovered">Discovered</option>
                 <option value="paused">Paused</option>
+                <option value="dismissed">Dismissed (Not Useful)</option>
               </select>
             </div>
 
@@ -1117,6 +1151,7 @@ export default function CommunityGrowthStudioPanel({
                         <option value="requested">Join Requested</option>
                         <option value="joined">Joined &amp; Active</option>
                         <option value="paused">Paused</option>
+                        <option value="dismissed">Dismissed</option>
                       </select>
 
                       <a
@@ -1286,38 +1321,60 @@ export default function CommunityGrowthStudioPanel({
                       )}
                     </div>
 
-                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-neutral-100 flex-wrap">
-                      <button
-                        type="button"
-                        disabled={savingScoutIdx === idx}
-                        onClick={() => handleOpenAndRequestJoin(s, idx)}
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors disabled:opacity-50 ${
-                          requestedScoutIdxs[idx]
-                            ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                            : 'bg-[#0F2421] hover:bg-black text-white'
-                        }`}
-                      >
-                        {savingScoutIdx === idx ? (
-                          <Loader2 size={12} className="animate-spin" />
-                        ) : requestedScoutIdxs[idx] ? (
-                          <CheckCircle2 size={12} />
-                        ) : (
-                          <ExternalLink size={12} className="text-[#E8C868]" />
-                        )}
-                        {requestedScoutIdxs[idx]
-                          ? 'Requested & Copied ✓'
-                          : 'Open FB, Copy Answer & Mark Requested'}
-                      </button>
-                      {!requestedScoutIdxs[idx] && (
+                    <div className="space-y-2 pt-2 border-t border-neutral-100">
+                      <input
+                        type="url"
+                        value={scoutCustomUrls[idx] || ''}
+                        onChange={(e) =>
+                          setScoutCustomUrls((prev) => ({ ...prev, [idx]: e.target.value }))
+                        }
+                        placeholder="Optional: paste exact facebook.com/groups/... URL once found"
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-200 text-[11px] bg-neutral-50 focus:bg-white"
+                      />
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
                         <button
                           type="button"
                           disabled={savingScoutIdx === idx}
-                          onClick={() => handleSaveScouted(s, idx, 'discovered')}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-white hover:bg-neutral-50 text-neutral-700 text-xs font-semibold disabled:opacity-50"
+                          onClick={() => handleOpenAndRequestJoin(s, idx)}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors disabled:opacity-50 ${
+                            requestedScoutIdxs[idx]
+                              ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                              : 'bg-[#0F2421] hover:bg-black text-white'
+                          }`}
                         >
-                          <Plus size={12} /> Save Only
+                          {savingScoutIdx === idx ? (
+                            <Loader2 size={12} className="animate-spin" />
+                          ) : requestedScoutIdxs[idx] ? (
+                            <CheckCircle2 size={12} />
+                          ) : (
+                            <ExternalLink size={12} className="text-[#E8C868]" />
+                          )}
+                          {requestedScoutIdxs[idx]
+                            ? 'Requested & Copied ✓'
+                            : 'Open FB, Copy Answer & Mark Requested'}
                         </button>
-                      )}
+                        {!requestedScoutIdxs[idx] && (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={savingScoutIdx === idx}
+                              onClick={() => handleSaveScouted(s, idx, 'discovered')}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-white hover:bg-neutral-50 text-neutral-700 text-xs font-semibold disabled:opacity-50"
+                            >
+                              <Plus size={12} /> Save
+                            </button>
+                            <button
+                              type="button"
+                              disabled={savingScoutIdx === idx}
+                              onClick={() => handleSaveScouted(s, idx, 'dismissed')}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold disabled:opacity-50"
+                              title="Hide forever — Maya will not suggest this group again"
+                            >
+                              <XCircle size={12} /> Not Useful
+                            </button>
+                          </div>
+                        )}
+                      </div>
                     </div>
                   </div>
                 );
