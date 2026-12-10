@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS public.youtube_outreach_comments (
     view_count BIGINT DEFAULT 0,
     search_query TEXT DEFAULT '',
     draft_comment TEXT DEFAULT '',
-    status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'posted', 'dismissed', 'failed')),
+    status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'queued', 'posted', 'dismissed', 'failed')),
     posted_comment_id TEXT,
     posted_at TIMESTAMPTZ,
     error_message TEXT,

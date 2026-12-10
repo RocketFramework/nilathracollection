@@ -14,6 +14,7 @@ import {
   Calendar,
   AlertCircle,
   Save,
+  Clock,
 } from 'lucide-react';
 import {
   YouTubeOutreachCommentDTO,
@@ -49,9 +50,15 @@ export default function YouTubeOutreachTab({ onNotifySuccess, onNotifyError }: P
     canSearch: false,
     canPost: false,
   });
+  const [quota, setQuota] = useState<{
+    postedLast24h: number;
+    dailyLimit: number;
+    remainingToday: number;
+    cooldownMinutesLeft: number;
+  }>({ postedLast24h: 0, dailyLimit: 8, remainingToday: 8, cooldownMinutesLeft: 0 });
   const [comments, setComments] = useState<YouTubeOutreachCommentDTO[]>([]);
   const [commentEdits, setCommentEdits] = useState<Record<string, string>>({});
-  const [queueFilter, setQueueFilter] = useState<'draft' | 'posted' | 'dismissed' | 'all'>('draft');
+  const [queueFilter, setQueueFilter] = useState<'draft' | 'queued' | 'posted' | 'dismissed' | 'all'>('draft');
 
   // Search state
   const [query, setQuery] = useState(YOUTUBE_PRESETS[0]);
@@ -74,6 +81,7 @@ export default function YouTubeOutreachTab({ onNotifySuccess, onNotifyError }: P
       } else {
         setComments(res.comments);
         setConfig(res.config);
+        if (res.quota) setQuota(res.quota);
         setCommentEdits((prev) => {
           const next = { ...prev };
           for (const c of res.comments) {
@@ -92,9 +100,10 @@ export default function YouTubeOutreachTab({ onNotifySuccess, onNotifyError }: P
   }, [loadQueue]);
 
   const counts = useMemo(() => {
-    const c = { draft: 0, posted: 0, dismissed: 0, all: comments.length };
+    const c = { draft: 0, queued: 0, posted: 0, dismissed: 0, all: comments.length };
     for (const item of comments) {
       if (item.status === 'draft' || item.status === 'failed') c.draft++;
+      else if (item.status === 'queued') c.queued++;
       else if (item.status === 'posted') c.posted++;
       else if (item.status === 'dismissed') c.dismissed++;
     }
@@ -191,7 +200,12 @@ export default function YouTubeOutreachTab({ onNotifySuccess, onNotifyError }: P
         return;
       }
       setComments((prev) => prev.map((c) => (c.id === id ? res.comment! : c)));
-      onNotifySuccess('Comment posted live to YouTube as Nilathra Collection!');
+      if (res.outcome === 'queued') {
+        onNotifySuccess('Approved & queued! The scheduled drip job will automatically post it safely within your 8/day & 5-min rules.');
+      } else {
+        onNotifySuccess('Comment posted live to YouTube as Nilathra Collection!');
+      }
+      await loadQueue(true);
     } finally {
       setPostingId(null);
     }
@@ -245,6 +259,16 @@ export default function YouTubeOutreachTab({ onNotifySuccess, onNotifyError }: P
             <p className="text-xs text-neutral-600 mt-0.5">
               Searches live Sri Lanka travel videos (automatically hiding already-commented &amp; dismissed videos), drafts genuine zero-link insider comments, and posts directly as Nilathra Collection upon your approval.
             </p>
+          </div>
+          <div
+            className={`px-3 py-1.5 rounded-xl border text-xs font-bold shrink-0 ${
+              quota.remainingToday === 0
+                ? 'bg-rose-50 border-rose-200 text-rose-800'
+                : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+            }`}
+          >
+            Safe Daily Limit (24h): {quota.postedLast24h} / {quota.dailyLimit}
+            {quota.cooldownMinutesLeft > 0 ? ` · Wait ${quota.cooldownMinutesLeft}m` : ''}
           </div>
         </div>
 
@@ -388,6 +412,7 @@ export default function YouTubeOutreachTab({ onNotifySuccess, onNotifyError }: P
           <div className="flex items-center gap-1.5 flex-wrap">
             {([
               { key: 'draft', label: `Pending Approval (${counts.draft})` },
+              { key: 'queued', label: `Queued for Drip (${counts.queued})` },
               { key: 'posted', label: `Posted (${counts.posted})` },
               { key: 'dismissed', label: `Dismissed (${counts.dismissed})` },
               { key: 'all', label: `All (${counts.all})` },
@@ -398,7 +423,9 @@ export default function YouTubeOutreachTab({ onNotifySuccess, onNotifyError }: P
                 onClick={() => setQueueFilter(tab.key)}
                 className={`px-3 py-1 rounded-lg text-xs font-bold transition-colors ${
                   queueFilter === tab.key
-                    ? 'bg-[#0F2421] text-white'
+                    ? tab.key === 'queued'
+                      ? 'bg-amber-600 text-white'
+                      : 'bg-[#0F2421] text-white'
                     : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200'
                 }`}
               >
@@ -454,6 +481,11 @@ export default function YouTubeOutreachTab({ onNotifySuccess, onNotifyError }: P
                       <CheckCircle2 size={12} /> Posted Live on YouTube
                     </span>
                   )}
+                  {c.status === 'queued' && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">
+                      <Clock size={12} /> Queued for Auto-Drip
+                    </span>
+                  )}
                   {c.status === 'failed' && (
                     <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-rose-100 text-rose-800 text-[10px] font-bold">
                       <AlertCircle size={12} /> Failed
@@ -504,15 +536,19 @@ export default function YouTubeOutreachTab({ onNotifySuccess, onNotifyError }: P
                       >
                         <XCircle size={12} /> Dismiss
                       </button>
-                      <button
-                        type="button"
-                        disabled={postingId === c.id || !config.canPost}
-                        onClick={() => handleApproveAndPost(c.id)}
-                        className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold shadow-xs disabled:opacity-50"
-                      >
-                        {postingId === c.id ? <Loader2 size={12} className="animate-spin" /> : <Send size={12} />}
-                        Approve &amp; Post to YouTube
-                      </button>
+                      {c.status !== 'queued' && (
+                        <button
+                          type="button"
+                          disabled={postingId === c.id || !config.canPost}
+                          onClick={() => handleApproveAndPost(c.id)}
+                          className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold shadow-xs disabled:opacity-50"
+                        >
+                          {postingId === c.id ? <Loader2 size={12} className="animate-spin" /> : <Send size={12} />}
+                          {quota.remainingToday <= 0 || quota.cooldownMinutesLeft > 0
+                            ? 'Approve & Queue for Drip'
+                            : 'Approve & Post to YouTube'}
+                        </button>
+                      )}
                     </div>
                   </div>
                 )}

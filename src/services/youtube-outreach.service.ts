@@ -24,6 +24,50 @@ export class YouTubeOutreachService {
     }
   }
 
+  static getDailyLimit(): number {
+    const parsed = Number(process.env.YOUTUBE_DAILY_COMMENT_LIMIT || 8);
+    return Number.isFinite(parsed) && parsed > 0 ? Math.min(Math.floor(parsed), 20) : 8;
+  }
+
+  static readonly MIN_MINUTES_BETWEEN_COMMENTS = 5;
+
+  static async getDailyQuotaStatus(): Promise<{
+    postedLast24h: number;
+    dailyLimit: number;
+    remainingToday: number;
+    cooldownMinutesLeft: number;
+  }> {
+    const db = createAdminClient();
+    const dailyLimit = this.getDailyLimit();
+    const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+
+    const { data, error } = await db
+      .from('youtube_outreach_comments')
+      .select('posted_at')
+      .eq('status', 'posted')
+      .gte('posted_at', since24h)
+      .order('posted_at', { ascending: false });
+
+    if (error) {
+      return { postedLast24h: 0, dailyLimit, remainingToday: dailyLimit, cooldownMinutesLeft: 0 };
+    }
+
+    const rows = data || [];
+    const postedLast24h = rows.length;
+    const remainingToday = Math.max(0, dailyLimit - postedLast24h);
+
+    let cooldownMinutesLeft = 0;
+    if (rows[0]?.posted_at) {
+      const elapsedMs = Date.now() - new Date(rows[0].posted_at).getTime();
+      const gapMs = this.MIN_MINUTES_BETWEEN_COMMENTS * 60 * 1000;
+      if (elapsedMs < gapMs) {
+        cooldownMinutesLeft = Math.ceil((gapMs - elapsedMs) / 60000);
+      }
+    }
+
+    return { postedLast24h, dailyLimit, remainingToday, cooldownMinutesLeft };
+  }
+
   static getConfigStatus(): { canSearch: boolean; canPost: boolean } {
     const hasOAuth = Boolean(
       process.env.GOOGLE_CLIENT_ID &&
@@ -381,25 +425,13 @@ ${video.video_description || '(No description provided)'}`;
   }
 
   /**
-   * Posts the approved comment directly to YouTube via YouTube Data API v3 (commentThreads.insert).
+   * Internal helper to publish a single comment row to YouTube Data API v3.
    */
-  static async approveAndPostComment(
-    id: string,
-    editedComment?: string
+  private static async publishRowToYouTube(
+    row: any,
+    textToPost: string
   ): Promise<YouTubeOutreachCommentDTO> {
-    await this.assertAdminAccess();
     const db = createAdminClient();
-
-    const { data: row, error: fetchErr } = await db
-      .from('youtube_outreach_comments')
-      .select('*')
-      .eq('id', id)
-      .single();
-    if (fetchErr || !row) throw new Error('YouTube comment draft not found.');
-
-    const textToPost = (editedComment !== undefined ? editedComment : row.draft_comment || '').trim();
-    if (!textToPost) throw new Error('Comment text cannot be empty.');
-
     const yt = this.getOAuthYouTubeClient();
 
     try {
@@ -430,7 +462,7 @@ ${video.video_description || '(No description provided)'}`;
           error_message: null,
           updated_at: nowIso,
         })
-        .eq('id', id)
+        .eq('id', row.id)
         .select('*')
         .single();
 
@@ -446,8 +478,102 @@ ${video.video_description || '(No description provided)'}`;
           error_message: msg,
           updated_at: new Date().toISOString(),
         })
-        .eq('id', id);
+        .eq('id', row.id);
       throw new Error(msg);
     }
+  }
+
+  /**
+   * Approves a comment: posts immediately if within safe daily quota & cooldown,
+   * otherwise queues it (status = 'queued') for automatic scheduled drip-posting
+   * so the user never has to wait between approvals.
+   */
+  static async approveAndPostComment(
+    id: string,
+    editedComment?: string
+  ): Promise<{ comment: YouTubeOutreachCommentDTO; outcome: 'posted_now' | 'queued' }> {
+    await this.assertAdminAccess();
+    const db = createAdminClient();
+
+    const { data: row, error: fetchErr } = await db
+      .from('youtube_outreach_comments')
+      .select('*')
+      .eq('id', id)
+      .single();
+    if (fetchErr || !row) throw new Error('YouTube comment draft not found.');
+
+    const textToPost = (editedComment !== undefined ? editedComment : row.draft_comment || '').trim();
+    if (!textToPost) throw new Error('Comment text cannot be empty.');
+
+    const quota = await this.getDailyQuotaStatus();
+    if (quota.remainingToday > 0 && quota.cooldownMinutesLeft === 0) {
+      const posted = await this.publishRowToYouTube(row, textToPost);
+      return { comment: posted, outcome: 'posted_now' };
+    }
+
+    // Within 5-min cooldown or daily cap reached -> queue for automatic scheduled drip-posting!
+    const { data: queued, error: qErr } = await db
+      .from('youtube_outreach_comments')
+      .update({
+        draft_comment: textToPost,
+        status: 'queued',
+        error_message: null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', id)
+      .select('*')
+      .single();
+
+    if (qErr) throw new Error(qErr.message);
+    return { comment: queued as YouTubeOutreachCommentDTO, outcome: 'queued' };
+  }
+
+  /**
+   * Cron worker: safely drip-posts AT MOST ONE oldest 'queued' comment per run,
+   * strictly obeying the 8/24h daily limit and 5-minute pacing gap.
+   */
+  static async processNextQueuedComment(): Promise<{
+    posted: boolean;
+    reason?: string;
+    videoId?: string;
+    postedCommentId?: string | null;
+  }> {
+    if (!this.getConfigStatus().canPost) {
+      return { posted: false, reason: 'YouTube OAuth not configured' };
+    }
+
+    const quota = await this.getDailyQuotaStatus();
+    if (quota.remainingToday <= 0) {
+      return { posted: false, reason: `Daily safe limit reached (${quota.postedLast24h}/${quota.dailyLimit})` };
+    }
+    if (quota.cooldownMinutesLeft > 0) {
+      return { posted: false, reason: `Cooldown active (${quota.cooldownMinutesLeft}m left)` };
+    }
+
+    const db = createAdminClient();
+    const { data: nextRow, error } = await db
+      .from('youtube_outreach_comments')
+      .select('*')
+      .eq('status', 'queued')
+      .order('updated_at', { ascending: true })
+      .limit(1)
+      .maybeSingle();
+
+    if (error || !nextRow) {
+      return { posted: false, reason: 'No queued YouTube comments' };
+    }
+
+    const text = String(nextRow.draft_comment || '').trim();
+    if (!text) {
+      await db.from('youtube_outreach_comments').update({ status: 'failed', error_message: 'Empty comment text' }).eq('id', nextRow.id);
+      return { posted: false, reason: 'Empty comment text' };
+    }
+
+    const posted = await this.publishRowToYouTube(nextRow, text);
+    return {
+      posted: true,
+      videoId: posted.video_id,
+      postedCommentId: posted.posted_comment_id,
+    };
   }
 }

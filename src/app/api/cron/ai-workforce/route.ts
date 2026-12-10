@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { revalidatePath } from 'next/cache';
 import { AiWorkforceService } from '@/services/ai-workforce.service';
 import { ConciergeSpocService } from '@/services/concierge-spoc.service';
+import { YouTubeOutreachService } from '@/services/youtube-outreach.service';
 import { createAdminClient } from '@/utils/supabase/admin';
 
 export const maxDuration = 60;
@@ -46,7 +47,14 @@ export async function GET(req: Request) {
       revalidatePath('/llms-full.txt');
     }
 
-    return NextResponse.json({ success: true, ...summary, spocScan });
+    let youtubeDrip: any = null;
+    try {
+      youtubeDrip = await YouTubeOutreachService.processNextQueuedComment();
+    } catch (ytErr: any) {
+      youtubeDrip = { posted: false, error: ytErr?.message || 'YouTube drip failed' };
+    }
+
+    return NextResponse.json({ success: true, ...summary, spocScan, youtubeDrip });
   } catch (error: any) {
     console.error('Cron /api/cron/ai-workforce error:', error);
     return NextResponse.json(

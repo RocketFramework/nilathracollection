@@ -91,7 +91,7 @@ export interface GenerateSharePackInputDTO {
   extraAngle?: string;
 }
 
-export type YouTubeOutreachStatus = 'draft' | 'posted' | 'dismissed' | 'failed';
+export type YouTubeOutreachStatus = 'draft' | 'queued' | 'posted' | 'dismissed' | 'failed';
 
 export interface YouTubeSearchVideoDTO {
   video_id: string;

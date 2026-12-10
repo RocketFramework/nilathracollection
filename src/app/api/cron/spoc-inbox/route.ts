@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { revalidatePath } from 'next/cache';
 import { ConciergeSpocService } from '@/services/concierge-spoc.service';
+import { YouTubeOutreachService } from '@/services/youtube-outreach.service';
 import { createAdminClient } from '@/utils/supabase/admin';
 
 export const maxDuration = 60;
@@ -52,6 +53,18 @@ async function handleSpocInboxSweep(req: Request) {
       revalidatePath('/admin/ai-workforce');
     }
 
+    // Also safely drip-post at most 1 queued YouTube outreach comment (respecting 8/24h & 5-min gap)
+    let youtubeDrip: any = null;
+    try {
+      youtubeDrip = await YouTubeOutreachService.processNextQueuedComment();
+      if (youtubeDrip?.posted) {
+        revalidatePath('/admin/ai-workforce');
+      }
+    } catch (ytErr: any) {
+      console.error('Cron YouTube drip error:', ytErr);
+      youtubeDrip = { posted: false, error: ytErr?.message || 'YouTube drip failed' };
+    }
+
     return NextResponse.json({
       success: true,
       scannedCount: result.scannedCount,
@@ -59,6 +72,7 @@ async function handleSpocInboxSweep(req: Request) {
       ignoredNoiseCount: result.ignoredNoiseCount,
       skippedAlreadyProcessedCount: result.skippedAlreadyProcessedCount,
       errors: result.errors,
+      youtubeDrip,
     });
   } catch (error: any) {
     console.error('Cron /api/cron/spoc-inbox error:', error);

@@ -131,17 +131,19 @@ export async function deleteCommunityPostAction(postId: string) {
 
 export async function getYouTubeOutreachWorkspaceAction() {
   try {
-    const [comments, config] = await Promise.all([
+    const [comments, config, quota] = await Promise.all([
       YouTubeOutreachService.listComments(50),
       Promise.resolve(YouTubeOutreachService.getConfigStatus()),
+      YouTubeOutreachService.getDailyQuotaStatus(),
     ]);
-    return { success: true, comments, config };
+    return { success: true, comments, config, quota };
   } catch (e: any) {
     return {
       success: false,
       error: e?.message || 'Failed to load YouTube outreach queue.',
       comments: [],
       config: { canSearch: false, canPost: false },
+      quota: { postedLast24h: 0, dailyLimit: 8, remainingToday: 8, cooldownMinutesLeft: 0 },
     };
   }
 }
@@ -197,9 +199,9 @@ export async function dismissYouTubeCommentAction(id: string) {
 
 export async function approveAndPostYouTubeCommentAction(id: string, editedComment?: string) {
   try {
-    const comment = await YouTubeOutreachService.approveAndPostComment(id, editedComment);
-    return { success: true, comment };
+    const result = await YouTubeOutreachService.approveAndPostComment(id, editedComment);
+    return { success: true, comment: result.comment, outcome: result.outcome };
   } catch (e: any) {
-    return { success: false, error: e?.message || 'Failed to post YouTube comment.' };
+    return { success: false, error: e?.message || 'Failed to approve/post YouTube comment.' };
   }
 }
