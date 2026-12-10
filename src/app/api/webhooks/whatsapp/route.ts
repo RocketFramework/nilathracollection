@@ -45,11 +45,28 @@ export async function POST(req: Request) {
 
     let draftedCount = 0;
     for (const msg of inboundMessages) {
+      let draft: Awaited<ReturnType<typeof ConciergeSpocService.triageInboundWhatsAppMessage>> = null;
+      let triageError: string | null = null;
+
       try {
-        const draft = await ConciergeSpocService.triageInboundWhatsAppMessage(msg);
+        draft = await ConciergeSpocService.triageInboundWhatsAppMessage(msg);
         if (draft) draftedCount++;
-      } catch (err) {
+      } catch (err: any) {
+        triageError = err?.message || 'Unknown triage error';
         console.error(`WhatsApp SPOC triage error for ${msg.wamid}:`, err);
+      }
+
+      // Send backup email alert whenever a fresh message is triaged (or if triage failed so nothing is missed).
+      // Skips duplicate Meta webhook retries where triage returned null without error.
+      if (draft || triageError) {
+        await WhatsAppService.sendInboundAlertEmail({
+          message: msg,
+          matchedTourLabel: draft?.matched_tour_label,
+          assignedSpocName: draft?.assigned_spoc_name,
+          detectedIntent: draft?.detected_intent,
+          draftReplyText: draft?.draft_body_text,
+          triageError,
+        }).catch((e) => console.error('WhatsApp backup alert email error:', e));
       }
     }
 

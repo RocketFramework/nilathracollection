@@ -207,4 +207,162 @@ export class WhatsAppService {
       // non-fatal
     }
   }
+
+  /**
+   * Sends a backup email notification via Resend whenever an inbound WhatsApp message arrives,
+   * so the owner/admin gets an instant copy on their phone even if not logged into the web app.
+   * Recipients default to WHATSAPP_ALERT_EMAIL (comma-separated) or 'champikanirosh@gmail.com'.
+   */
+  static async sendInboundAlertEmail(params: {
+    message: InboundWhatsAppMessage;
+    matchedTourLabel?: string | null;
+    assignedSpocName?: string | null;
+    detectedIntent?: string | null;
+    draftReplyText?: string | null;
+    triageError?: string | null;
+  }): Promise<{ sent: boolean; error?: string }> {
+    const resendApiKey = process.env.RESEND_API_KEY;
+    if (!resendApiKey) {
+      return { sent: false, error: 'RESEND_API_KEY not configured' };
+    }
+
+    const rawRecipients =
+      process.env.WHATSAPP_ALERT_EMAIL ||
+      process.env.ADMIN_NOTIFICATION_EMAIL ||
+      'champikanirosh@gmail.com';
+    const recipients = rawRecipients
+      .split(/[,;\n]/)
+      .map((e) => e.trim())
+      .filter((e) => e.includes('@'));
+
+    if (recipients.length === 0) {
+      return { sent: false, error: 'No valid alert recipient email configured' };
+    }
+
+    const { message, matchedTourLabel, assignedSpocName, detectedIntent, draftReplyText, triageError } = params;
+    const phoneDigits = this.normalizePhoneDigits(message.fromPhone);
+    const displayPhone = phoneDigits ? `+${phoneDigits}` : message.fromPhone;
+    const senderLabel = message.senderName ? `${message.senderName} (${displayPhone})` : displayPhone;
+
+    const escapeHtml = (str: string) =>
+      String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+
+    const receivedFormatted = (() => {
+      const d = new Date(message.timestampIso);
+      if (Number.isNaN(d.getTime())) return message.timestampIso;
+      return d.toLocaleString('en-US', {
+        timeZone: 'Asia/Colombo',
+        year: 'numeric',
+        month: 'short',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true,
+      }) + ' (IST/SLST)';
+    })();
+
+    const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL || 'https://www.nilathra.com').replace(/\/+$/, '');
+    const portalUrl = `${siteUrl}/admin/ai-workforce`;
+    const waDirectUrl = phoneDigits ? `https://wa.me/${phoneDigits}` : '';
+
+    const subject = `WhatsApp Message from ${senderLabel}${detectedIntent ? ` — ${detectedIntent}` : ''}`;
+
+    const html = `
+      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; color: #1f2937; background: #ffffff; border: 1px solid #e5e7eb; border-radius: 12px; overflow: hidden;">
+        <div style="background: #0F2421; color: #ffffff; padding: 18px 24px;">
+          <div style="font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: #E8C868; font-weight: 700;">
+            Nilathra Concierge · WhatsApp Alert
+          </div>
+          <h2 style="margin: 6px 0 0; font-size: 18px; font-weight: 600; color: #ffffff;">
+            New WhatsApp Message from ${escapeHtml(message.senderName || displayPhone)}
+          </h2>
+        </div>
+
+        <div style="padding: 20px 24px; font-size: 14px; line-height: 1.55;">
+          <table style="width: 100%; border-collapse: collapse; margin-bottom: 16px; font-size: 13px;">
+            <tr>
+              <td style="padding: 4px 0; color: #6b7280; width: 130px;"><strong>From:</strong></td>
+              <td style="padding: 4px 0; color: #111827;">${escapeHtml(senderLabel)}</td>
+            </tr>
+            <tr>
+              <td style="padding: 4px 0; color: #6b7280;"><strong>Received:</strong></td>
+              <td style="padding: 4px 0; color: #111827;">${escapeHtml(receivedFormatted)}</td>
+            </tr>
+            ${matchedTourLabel ? `
+            <tr>
+              <td style="padding: 4px 0; color: #6b7280;"><strong>Matched Tour:</strong></td>
+              <td style="padding: 4px 0; color: #065f46; font-weight: 600;">${escapeHtml(matchedTourLabel)}${assignedSpocName ? ` (SPOC: ${escapeHtml(assignedSpocName)})` : ''}</td>
+            </tr>` : ''}
+            ${detectedIntent ? `
+            <tr>
+              <td style="padding: 4px 0; color: #6b7280;"><strong>Intent:</strong></td>
+              <td style="padding: 4px 0; color: #111827;">${escapeHtml(detectedIntent)}</td>
+            </tr>` : ''}
+          </table>
+
+          <div style="background: #f0fdf4; border-left: 4px solid #16a34a; padding: 14px 16px; border-radius: 6px; margin-bottom: 18px;">
+            <div style="font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: #15803d; font-weight: 700; margin-bottom: 6px;">
+              Incoming WhatsApp Message
+            </div>
+            <div style="white-space: pre-wrap; color: #111827; font-size: 14px;">${escapeHtml(message.text)}</div>
+          </div>
+
+          ${draftReplyText ? `
+          <div style="background: #faf8f4; border: 1px solid #e5e0d8; padding: 14px 16px; border-radius: 8px; margin-bottom: 20px;">
+            <div style="font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: #92400e; font-weight: 700; margin-bottom: 6px;">
+              Rohan's Drafted Reply (Pending Approval)
+            </div>
+            <div style="white-space: pre-wrap; color: #374151; font-size: 13px;">${escapeHtml(draftReplyText)}</div>
+          </div>` : ''}
+
+          ${triageError ? `
+          <div style="background: #fef2f2; border: 1px solid #fecaca; padding: 10px 14px; border-radius: 8px; margin-bottom: 18px; color: #991b1b; font-size: 12px;">
+            <strong>Note:</strong> AI triage encountered an error (${escapeHtml(triageError)}). Please follow up directly.
+          </div>` : ''}
+
+          <div style="margin-top: 20px;">
+            <a href="${portalUrl}" style="display: inline-block; background: #0F2421; color: #ffffff; text-decoration: none; padding: 10px 18px; border-radius: 8px; font-size: 13px; font-weight: 600; margin-right: 10px;">
+              Approve &amp; Reply in Admin Portal
+            </a>
+            ${waDirectUrl ? `
+            <a href="${waDirectUrl}" style="display: inline-block; background: #16a34a; color: #ffffff; text-decoration: none; padding: 10px 18px; border-radius: 8px; font-size: 13px; font-weight: 600;">
+              Open Chat in WhatsApp
+            </a>` : ''}
+          </div>
+        </div>
+      </div>
+    `;
+
+    try {
+      const fromAddress = process.env.EMAIL_FROM || 'Nilathra Concierge <concierge@nilathra.com>';
+      const res = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${resendApiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: fromAddress,
+          to: recipients,
+          subject,
+          html,
+        }),
+      });
+
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        console.error(`WhatsApp alert email failed (${res.status}):`, errText);
+        return { sent: false, error: errText || `HTTP ${res.status}` };
+      }
+
+      return { sent: true };
+    } catch (err: any) {
+      console.error('WhatsApp alert email exception:', err);
+      return { sent: false, error: err?.message || 'Failed to send alert email' };
+    }
+  }
 }
