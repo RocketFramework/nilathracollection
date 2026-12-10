@@ -328,12 +328,12 @@ export class ConciergeSpocService {
   }): Promise<{ text: string; promptTokens: number; completionTokens: number }> {
     const { provider, modelName, systemPrompt, userPrompt } = params;
 
-    if (provider === 'openai') {
+    const callOpenAi = async (openAiModel: string) => {
       const apiKey = process.env.OPENAI_API_KEY || process.env.NEXT_PUBLIC_OPENAI_API_KEY;
       if (!apiKey) throw new Error('OpenAI API key is not configured.');
       const openai = new OpenAI({ apiKey });
       const completion = await openai.chat.completions.create({
-        model: modelName || 'gpt-4o',
+        model: openAiModel,
         messages: [
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },
@@ -345,24 +345,74 @@ export class ConciergeSpocService {
         promptTokens: completion.usage?.prompt_tokens || 0,
         completionTokens: completion.usage?.completion_tokens || 0,
       };
+    };
+
+    if (provider === 'openai') {
+      return await callOpenAi(modelName || 'gpt-4o');
     }
 
     const apiKey = process.env.GEMINI_API_KEY || process.env.NEXT_PUBLIC_GEMINI_API_KEY;
-    if (!apiKey) throw new Error('Gemini API key is not configured.');
+    if (!apiKey) {
+      if (process.env.OPENAI_API_KEY || process.env.NEXT_PUBLIC_OPENAI_API_KEY) {
+        return await callOpenAi('gpt-4o-mini');
+      }
+      throw new Error('Gemini API key is not configured.');
+    }
+
     const genAI = new GoogleGenerativeAI(apiKey);
-    const model = genAI.getGenerativeModel({
-      model: modelName || 'gemini-2.5-flash',
-      systemInstruction: systemPrompt,
-      generationConfig: { responseMimeType: 'application/json' },
-    });
-    const result = await model.generateContent(userPrompt);
-    const text = result.response.text();
-    const usage = result.response.usageMetadata;
-    return {
-      text,
-      promptTokens: usage?.promptTokenCount || 0,
-      completionTokens: usage?.candidatesTokenCount || 0,
+    const primary = modelName || 'gemini-2.5-flash';
+    const candidates = Array.from(new Set([primary, 'gemini-2.5-flash-lite']));
+
+    const isFallbackEligible = (err: any) => {
+      const msg = String(err?.message || err || '');
+      return (
+        msg.includes('503') ||
+        msg.includes('429') ||
+        msg.includes('404') ||
+        msg.includes('Service Unavailable') ||
+        msg.includes('high demand') ||
+        msg.includes('overloaded') ||
+        msg.includes('RESOURCE_EXHAUSTED')
+      );
     };
+
+    let lastError: any = null;
+    for (const candidate of candidates) {
+      const maxAttempts = candidate === primary ? 2 : 1;
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+          const model = genAI.getGenerativeModel({
+            model: candidate,
+            systemInstruction: systemPrompt,
+            generationConfig: { responseMimeType: 'application/json' },
+          });
+          const result = await model.generateContent(userPrompt);
+          const text = result.response.text();
+          const usage = result.response.usageMetadata;
+          return {
+            text,
+            promptTokens: usage?.promptTokenCount || 0,
+            completionTokens: usage?.candidatesTokenCount || 0,
+          };
+        } catch (err: any) {
+          lastError = err;
+          if (!isFallbackEligible(err)) throw err;
+          console.warn(`SPOC Gemini "${candidate}" attempt ${attempt}/${maxAttempts} failed:`, err?.message || err);
+          if (String(err?.message || '').includes('404')) break;
+          if (attempt < maxAttempts) {
+            await new Promise((r) => setTimeout(r, 1200));
+          }
+        }
+      }
+    }
+
+    // Final fallback to OpenAI if configured
+    if (process.env.OPENAI_API_KEY || process.env.NEXT_PUBLIC_OPENAI_API_KEY) {
+      console.warn('SPOC Gemini models unavailable; falling back to OpenAI gpt-4o-mini.');
+      return await callOpenAi('gpt-4o-mini');
+    }
+
+    throw lastError || new Error('All AI models are temporarily unavailable.');
   }
 
   /**
@@ -1624,16 +1674,39 @@ ${staffDirectory || 'No staff directory available.'}
 ${options?.extraInstructions ? `=== ADDITIONAL INSTRUCTIONS FROM ADMIN / SPOC ===\n${options.extraInstructions}\n` : ''}
 Draft the best WhatsApp concierge reply and propose any concrete internal follow-up tasks.`;
 
-    const llmRes = await this.callLlm({
-      provider: (agent.model_provider || 'gemini') as AiModelProvider,
-      modelName: agent.model_name || 'gemini-2.5-flash',
-      systemPrompt,
-      userPrompt,
-    });
+    let finalParsed: any = {};
+    let totalPromptTokens = 0;
+    let totalCompletionTokens = 0;
+    let aiFailureReason: string | null = null;
 
-    let finalParsed = extractJsonObject(llmRes.text);
-    let totalPromptTokens = llmRes.promptTokens;
-    let totalCompletionTokens = llmRes.completionTokens;
+    try {
+      const llmRes = await this.callLlm({
+        provider: (agent.model_provider || 'gemini') as AiModelProvider,
+        modelName: agent.model_name || 'gemini-2.5-flash',
+        systemPrompt,
+        userPrompt,
+      });
+      finalParsed = extractJsonObject(llmRes.text);
+      totalPromptTokens = llmRes.promptTokens;
+      totalCompletionTokens = llmRes.completionTokens;
+    } catch (llmErr: any) {
+      // Never drop a live customer WhatsApp message — still save it to Pending Approval so the team sees it!
+      aiFailureReason = llmErr?.message || 'AI drafting temporarily unavailable';
+      console.error('WhatsApp AI drafting failed, saving raw message to Pending Approval:', aiFailureReason);
+      finalParsed = {
+        sender_category: preCategory || 'inquiry',
+        matched_tour_id: preMatchedTour?.id || null,
+        match_confidence: preConfidence || 0,
+        match_reasoning: preReason || 'Saved directly to queue because AI drafting was temporarily unavailable.',
+        detected_intent: 'Needs manual reply (AI busy)',
+        urgency: 'high',
+        thread_summary: msg.text.slice(0, 200),
+        spoc_briefing_notes: `AI drafting encountered a temporary error (${aiFailureReason}). Click "Regenerate Draft" or type your reply directly.`,
+        risk_flags: ['AI auto-drafting failed — review incoming message and click Regenerate or reply manually.'],
+        proposed_tasks: [],
+        draft_body_text: '',
+      };
+    }
 
     const finalCategory: SpocSenderCategory = ['tourist', 'supplier', 'inquiry', 'noise'].includes(finalParsed.sender_category)
       ? finalParsed.sender_category
@@ -1745,6 +1818,7 @@ Draft the best WhatsApp concierge reply and propose any concrete internal follow
       draft_body_html: plainTextToEmailHtml(draftBodyText),
       draft_body_text: draftBodyText,
       status: finalCategory === 'noise' ? 'ignored' : 'pending_approval',
+      error_message: aiFailureReason,
       model_used: `${agent.model_provider}/${agent.model_name}`,
       prompt_tokens: totalPromptTokens,
       completion_tokens: totalCompletionTokens,
