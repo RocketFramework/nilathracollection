@@ -404,19 +404,32 @@ export class ConciergeSpocService {
     const touristIds = Array.from(new Set(rawTours.map((t: any) => t.tourist_id).filter(Boolean)));
     const requestIds = Array.from(new Set(rawTours.map((t: any) => t.request_id).filter(Boolean)));
 
-    const [touristsRes, requestsRes, posRes, rfqRes, rfpRes, teamRes, itinRes] = await Promise.all([
+    const [touristsRes, requestsRes, posRes, rfqRes, rfpRes, supplierPayEmailsRes, teamRes, itinRes] = await Promise.all([
       touristIds.length > 0
         ? db.from('tourists').select('id, first_name, last_name, email, phone').in('id', touristIds)
         : Promise.resolve({ data: [] }),
       requestIds.length > 0
         ? db.from('requests').select('id, admin_assigned_to, name, email, phone, travel_style').in('id', requestIds)
         : Promise.resolve({ data: [] }),
-      db.from('purchase_orders').select('tour_id, po_number, vendor_name').in('tour_id', tourIds),
+      db.from('purchase_orders').select('id, tour_id, po_number, vendor_name').in('tour_id', tourIds),
       db.from('tour_rfq_emails').select('tour_id, recipient_email').in('tour_id', tourIds),
       db.from('tour_rfp_emails').select('tour_id, recipient_email').in('tour_id', tourIds),
+      db.from('supplier_payment_emails').select('tour_id, recipient_email').in('tour_id', tourIds),
       db.from('tourist_team').select('tour_id, full_name').in('tour_id', tourIds),
       db.from('tour_itineraries').select('tour_id, daily_activities(hotel_id, title, type)').in('tour_id', tourIds),
     ]);
+
+    const poTourMap = new Map<string, string>();
+    (posRes.data || []).forEach((po: any) => {
+      if (po.id && po.tour_id) poTourMap.set(po.id, po.tour_id);
+    });
+    const allPoIds = Array.from(poTourMap.keys());
+    const supplierInvoicesForIndexRes = allPoIds.length > 0
+      ? await db
+          .from('supplier_invoices')
+          .select('purchase_order_id, invoice_number')
+          .in('purchase_order_id', allPoIds)
+      : { data: [] };
 
     // Collect all booked hotel IDs across active tours and fetch their emails & names
     const hotelIdsSet = new Set<string>();
@@ -466,7 +479,7 @@ export class ConciergeSpocService {
       }
     };
 
-    [...(rfqRes.data || []), ...(rfpRes.data || [])].forEach((row: any) => {
+    [...(rfqRes.data || []), ...(rfpRes.data || []), ...(supplierPayEmailsRes.data || [])].forEach((row: any) => {
       if (!row.tour_id || !row.recipient_email) return;
       String(row.recipient_email)
         .split(/[,;\n]/)
@@ -512,6 +525,16 @@ export class ConciergeSpocService {
       }
     });
 
+    (supplierInvoicesForIndexRes.data || []).forEach((inv: any) => {
+      const tid = poTourMap.get(inv.purchase_order_id);
+      const invNum = String(inv.invoice_number || '').trim().toUpperCase();
+      if (!tid || invNum.length < 4) return;
+      const det = ensureDetails(tid);
+      if (!poNumbersByTour.has(tid)) poNumbersByTour.set(tid, new Set());
+      poNumbersByTour.get(tid)!.add(invNum);
+      if (!det.poNumbers.includes(invNum)) det.poNumbers.push(invNum);
+    });
+
     const tours: SpocTourOptionDTO[] = rawTours.map((t: any) => {
       const tourist = touristMap.get(t.tourist_id);
       const req = requestMap.get(t.request_id);
@@ -554,7 +577,13 @@ export class ConciergeSpocService {
     tourId: string,
     senderCategory: SpocSenderCategory,
     tourMeta?: SpocTourOptionDTO,
-    allowedTools?: string[]
+    allowedTools?: string[],
+    senderContext?: {
+      senderEmail?: string;
+      senderName?: string;
+      subject?: string;
+      bodyText?: string;
+    }
   ): Promise<string> {
     const db = createAdminClient();
     const tools = Array.isArray(allowedTools) ? allowedTools : [];
@@ -589,8 +618,8 @@ export class ConciergeSpocService {
       canReadTours
         ? db.from('tourist_team').select('full_name, gender, date_of_birth, nationality, room_preference, meal_preference, dietary_preferences, medical_notes').eq('tour_id', tourId)
         : Promise.resolve({ data: [] }),
-      canReadPos
-        ? db.from('purchase_orders').select('po_number, vendor_type, vendor_name, status, payment_terms').eq('tour_id', tourId)
+      canReadPos || (canReadFinancials && senderCategory === 'supplier')
+        ? db.from('purchase_orders').select('id, po_number, vendor_type, vendor_name, status, payment_terms').eq('tour_id', tourId)
         : Promise.resolve({ data: [] }),
       canReadFinancials && senderCategory === 'tourist'
         ? db.from('customer_invoices').select('invoice_number, status, total_amount, currency, due_date').eq('tour_id', tourId)
@@ -734,6 +763,170 @@ export class ConciergeSpocService {
           lines.push(`  - Invoice ${inv.invoice_number}: ${inv.currency || 'USD'} ${Number(inv.total_amount || 0).toFixed(2)} (${inv.status}, Due: ${inv.due_date || 'N/A'})`);
         });
         lines.push(`  - Total Invoiced: USD ${totalInvoiced.toFixed(2)} | Total Received: USD ${totalPaid.toFixed(2)} | Balance: USD ${Math.max(0, totalInvoiced - totalPaid).toFixed(2)}`);
+      }
+    }
+
+    // Supplier invoice & payment records ONLY for supplier-facing replies, strictly vendor-scoped in code
+    if (senderCategory === 'supplier' && canReadFinancials && pos.length > 0) {
+      try {
+        const poIds = pos.map((po: any) => po.id).filter(Boolean);
+        const [supInvRes, supPayByPoRes, supPayEmailsRes] = await Promise.all([
+          db
+            .from('supplier_invoices')
+            .select('id, purchase_order_id, invoice_number, invoice_type, invoice_date, due_date, amount, currency, status, is_tallied, discrepancy_amount, approved_at')
+            .in('purchase_order_id', poIds),
+          db
+            .from('supplier_payments')
+            .select('id, purchase_order_id, supplier_invoice_id, payment_date, amount, currency, payment_method, payment_reference, notes, is_refund, refund_reason, refund_description')
+            .in('purchase_order_id', poIds),
+          db
+            .from('supplier_payment_emails')
+            .select('id, purchase_order_id, supplier_invoice_id, supplier_payment_id, recipient_email, subject, status, sent_at')
+            .eq('tour_id', tourId),
+        ]);
+
+        const allSupInvoices = supInvRes.data || [];
+        const allSupInvoiceIds = allSupInvoices.map((i: any) => i.id).filter(Boolean);
+
+        const [supItemsRes, supPayByInvRes] = await Promise.all([
+          allSupInvoiceIds.length > 0
+            ? db
+                .from('supplier_invoice_items')
+                .select('id, supplier_invoice_id, description, quantity, unit_price, total_price')
+                .in('supplier_invoice_id', allSupInvoiceIds)
+            : Promise.resolve({ data: [] }),
+          allSupInvoiceIds.length > 0
+            ? db
+                .from('supplier_payments')
+                .select('id, purchase_order_id, supplier_invoice_id, payment_date, amount, currency, payment_method, payment_reference, notes, is_refund, refund_reason, refund_description')
+                .in('supplier_invoice_id', allSupInvoiceIds)
+            : Promise.resolve({ data: [] }),
+        ]);
+
+        // Dedupe supplier payments matched by PO or by invoice
+        const payMap = new Map<string, any>();
+        [...(supPayByPoRes.data || []), ...(supPayByInvRes.data || [])].forEach((p: any) => {
+          if (p?.id) payMap.set(p.id, p);
+        });
+        const allSupPayments = Array.from(payMap.values());
+        const allSupItems = supItemsRes.data || [];
+        const allSupEmails = supPayEmailsRes.data || [];
+
+        // Vendor-scoping firewall: only expose records belonging to THIS sender's PO(s)
+        const senderEmailLower = (senderContext?.senderEmail || '').toLowerCase();
+        const senderDom = senderEmailLower.includes('@') ? senderEmailLower.split('@')[1] : '';
+        const GENERIC_DOMS = new Set(['gmail.com', 'yahoo.com', 'hotmail.com', 'outlook.com', 'icloud.com', 'live.com', 'nilathra.com']);
+        const senderHaystack = `${senderContext?.senderName || ''} ${senderEmailLower} ${senderContext?.subject || ''} ${senderContext?.bodyText || ''}`.toLowerCase();
+        const STOP_WORDS = new Set(['hotel', 'hotels', 'resort', 'resorts', 'villa', 'villas', 'ceylon', 'lanka', 'sri', 'private', 'limited', 'ltd', 'pvt', 'tours', 'travels', 'travel', 'collection', 'group', 'boutique', 'beach', 'club', 'estate', 'bungalow']);
+
+        let scopedPos: any[] = [];
+        if (pos.length === 1) {
+          scopedPos = pos;
+        } else {
+          scopedPos = pos.filter((po: any) => {
+            const poNum = String(po.po_number || '').trim().toLowerCase();
+            if (poNum.length >= 4 && senderHaystack.includes(poNum)) return true;
+
+            const poInvs = allSupInvoices.filter((inv: any) => inv.purchase_order_id === po.id);
+            if (
+              poInvs.some((inv: any) => {
+                const invNum = String(inv.invoice_number || '').trim().toLowerCase();
+                return invNum.length >= 4 && senderHaystack.includes(invNum);
+              })
+            ) {
+              return true;
+            }
+
+            const poEmails = allSupEmails.filter((em: any) => em.purchase_order_id === po.id);
+            if (
+              senderEmailLower &&
+              poEmails.some((em: any) => {
+                const rec = String(em.recipient_email || '').toLowerCase();
+                return rec.includes(senderEmailLower) || (senderDom && !GENERIC_DOMS.has(senderDom) && rec.includes(`@${senderDom}`));
+              })
+            ) {
+              return true;
+            }
+
+            const vendorTokens = String(po.vendor_name || '')
+              .toLowerCase()
+              .split(/[^a-z0-9]+/)
+              .filter((tok) => tok.length >= 4 && !STOP_WORDS.has(tok));
+            if (vendorTokens.some((tok) => senderHaystack.includes(tok))) {
+              return true;
+            }
+
+            return false;
+          });
+        }
+
+        if (scopedPos.length === 0) {
+          lines.push(
+            `\nSupplier Payment Records (FIREWALL): Multiple suppliers exist on this tour and this sender could not be unambiguously scoped to a single PO. Do NOT quote supplier financial figures; flag for Finance verification.`
+          );
+        } else {
+          lines.push(`\nSupplier Invoices, Payments & Remittance History (Scoped to this vendor ONLY — NEVER disclose to tourists or other vendors):`);
+          scopedPos.forEach((po: any) => {
+            const poInvs = allSupInvoices.filter((inv: any) => inv.purchase_order_id === po.id);
+            const poInvIdSet = new Set(poInvs.map((i: any) => i.id));
+            const poPays = allSupPayments
+              .filter((p: any) => p.purchase_order_id === po.id || (p.supplier_invoice_id && poInvIdSet.has(p.supplier_invoice_id)))
+              .sort((a: any, b: any) => String(a.payment_date || '').localeCompare(String(b.payment_date || '')));
+            const poEmails = allSupEmails
+              .filter((e: any) => e.purchase_order_id === po.id || (e.supplier_invoice_id && poInvIdSet.has(e.supplier_invoice_id)))
+              .sort((a: any, b: any) => String(b.sent_at || '').localeCompare(String(a.sent_at || '')));
+
+            lines.push(`  [Vendor: ${po.vendor_name || 'Supplier'} | PO: ${po.po_number || 'N/A'} | PO Status: ${po.status || 'N/A'}${po.payment_terms ? ` | Terms: ${po.payment_terms}` : ''}]`);
+
+            if (poInvs.length === 0) {
+              lines.push(`    Invoices: None recorded yet against this PO.`);
+            } else {
+              poInvs.forEach((inv: any) => {
+                const curr = inv.currency || 'USD';
+                const tallyNote = inv.is_tallied ? 'Tallied' : 'Not yet tallied';
+                const discNote = Number(inv.discrepancy_amount || 0) !== 0 ? `, Discrepancy: ${curr} ${Number(inv.discrepancy_amount).toFixed(2)}` : '';
+                lines.push(
+                  `    - Invoice #${inv.invoice_number || 'N/A'} (${inv.invoice_type || 'Invoice'}): ${curr} ${Number(inv.amount || 0).toFixed(2)} | Status: ${inv.status || 'Pending'} | Date: ${inv.invoice_date || 'N/A'} | Due: ${inv.due_date || 'N/A'} | ${tallyNote}${discNote}`
+                );
+                const invItems = allSupItems.filter((it: any) => it.supplier_invoice_id === inv.id);
+                invItems.slice(0, 12).forEach((it: any) => {
+                  lines.push(
+                    `        • ${it.description || 'Item'}: Qty ${it.quantity ?? 1} × ${curr} ${Number(it.unit_price || 0).toFixed(2)} = ${curr} ${Number(it.total_price || 0).toFixed(2)}`
+                  );
+                });
+              });
+            }
+
+            if (poPays.length === 0) {
+              lines.push(`    Payments Recorded: None recorded yet.`);
+            } else {
+              const totalInvoiced = poInvs.reduce((s: number, inv: any) => s + Number(inv.amount || 0), 0);
+              const totalPaidNet = poPays.reduce((s: number, p: any) => s + Number(p.amount || 0), 0);
+              const curr = poPays[0]?.currency || poInvs[0]?.currency || 'USD';
+              lines.push(`    Payments Recorded (${poPays.length}):`);
+              poPays.forEach((p: any) => {
+                const pCurr = p.currency || curr;
+                const kind = p.is_refund ? `REFUND (${p.refund_reason || 'Refund'})` : (p.payment_method || 'Payment');
+                lines.push(
+                  `      - ${p.payment_date || 'N/A'}: ${pCurr} ${Number(p.amount || 0).toFixed(2)} via ${kind}${p.payment_reference ? ` | Ref: ${p.payment_reference}` : ''}${p.notes ? ` | Note: ${String(p.notes).slice(0, 120)}` : ''}`
+                );
+              });
+              lines.push(
+                `    Payment Summary: Total Invoiced ${curr} ${totalInvoiced.toFixed(2)} | Net Paid ${curr} ${totalPaidNet.toFixed(2)} | Remaining Balance ${curr} ${Math.max(0, totalInvoiced - totalPaidNet).toFixed(2)}`
+              );
+            }
+
+            if (poEmails.length > 0) {
+              lines.push(`    Remittance / Payment Advice Emails Sent (${poEmails.length}):`);
+              poEmails.slice(0, 5).forEach((em: any) => {
+                const sentDate = em.sent_at ? String(em.sent_at).split('T')[0] : 'N/A';
+                lines.push(`      - ${sentDate} to ${em.recipient_email || 'N/A'} | Status: ${em.status || 'sent'} | Subject: "${em.subject || ''}"`);
+              });
+            }
+          });
+        }
+      } catch (err) {
+        console.warn('Could not load supplier payment context for SPOC:', err);
       }
     }
 
@@ -889,7 +1082,8 @@ export class ConciergeSpocService {
         preMatchedTour.id,
         preCategory || 'tourist',
         preMatchedTour,
-        agent.allowed_tools
+        agent.allowed_tools,
+        { senderEmail, senderName, subject: message.subject, bodyText }
       );
     }
 
@@ -940,7 +1134,8 @@ You MUST respond with a single valid JSON object matching this exact schema:
   "draft_subject": "Reply subject line (start with Re: unless already prefixed)",
   "draft_body_text": "Complete, poised, ready-to-send email reply body in clean plain text with blank lines between paragraphs (NO markdown asterisks, NO JSON, NO placeholder brackets like [Insert X] unless clearly flagged in risk_flags). If sender_category is 'noise', return an empty string."
 }
-Only include items in proposed_tasks when the email genuinely triggers a concrete human follow-up action (e.g. finance payment/invoice verification, hotel booking change, flight update, driver/transfer adjustment, special dietary/VIP arrangement). Return [] if no follow-up task is needed.`;
+Only include items in proposed_tasks when the email genuinely triggers a concrete human follow-up action (e.g. finance payment/invoice verification, hotel booking change, flight update, driver/transfer adjustment, special dietary/VIP arrangement). Return [] if no follow-up task is needed.
+SUPPLIER PAYMENT RULE: For supplier/hotel payment or invoice inquiries, ONLY cite already-recorded invoice statuses, payment dates, amounts, reference numbers, and remittance emails from the Supplier Invoices, Payments & Remittance History section. NEVER promise a new payment date or commit to a transfer without Finance approval — if an invoice is unpaid, partially paid, or disputed, acknowledge receipt politely, note the balance in spoc_briefing_notes / risk_flags, and propose a Finance task with the invoice number and balance due.`;
 
     const userPrompt = `=== INBOUND EMAIL TO TRIAGE ===
 From: ${message.from}
@@ -997,7 +1192,8 @@ Analyze the email, classify sender_category (use "noise" ONLY for automated news
         matchedTour.id,
         finalCategory,
         matchedTour,
-        agent.allowed_tools
+        agent.allowed_tools,
+        { senderEmail, senderName, subject: message.subject, bodyText }
       );
       const secondPass = await this.callLlm({
         provider: (agent.model_provider || 'gemini') as AiModelProvider,
@@ -1349,7 +1545,8 @@ Analyze the email, classify sender_category (use "noise" ONLY for automated news
         preMatchedTour.id,
         preCategory || 'tourist',
         preMatchedTour,
-        agent.allowed_tools
+        agent.allowed_tools,
+        { senderName: msg.senderName || '', bodyText: msg.text }
       );
     }
 
@@ -1455,7 +1652,8 @@ Draft the best WhatsApp concierge reply and propose any concrete internal follow
         matchedTour.id,
         finalCategory,
         matchedTour,
-        agent.allowed_tools
+        agent.allowed_tools,
+        { senderName: msg.senderName || '', bodyText: msg.text }
       );
       const secondPass = await this.callLlm({
         provider: (agent.model_provider || 'gemini') as AiModelProvider,
