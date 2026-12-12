@@ -266,7 +266,7 @@ export class WhatsAppService {
     })();
 
     const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL || 'https://www.nilathra.com').replace(/\/+$/, '');
-    const portalUrl = `${siteUrl}/admin/ai-workforce`;
+    const portalUrl = `${siteUrl}/admin/whatsapp`;
     const waDirectUrl = phoneDigits ? `https://wa.me/${phoneDigits}` : '';
 
     const subject = `WhatsApp Message from ${senderLabel}${detectedIntent ? ` — ${detectedIntent}` : ''}`;
