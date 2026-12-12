@@ -29,16 +29,25 @@ export class YouTubeOutreachService {
     return Number.isFinite(parsed) && parsed > 0 ? Math.min(Math.floor(parsed), 20) : 8;
   }
 
-  static readonly MIN_MINUTES_BETWEEN_COMMENTS = 5;
+  /**
+   * Evenly spreads the daily comment limit across 24 hours
+   * (e.g., 8 comments/day -> 1 comment every 180 minutes / 3 hours).
+   */
+  static getMinMinutesBetweenComments(): number {
+    return Math.max(60, Math.floor((24 * 60) / this.getDailyLimit()));
+  }
 
   static async getDailyQuotaStatus(): Promise<{
     postedLast24h: number;
     dailyLimit: number;
     remainingToday: number;
     cooldownMinutesLeft: number;
+    intervalHours: number;
   }> {
     const db = createAdminClient();
     const dailyLimit = this.getDailyLimit();
+    const minGapMinutes = this.getMinMinutesBetweenComments();
+    const intervalHours = Math.round((minGapMinutes / 60) * 10) / 10;
     const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
 
     const { data, error } = await db
@@ -49,7 +58,7 @@ export class YouTubeOutreachService {
       .order('posted_at', { ascending: false });
 
     if (error) {
-      return { postedLast24h: 0, dailyLimit, remainingToday: dailyLimit, cooldownMinutesLeft: 0 };
+      return { postedLast24h: 0, dailyLimit, remainingToday: dailyLimit, cooldownMinutesLeft: 0, intervalHours };
     }
 
     const rows = data || [];
@@ -59,13 +68,13 @@ export class YouTubeOutreachService {
     let cooldownMinutesLeft = 0;
     if (rows[0]?.posted_at) {
       const elapsedMs = Date.now() - new Date(rows[0].posted_at).getTime();
-      const gapMs = this.MIN_MINUTES_BETWEEN_COMMENTS * 60 * 1000;
+      const gapMs = minGapMinutes * 60 * 1000;
       if (elapsedMs < gapMs) {
         cooldownMinutesLeft = Math.ceil((gapMs - elapsedMs) / 60000);
       }
     }
 
-    return { postedLast24h, dailyLimit, remainingToday, cooldownMinutesLeft };
+    return { postedLast24h, dailyLimit, remainingToday, cooldownMinutesLeft, intervalHours };
   }
 
   static getConfigStatus(): { canSearch: boolean; canPost: boolean } {

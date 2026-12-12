@@ -143,7 +143,7 @@ export async function getYouTubeOutreachWorkspaceAction() {
       error: e?.message || 'Failed to load YouTube outreach queue.',
       comments: [],
       config: { canSearch: false, canPost: false },
-      quota: { postedLast24h: 0, dailyLimit: 8, remainingToday: 8, cooldownMinutesLeft: 0 },
+      quota: { postedLast24h: 0, dailyLimit: 8, remainingToday: 8, cooldownMinutesLeft: 0, intervalHours: 3 },
     };
   }
 }

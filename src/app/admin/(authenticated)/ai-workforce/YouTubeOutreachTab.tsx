@@ -55,7 +55,15 @@ export default function YouTubeOutreachTab({ onNotifySuccess, onNotifyError }: P
     dailyLimit: number;
     remainingToday: number;
     cooldownMinutesLeft: number;
-  }>({ postedLast24h: 0, dailyLimit: 8, remainingToday: 8, cooldownMinutesLeft: 0 });
+    intervalHours?: number;
+  }>({ postedLast24h: 0, dailyLimit: 8, remainingToday: 8, cooldownMinutesLeft: 0, intervalHours: 3 });
+
+  const formatCooldown = (mins: number) => {
+    if (mins < 60) return `${mins}m`;
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    return m > 0 ? `${h}h ${m}m` : `${h}h`;
+  };
   const [comments, setComments] = useState<YouTubeOutreachCommentDTO[]>([]);
   const [commentEdits, setCommentEdits] = useState<Record<string, string>>({});
   const [queueFilter, setQueueFilter] = useState<'draft' | 'queued' | 'posted' | 'dismissed' | 'all'>('draft');
@@ -201,7 +209,7 @@ export default function YouTubeOutreachTab({ onNotifySuccess, onNotifyError }: P
       }
       setComments((prev) => prev.map((c) => (c.id === id ? res.comment! : c)));
       if (res.outcome === 'queued') {
-        onNotifySuccess('Approved & queued! The scheduled drip job will automatically post it safely within your 8/day & 5-min rules.');
+        onNotifySuccess(`Approved & queued! The drip schedule posts 1 comment every ${quota.intervalHours ?? 3} hours (max ${quota.dailyLimit}/24h).`);
       } else {
         onNotifySuccess('Comment posted live to YouTube as Nilathra Collection!');
       }
@@ -278,9 +286,9 @@ export default function YouTubeOutreachTab({ onNotifySuccess, onNotifyError }: P
                   ? quota.remainingToday <= 0
                     ? ' · Resumes when 24h window resets'
                     : quota.cooldownMinutesLeft > 0
-                      ? ` · Next auto-post in ~${quota.cooldownMinutesLeft}m (15m cron)`
-                      : ' · Next auto-post on next 15m cron'
-                  : ' · Approve anytime'}
+                      ? ` · Next auto-post in ~${formatCooldown(quota.cooldownMinutesLeft)} (1 every ${quota.intervalHours ?? 3}h)`
+                      : ` · Next auto-post on next cron (1 every ${quota.intervalHours ?? 3}h)`
+                  : ` · 1 every ${quota.intervalHours ?? 3}h (approve anytime)`}
               </span>
             </div>
           </div>
