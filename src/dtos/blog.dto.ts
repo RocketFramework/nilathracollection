@@ -12,3 +12,15 @@ export interface AdminBlogPostDTO {
   created_at: string | null;
   source_run_id: string | null;
 }
+
+export interface BlogLibraryImageDTO {
+  id: string;
+  image_url: string;
+  title: string;
+  theme_tags: string;
+  used_count: number;
+  last_used_at: string | null;
+  is_active: boolean;
+  created_at: string;
+}
+

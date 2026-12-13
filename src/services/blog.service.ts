@@ -4,7 +4,7 @@ import { createClient } from '@/utils/supabase/server';
 import { UserService } from '@/services/user.service';
 import { blogPosts as staticBlogPosts, BlogPost } from '@/data/blog-posts';
 import { BlogDraftOutputDTO } from '@/dtos/ai-workforce.dto';
-import { AdminBlogPostDTO } from '@/dtos/blog.dto';
+import { AdminBlogPostDTO, BlogLibraryImageDTO } from '@/dtos/blog.dto';
 
 function formatBlogDate(isoOrDate?: string | null): string {
   const d = isoOrDate ? new Date(isoOrDate) : new Date();
@@ -115,6 +115,9 @@ export class BlogService {
       }
       throw new Error(error.message);
     }
+
+    // Track usage if this hero image came from the uploaded Blog Media Library
+    await this.markLibraryImageUsedByUrl(payload.image).catch(() => {});
 
     return { id: data.id, slug: data.slug };
   }
@@ -254,5 +257,120 @@ export class BlogService {
     }
 
     return { slug: existing.slug };
+  }
+
+  /**
+   * Lists uploaded Blog Media Library images (unused & least-recently-used first)
+   * for Aria's Auto-Pilot and manual blog drafting.
+   */
+  static async listBlogLibraryImages(options?: {
+    activeOnly?: boolean;
+    skipAuthCheck?: boolean;
+  }): Promise<BlogLibraryImageDTO[]> {
+    if (!options?.skipAuthCheck) {
+      await this.assertAdminAccess();
+    }
+    const db = createAdminClient();
+    let query = db
+      .from('blog_image_library')
+      .select('*')
+      .order('used_count', { ascending: true })
+      .order('last_used_at', { ascending: true, nullsFirst: true })
+      .order('created_at', { ascending: false });
+
+    if (options?.activeOnly) {
+      query = query.eq('is_active', true);
+    }
+
+    const { data, error } = await query;
+    if (error) {
+      if (error.code === '42P01') return [];
+      throw new Error(error.message);
+    }
+
+    return (data || []).map((row: any): BlogLibraryImageDTO => ({
+      id: row.id,
+      image_url: row.image_url,
+      title: row.title,
+      theme_tags: row.theme_tags || '',
+      used_count: Number(row.used_count || 0),
+      last_used_at: row.last_used_at || null,
+      is_active: row.is_active !== false,
+      created_at: row.created_at,
+    }));
+  }
+
+  static async addBlogLibraryImage(params: {
+    file: File;
+    title: string;
+    themeTags?: string;
+  }): Promise<BlogLibraryImageDTO> {
+    await this.assertAdminAccess();
+    const { url } = await this.uploadBlogImage(params.file);
+    const db = createAdminClient();
+
+    const cleanTitle =
+      String(params.title || '').trim() ||
+      params.file.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim() ||
+      'Luxury Sri Lanka Photo';
+
+    const { data, error } = await db
+      .from('blog_image_library')
+      .insert({
+        image_url: url,
+        title: cleanTitle,
+        theme_tags: String(params.themeTags || '').trim(),
+        used_count: 0,
+        is_active: true,
+      })
+      .select('*')
+      .single();
+
+    if (error) {
+      if (error.code === '42P01') {
+        throw new Error('Please run data/migrations/create_blog_image_library.sql in Supabase first.');
+      }
+      throw new Error(error.message);
+    }
+
+    return {
+      id: data.id,
+      image_url: data.image_url,
+      title: data.title,
+      theme_tags: data.theme_tags || '',
+      used_count: Number(data.used_count || 0),
+      last_used_at: data.last_used_at || null,
+      is_active: data.is_active !== false,
+      created_at: data.created_at,
+    };
+  }
+
+  static async deleteBlogLibraryImage(id: string): Promise<void> {
+    await this.assertAdminAccess();
+    const db = createAdminClient();
+    const { error } = await db.from('blog_image_library').delete().eq('id', id);
+    if (error) throw new Error(error.message);
+  }
+
+  static async markLibraryImageUsedByUrl(imageUrl?: string | null): Promise<void> {
+    const cleanUrl = String(imageUrl || '').trim();
+    if (!cleanUrl || !cleanUrl.startsWith('http')) return;
+    const db = createAdminClient();
+    const { data: match } = await db
+      .from('blog_image_library')
+      .select('id, used_count')
+      .eq('image_url', cleanUrl)
+      .maybeSingle();
+
+    if (!match?.id) return;
+    const nowIso = new Date().toISOString();
+    await db
+      .from('blog_image_library')
+      .update({
+        used_count: Number(match.used_count || 0) + 1,
+        last_used_at: nowIso,
+        updated_at: nowIso,
+      })
+      .eq('id', match.id);
   }
 }

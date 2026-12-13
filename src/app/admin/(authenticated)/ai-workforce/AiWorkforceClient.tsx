@@ -9,6 +9,7 @@ import ConciergeSpocStudioPanel from './ConciergeSpocStudioPanel';
 import CommunityGrowthStudioPanel from './CommunityGrowthStudioPanel';
 import FacebookPostPickerModal from './FacebookPostPickerModal';
 import GoogleTrendsBriefModal from './GoogleTrendsBriefModal';
+import BlogMediaLibraryModal from './BlogMediaLibraryModal';
 import {
   Bot,
   Sparkles,
@@ -137,6 +138,7 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
   const [runningAutopilot, setRunningAutopilot] = useState(false);
   const [fbPickerOpen, setFbPickerOpen] = useState(false);
   const [trendsModalOpen, setTrendsModalOpen] = useState(false);
+  const [mediaLibraryOpen, setMediaLibraryOpen] = useState(false);
   const [revising, setRevising] = useState(false);
   const [revisionInput, setRevisionInput] = useState('');
   const [publishing, setPublishing] = useState(false);
@@ -780,6 +782,14 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
                               </p>
                             </div>
                             <div className="flex items-center gap-2 flex-wrap">
+                              <button
+                                type="button"
+                                onClick={() => setMediaLibraryOpen(true)}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-bold shadow-2xs cursor-pointer"
+                              >
+                                <Upload size={13} className="text-amber-700" />
+                                Media Library
+                              </button>
                               <button
                                 type="button"
                                 onClick={() => setTrendsModalOpen(true)}
@@ -2033,6 +2043,15 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
           } finally {
             setGenerating(false);
           }
+        }}
+      />
+      {/* Blog Media Library Modal (Upload & Auto-Pick Unused Photos for Aria) */}
+      <BlogMediaLibraryModal
+        isOpen={mediaLibraryOpen}
+        onClose={() => setMediaLibraryOpen(false)}
+        onSelectForBrief={(imageUrl, title) => {
+          setBrief((prev) => ({ ...prev, heroImage: imageUrl }));
+          notifySuccess(`Selected "${title}" as the hero image for this brief.`);
         }}
       />
     </div>

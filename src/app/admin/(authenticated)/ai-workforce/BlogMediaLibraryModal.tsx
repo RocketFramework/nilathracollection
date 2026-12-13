@@ -1,0 +1,273 @@
+'use client';
+
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  Image as ImageIcon,
+  Upload,
+  Trash2,
+  X,
+  Loader2,
+  CheckCircle2,
+  Sparkles,
+} from 'lucide-react';
+import { BlogLibraryImageDTO } from '@/dtos/blog.dto';
+import {
+  listBlogLibraryImagesAction,
+  uploadBlogLibraryImageAction,
+  deleteBlogLibraryImageAction,
+} from '@/actions/blog.actions';
+
+interface Props {
+  isOpen: boolean;
+  onClose: () => void;
+  onSelectForBrief?: (imageUrl: string, title: string) => void;
+}
+
+export default function BlogMediaLibraryModal({ isOpen, onClose, onSelectForBrief }: Props) {
+  const [images, setImages] = useState<BlogLibraryImageDTO[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [titleInput, setTitleInput] = useState('');
+  const [tagsInput, setTagsInput] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const loadImages = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await listBlogLibraryImagesAction();
+      if (!res.success) {
+        setError(res.error || 'Failed to load media library.');
+      } else {
+        setImages(res.images);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (isOpen) {
+      loadImages();
+    }
+  }, [isOpen, loadImages]);
+
+  if (!isOpen) return null;
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+
+    setUploading(true);
+    setError(null);
+    setNotice(null);
+    let uploadedCount = 0;
+
+    try {
+      for (const file of files) {
+        const fd = new FormData();
+        fd.append('file', file);
+        const derivedTitle =
+          files.length === 1 && titleInput.trim()
+            ? titleInput.trim()
+            : file.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim();
+        fd.append('title', derivedTitle);
+        fd.append('themeTags', tagsInput.trim());
+
+        const res = await uploadBlogLibraryImageAction(fd);
+        if (!res.success || !res.image) {
+          setError(res.error || `Failed to upload ${file.name}`);
+        } else {
+          setImages((prev) => [res.image!, ...prev]);
+          uploadedCount++;
+        }
+      }
+
+      if (uploadedCount > 0) {
+        setTitleInput('');
+        setTagsInput('');
+        setNotice(`Uploaded ${uploadedCount} photo${uploadedCount > 1 ? 's' : ''} — Aria Auto-Pilot will prioritize unused photos automatically!`);
+      }
+    } finally {
+      setUploading(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    setDeletingId(id);
+    setError(null);
+    try {
+      const res = await deleteBlogLibraryImageAction(id);
+      if (!res.success) {
+        setError(res.error || 'Failed to delete image.');
+        return;
+      }
+      setImages((prev) => prev.filter((img) => img.id !== id));
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const unusedCount = images.filter((i) => i.used_count === 0).length;
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4">
+      <div className="bg-white rounded-2xl max-w-4xl w-full max-h-[90vh] flex flex-col shadow-2xl border border-[#E5E7EB] overflow-hidden">
+        {/* Header */}
+        <div className="bg-[#0F2421] text-white px-6 py-4 flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-[#D4AF37]/20 border border-[#D4AF37]/40 flex items-center justify-center">
+              <ImageIcon size={18} className="text-[#E8C868]" />
+            </div>
+            <div>
+              <h3 className="text-base font-bold font-playfair tracking-wide">
+                Aria&apos;s Blog Media Library ({images.length} photos · {unusedCount} unused)
+              </h3>
+              <p className="text-xs text-white/70">
+                Upload bespoke Sri Lanka photos here. Aria&apos;s Auto-Pilot automatically picks an <strong>unused</strong> matching photo for every auto-published blog (and Pinterest/Blogger post).
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-white/70 hover:text-white hover:bg-white/10"
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        {/* Upload Bar */}
+        <div className="px-6 py-4 bg-[#FAF8F4] border-b border-[#E5E0D8] space-y-3 shrink-0">
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center">
+            <input
+              type="text"
+              value={titleInput}
+              onChange={(e) => setTitleInput(e.target.value)}
+              placeholder="Photo title / scene (optional — defaults to filename)"
+              className="md:col-span-5 px-3 py-2 rounded-xl border border-neutral-200 text-xs bg-white"
+            />
+            <input
+              type="text"
+              value={tagsInput}
+              onChange={(e) => setTagsInput(e.target.value)}
+              placeholder="Tags / region (e.g. hatton, tea trails, honeymoon, yala, dubai)"
+              className="md:col-span-4 px-3 py-2 rounded-xl border border-neutral-200 text-xs bg-white"
+            />
+            <label className="md:col-span-3 inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#0F2421] hover:bg-black text-[#E8C868] text-xs font-bold cursor-pointer shadow-xs">
+              {uploading ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
+              <span>{uploading ? 'Uploading...' : 'Upload Photo(s)'}</span>
+              <input
+                type="file"
+                accept="image/*"
+                multiple
+                disabled={uploading}
+                onChange={handleFileUpload}
+                className="hidden"
+              />
+            </label>
+          </div>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto p-6 space-y-4">
+          {error && (
+            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium">
+              {error}
+            </div>
+          )}
+          {notice && (
+            <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold flex items-center gap-2">
+              <CheckCircle2 size={14} className="text-emerald-700 shrink-0" />
+              {notice}
+            </div>
+          )}
+
+          {loading ? (
+            <div className="py-12 flex items-center justify-center gap-2 text-xs text-neutral-500">
+              <Loader2 size={18} className="animate-spin text-emerald-700" />
+              Loading uploaded photos...
+            </div>
+          ) : images.length === 0 ? (
+            <div className="py-12 text-center space-y-2 text-neutral-500">
+              <ImageIcon size={36} className="mx-auto text-neutral-300" />
+              <p className="text-sm font-semibold text-neutral-700">No photos uploaded to Aria&apos;s Media Library yet</p>
+              <p className="text-xs max-w-md mx-auto">
+                Upload 5–20 high-res Sri Lanka luxury photos above (you can select multiple files at once). Aria will automatically pick fresh unused photos for every auto-published blog.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {images.map((img) => (
+                <div
+                  key={img.id}
+                  className="rounded-2xl border border-neutral-200 bg-white overflow-hidden flex flex-col shadow-2xs"
+                >
+                  <div className="relative h-36 bg-neutral-100 overflow-hidden">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={img.image_url}
+                      alt={img.title}
+                      className="w-full h-full object-cover"
+                    />
+                    <span
+                      className={`absolute top-2 left-2 px-2 py-0.5 rounded-full text-[10px] font-bold shadow-xs ${
+                        img.used_count === 0
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-white/90 text-neutral-700 border border-neutral-200'
+                      }`}
+                    >
+                      {img.used_count === 0 ? 'Unused (Priority)' : `Used ${img.used_count}x`}
+                    </span>
+                  </div>
+
+                  <div className="p-3 flex-1 flex flex-col justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-bold text-neutral-900 truncate" title={img.title}>
+                        {img.title}
+                      </div>
+                      {img.theme_tags && (
+                        <div className="text-[10px] text-neutral-500 truncate mt-0.5">
+                          Tags: {img.theme_tags}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-neutral-100">
+                      {onSelectForBrief ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onSelectForBrief(img.image_url, img.title);
+                            onClose();
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[11px] font-bold"
+                        >
+                          <Sparkles size={11} /> Use in Brief
+                        </button>
+                      ) : (
+                        <span />
+                      )}
+                      <button
+                        type="button"
+                        disabled={deletingId === img.id}
+                        onClick={() => handleDelete(img.id)}
+                        className="p-1.5 rounded-lg text-neutral-400 hover:text-rose-600 hover:bg-rose-50 disabled:opacity-50"
+                        title="Delete from media library"
+                      >
+                        {deletingId === img.id ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

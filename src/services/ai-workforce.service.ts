@@ -882,7 +882,23 @@ export class AiWorkforceService {
     completionTokens: number;
   }> {
     const todayStr = new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
-    const heroCatalog = this.CURATED_HERO_IMAGES.map((h) => `- ${h.url} (${h.theme})`).join('\n');
+    const uploadedLibrary = await BlogService.listBlogLibraryImages({
+      activeOnly: true,
+      skipAuthCheck: true,
+    }).catch(() => []);
+
+    const libraryCatalog = uploadedLibrary
+      .slice(0, 40)
+      .map(
+        (img) =>
+          `- ${img.image_url} (${img.title}${img.theme_tags ? ` | Tags: ${img.theme_tags}` : ''} | ${img.used_count === 0 ? 'UNUSED — STRONGLY PREFER' : `Used ${img.used_count}x`})`
+      )
+      .join('\n');
+
+    const fallbackCatalog = this.CURATED_HERO_IMAGES.map((h) => `- ${h.url} (${h.theme})`).join('\n');
+    const heroCatalog = libraryCatalog
+      ? `### Uploaded Blog Media Library (ALWAYS PREFER an UNUSED uploaded image that fits the topic!)\n${libraryCatalog}\n\n### Fallback Site Hero Images (only use if no uploaded photo fits)\n${fallbackCatalog}`
+      : fallbackCatalog;
 
     // Pull live Google search demand signals for the exact target source countries saved in Aria's Knowledge Base
     let liveTrendBlock = '';
@@ -976,10 +992,14 @@ export class AiWorkforceService {
     }
 
     const parsed = extractJsonObject(text);
-    const validHeroUrls = new Set(this.CURATED_HERO_IMAGES.map((h) => h.url));
+    const validHeroUrls = new Set([
+      ...uploadedLibrary.map((i) => i.image_url),
+      ...this.CURATED_HERO_IMAGES.map((h) => h.url),
+    ]);
+    const defaultHero = uploadedLibrary[0]?.image_url || '/images/hero/hatton-tea-estate-v3.webp';
     const chosenHero = validHeroUrls.has(parsed.heroImage)
       ? String(parsed.heroImage)
-      : '/images/hero/hatton-tea-estate.webp';
+      : defaultHero;
 
     return {
       brief: {
