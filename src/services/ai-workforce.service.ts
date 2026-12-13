@@ -6,6 +6,7 @@ import { UserService } from '@/services/user.service';
 import { BlogService } from '@/services/blog.service';
 import { LinkedInPublisherService } from '@/services/linkedin-publisher.service';
 import { BlogSyndicationService } from '@/services/blog-syndication.service';
+import { GoogleTrendsService, DEFAULT_TREND_COUNTRIES } from '@/services/google-trends.service';
 import {
   AI_MODEL_OPTIONS,
   AiAgentAuthorityLevel,
@@ -883,14 +884,37 @@ export class AiWorkforceService {
     const todayStr = new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
     const heroCatalog = this.CURATED_HERO_IMAGES.map((h) => `- ${h.url} (${h.theme})`).join('\n');
 
+    // Pull live Google search demand signals for the exact target source countries saved in Aria's Knowledge Base
+    let liveTrendBlock = '';
+    try {
+      const targetCountries = await GoogleTrendsService.getSavedTargetCountriesForAgent(agent.id);
+      const liveSignals = await GoogleTrendsService.fetchLiveSearchSignals(targetCountries);
+      if (liveSignals.length > 0) {
+        const grouped = new Map<string, string[]>();
+        for (const s of liveSignals) {
+          const key = `${s.countryName} (${s.countryCode})`;
+          if (!grouped.has(key)) grouped.set(key, []);
+          const arr = grouped.get(key)!;
+          if (arr.length < 12) arr.push(s.query);
+        }
+        const byMarket = Array.from(grouped.entries())
+          .map(([label, items]) => `### ${label}\n${items.map((q) => `- ${q}`).join('\n')}`)
+          .join('\n\n');
+        liveTrendBlock = `## Live Google Search Demand (User-Selected Target Countries: ${targetCountries.join(', ')})\n${byMarket}\n`;
+      }
+    } catch {
+      // non-fatal
+    }
+
     const systemPrompt = [
       'You are the Head of Editorial Strategy & Luxury Travel Trend Intelligence for Nilathra Collection (Sri Lanka & Maldives ultra-luxury DMC).',
       `Today's date is ${todayStr}.`,
-      'Your job is to sense current luxury travel trends, upcoming seasonal booking windows (next 30-90 days), wildlife/weather calendars in Sri Lanka, GCC/Dubai & European high-net-worth travel waves, and pick ONE high-opportunity, non-duplicate blog article topic.',
+      'Your job is to sense current luxury travel trends, upcoming seasonal booking windows (next 30-90 days), wildlife/weather calendars in Sri Lanka, and specifically what German, French, and Middle Eastern (UAE/GCC) luxury tourists search on Google when selecting a luxury travel agency / private DMC in Sri Lanka — then pick ONE high-opportunity, non-duplicate blog article topic.',
       '',
       '## Brand Knowledge Base',
       knowledgeContext || '(None)',
       '',
+      liveTrendBlock,
       agent.autopilot_focus_notes ? `## Director Focus Guidance\n${agent.autopilot_focus_notes}\n` : '',
       '## Existing Published Articles (DO NOT DUPLICATE ANY OF THESE)',
       existingCatalog || '(None)',

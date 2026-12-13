@@ -8,6 +8,7 @@ import LinkedInStudioPanel from './LinkedInStudioPanel';
 import ConciergeSpocStudioPanel from './ConciergeSpocStudioPanel';
 import CommunityGrowthStudioPanel from './CommunityGrowthStudioPanel';
 import FacebookPostPickerModal from './FacebookPostPickerModal';
+import GoogleTrendsBriefModal from './GoogleTrendsBriefModal';
 import {
   Bot,
   Sparkles,
@@ -135,6 +136,7 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
   const [generating, setGenerating] = useState(false);
   const [runningAutopilot, setRunningAutopilot] = useState(false);
   const [fbPickerOpen, setFbPickerOpen] = useState(false);
+  const [trendsModalOpen, setTrendsModalOpen] = useState(false);
   const [revising, setRevising] = useState(false);
   const [revisionInput, setRevisionInput] = useState('');
   const [publishing, setPublishing] = useState(false);
@@ -640,6 +642,26 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
                     <span className={`text-[10px] px-2 py-0.5 rounded-full ${isSelected ? 'bg-white/10 text-white/75' : 'bg-stone-100 text-stone-600'}`}>
                       {agent.model_name}
                     </span>
+                    {(agent.slug === 'blog-writer' || agent.allowed_tools.includes('draft_blog_post')) && (
+                      <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${isSelected ? 'bg-rose-500/20 text-rose-200 border-rose-400/30' : 'bg-rose-50 text-rose-700 border-rose-200'}`}>
+                        Blog · Pinterest · Blogger
+                      </span>
+                    )}
+                    {(agent.slug === 'linkedin-publisher' || agent.allowed_tools.includes('draft_linkedin_post')) && (
+                      <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${isSelected ? 'bg-sky-500/20 text-sky-200 border-sky-400/30' : 'bg-sky-50 text-sky-700 border-sky-200'}`}>
+                        LinkedIn
+                      </span>
+                    )}
+                    {(agent.slug === 'concierge-spoc' || agent.allowed_tools.includes('draft_spoc_reply')) && (
+                      <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${isSelected ? 'bg-green-500/20 text-green-200 border-green-400/30' : 'bg-green-50 text-green-700 border-green-200'}`}>
+                        Email · WhatsApp
+                      </span>
+                    )}
+                    {(agent.slug === 'community-growth' || agent.allowed_tools.includes('generate_group_share_pack')) && (
+                      <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${isSelected ? 'bg-amber-500/20 text-amber-200 border-amber-400/30' : 'bg-amber-50 text-amber-800 border-amber-200'}`}>
+                        FB Groups · YouTube
+                      </span>
+                    )}
                   </div>
 
                   <div className="mt-3 pt-2.5 border-t border-current/10 space-y-1">
@@ -757,14 +779,24 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
                                 {selectedAgent.name} automatically reads your active Knowledge Base and existing published articles before drafting.
                               </p>
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => setFbPickerOpen(true)}
-                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-900 text-xs font-bold shadow-2xs cursor-pointer"
-                            >
-                              <Sparkles size={13} className="text-blue-700" />
-                              Pick Post from Facebook Page
-                            </button>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <button
+                                type="button"
+                                onClick={() => setTrendsModalOpen(true)}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-bold shadow-2xs cursor-pointer"
+                              >
+                                <Sparkles size={13} className="text-emerald-700" />
+                                Google Trends &amp; Markets
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setFbPickerOpen(true)}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-900 text-xs font-bold shadow-2xs cursor-pointer"
+                              >
+                                <Sparkles size={13} className="text-blue-700" />
+                                Pick Post from Facebook Page
+                              </button>
+                            </div>
                           </div>
 
                           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1420,22 +1452,34 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
                           : `Active documents (both Global Brand KB and Agent-specific KB) are injected into every prompt for ${selectedAgent.name}.`}
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setKbForm({
-                          agent_id: selectedAgent.id,
-                          title: '',
-                          category: isConciergeSpocAgent ? 'Concierge Operations' : 'Brand & SOP',
-                          content: '',
-                          is_active: true,
-                        });
-                        setKbModalOpen(true);
-                      }}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0F2421] text-[#E8C868] text-xs font-semibold cursor-pointer"
-                    >
-                      <Plus size={14} /> {isConciergeSpocAgent ? 'Add Concierge SOP' : 'Add Knowledge Doc'}
-                    </button>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      {isBlogWriter && (
+                        <button
+                          type="button"
+                          onClick={() => setTrendsModalOpen(true)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-bold cursor-pointer"
+                        >
+                          <Sparkles size={14} className="text-emerald-700" />
+                          Google Trends &amp; Source Countries
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setKbForm({
+                            agent_id: selectedAgent.id,
+                            title: '',
+                            category: isConciergeSpocAgent ? 'Concierge Operations' : 'Brand & SOP',
+                            content: '',
+                            is_active: true,
+                          });
+                          setKbModalOpen(true);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0F2421] text-[#E8C868] text-xs font-semibold cursor-pointer"
+                      >
+                        <Plus size={14} /> {isConciergeSpocAgent ? 'Add Concierge SOP' : 'Add Knowledge Doc'}
+                      </button>
+                    </div>
                   </div>
 
                   <div className="space-y-3">
@@ -1948,6 +1992,46 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
             );
           } else {
             notifySuccess('Facebook post drafted by Aria — review and click Approve & Publish when ready!');
+          }
+        }}
+      />
+
+      {/* Google Trends Research & Knowledge Base Modal */}
+      <GoogleTrendsBriefModal
+        isOpen={trendsModalOpen}
+        agentId={selectedAgent?.id || ''}
+        onClose={() => setTrendsModalOpen(false)}
+        onKnowledgeSaved={(msg) => {
+          notifySuccess(msg);
+          if (selectedAgent) {
+            getAgentWorkspaceDataAction(selectedAgent.id).then((res) => {
+              if (res.success) setKnowledge(res.knowledge);
+            });
+          }
+        }}
+        onApplyBrief={async (selectedBrief, autoRun) => {
+          setBrief(selectedBrief);
+          if (!autoRun || !selectedAgent) {
+            notifySuccess('Loaded Google Trends brief into Aria’s form — tweak or click Generate Draft!');
+            return;
+          }
+          setGenerating(true);
+          setErrorBanner(null);
+          try {
+            const res = await runBlogWriterDraftAction(selectedAgent.id, selectedBrief);
+            if (!res.success || !res.run) {
+              setErrorBanner(res.error || 'Failed to generate trend-based blog draft.');
+              return;
+            }
+            setActiveRun(res.run);
+            if (res.run.output_json && typeof res.run.output_json === 'object' && 'content' in res.run.output_json) {
+              setEditableDraft(res.run.output_json as BlogDraftOutputDTO);
+            }
+            setRuns((prev) => [res.run!, ...prev.filter((r) => r.id !== res.run!.id)]);
+            refreshAgents();
+            notifySuccess('Aria drafted your Google Trends article — review and click Approve & Publish!');
+          } finally {
+            setGenerating(false);
           }
         }}
       />

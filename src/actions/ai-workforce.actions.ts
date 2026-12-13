@@ -5,6 +5,8 @@ import { AiWorkforceService } from '@/services/ai-workforce.service';
 import { BlogService } from '@/services/blog.service';
 import { LinkedInPublisherService } from '@/services/linkedin-publisher.service';
 import { FacebookPageService } from '@/services/facebook-page.service';
+import { GoogleTrendsService } from '@/services/google-trends.service';
+import { GoogleTrendsResearchResultDTO, TrendCountryCode } from '@/dtos/google-trends.dto';
 import {
   BlogDraftOutputDTO,
   BlogWriterBriefDTO,
@@ -274,5 +276,27 @@ export async function triggerAutonomousLinkedInRunAction(agentId: string) {
     };
   } catch (e: any) {
     return { success: false, error: e?.message || 'Autonomous LinkedIn cycle failed.' };
+  }
+}
+
+export async function researchGoogleTrendsForAriaAction(countries: TrendCountryCode[]) {
+  try {
+    const result = await GoogleTrendsService.researchLuxuryAgencyTrends(countries);
+    return { success: true, result };
+  } catch (e: any) {
+    return { success: false, error: e?.message || 'Failed to research Google Trends.' };
+  }
+}
+
+export async function saveGoogleTrendsToKnowledgeAction(
+  agentId: string,
+  result: GoogleTrendsResearchResultDTO
+) {
+  try {
+    const saved = await GoogleTrendsService.saveTrendsToAriaKnowledgeBase(agentId, result);
+    revalidatePath('/admin/ai-workforce');
+    return { success: true, saved };
+  } catch (e: any) {
+    return { success: false, error: e?.message || 'Failed to save Google Trends to Knowledge Base.' };
   }
 }
