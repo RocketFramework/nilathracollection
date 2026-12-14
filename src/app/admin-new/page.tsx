@@ -7959,11 +7959,14 @@ ${chauffeurHtml}
       if (!sendEmail) {
         // Mark as Accepted immediately so it appears right away in Finance Controlling
         // without requiring an email send + supplier outcome round-trip
-        await updatePurchaseOrderAction(poId, {
+        const updRes = await updatePurchaseOrderAction(poId, {
           status: 'Accepted',
-          accepted_date: new Date().toISOString(),
-          accepted_by_name: 'Direct / Internal PO (No Email)',
+          informed_date: new Date().toISOString(),
+          informed_by_name: 'Direct / Internal PO (No Email)',
         });
+        if (!updRes.success) {
+          throw new Error(updRes.error || 'PO was created, but failed to mark it Accepted.');
+        }
         alert(`Purchase Order ${poNum} created and marked Accepted (no email sent). It is now visible in Finance Controlling.`);
         setShowPoModal(false);
         setPoDiscount(0);

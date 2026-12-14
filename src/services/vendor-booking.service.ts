@@ -102,7 +102,7 @@ export class VendorBookingService {
                     const providerVehIds = new Set((transItin || []).map((t: any) => t.vehicle_id).filter(Boolean));
                     const { data: vehItin } = await supabase
                         .from('tour_itinerary_vehicles')
-                        .select('*, tour_itineraries(day_number)')
+                        .select('*, tour_itineraries(day_number, date)')
                         .eq('tour_id', bookingData.tour_id);
 
                     // Group legs by service date
@@ -176,6 +176,54 @@ export class VendorBookingService {
                             total_price_lkr: effectiveLkr,
                         });
                     }
+
+                    // Include any stay/leisure days that have a contracted vehicle in tour_itinerary_vehicles
+                    // even when no daily_activities(activity_type='travel') row exists for that day
+                    const coveredDayNums = new Set(
+                        poItems.map((it) => Number(it.day_number)).filter((n) => Number.isFinite(n) && n > 0)
+                    );
+                    const defaultFxRate =
+                        poItems.find((it) => it.fx_rate != null && Number(it.fx_rate) > 0)?.fx_rate ?? null;
+
+                    const extraVehByDay = new Map<number, { rate: number; date: string | null }>();
+                    for (const v of vehItin || []) {
+                        if (providerVehIds.size > 0 && !providerVehIds.has(v.vehicle_id)) continue;
+                        const dNum = Number((v as any).tour_itineraries?.day_number || v.day_number || 0);
+                        if (!dNum || coveredDayNums.has(dNum)) continue;
+                        const r = Number(v.contracted_per_day_rate || 0);
+                        if (r <= 0) continue;
+                        const dDate = (v as any).tour_itineraries?.date
+                            ? new Date((v as any).tour_itineraries.date).toISOString().split('T')[0]
+                            : null;
+                        const prev = extraVehByDay.get(dNum);
+                        extraVehByDay.set(dNum, {
+                            rate: (prev?.rate || 0) + r,
+                            date: prev?.date || dDate,
+                        });
+                    }
+
+                    for (const [dNum, info] of Array.from(extraVehByDay.entries()).sort((a, b) => a[0] - b[0])) {
+                        const dayTotalPrice = Math.round(info.rate * 100) / 100;
+                        const effectiveLkr =
+                            defaultFxRate != null && dayTotalPrice > 0
+                                ? Math.round(dayTotalPrice * Number(defaultFxRate) * 100) / 100
+                                : null;
+                        calculatedSubtotal += dayTotalPrice;
+                        poItems.push({
+                            id: crypto.randomUUID(),
+                            daily_activity_id: null,
+                            description: `Day ${dNum} Transport – Vehicle and Driver Stays`,
+                            service_date: info.date,
+                            quantity: 1,
+                            unit_price: dayTotalPrice,
+                            day_number: dNum,
+                            fx_rate: defaultFxRate,
+                            unit_price_lkr: effectiveLkr,
+                            total_price_lkr: effectiveLkr,
+                        });
+                    }
+
+                    poItems.sort((a, b) => Number(a.day_number || 0) - Number(b.day_number || 0));
 
                     // Fallback to agreed_price if daily_activities subtotal evaluated to 0
                     if (calculatedSubtotal === 0 && Number(bookingData.agreed_price) > 0) {
