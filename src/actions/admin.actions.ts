@@ -3652,6 +3652,28 @@ export async function updatePurchaseOrderAction(poId: string, updates: any) {
     }
 }
 
+export async function addPoVariationAction(params: {
+    poId: string;
+    description: string;
+    supplierAmount: number;
+    supplierCurrency: 'USD' | 'LKR';
+    fxRate?: number;
+    chargeMode: 'absorb' | 'charge_customer';
+    customerChargedUsd?: number;
+    notes?: string;
+}) {
+    try {
+        const result = await FinanceService.addPoVariationLine(params);
+        revalidatePath("/admin-new");
+        revalidatePath("/admin/payment-receive");
+        revalidatePath("/admin/reports/financial");
+        return { success: true, ...result };
+    } catch (error: any) {
+        console.error("Error in addPoVariationAction:", error);
+        return { success: false, error: error.message || "Failed to add PO extra/variation." };
+    }
+}
+
 export async function getTourExpensesAction(tourId: string) {
     try {
         const expenses = await TourExpenseService.getExpensesForTour(tourId);

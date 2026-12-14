@@ -1,4 +1,5 @@
 import { createAdminClient } from "@/utils/supabase/admin";
+import { CustomerInvoiceService } from "@/services/customer-invoice.service";
 import { DBPurchaseOrder, DBPurchaseOrderItem, DBSupplierInvoice, DBSupplierPayment } from "@/app/admin/(authenticated)/planner/types";
 
 export class FinanceService {
@@ -434,5 +435,123 @@ export class FinanceService {
             
         if (error) throw error;
         return true;
+    }
+
+    /**
+     * Adds a post-tour extra / variation line item directly onto an existing Accepted PO
+     * (preserving the original PO number and all recorded advance payments).
+     * Optionally creates a separate Supplementary Customer Invoice when charged to the guest.
+     */
+    static async addPoVariationLine(params: {
+        poId: string;
+        description: string;
+        supplierAmount: number;
+        supplierCurrency: 'USD' | 'LKR';
+        fxRate?: number;
+        chargeMode: 'absorb' | 'charge_customer';
+        customerChargedUsd?: number;
+        notes?: string;
+    }): Promise<{
+        poId: string;
+        poNumber: string;
+        newTotalAmount: number;
+        supplementaryInvoice: any | null;
+    }> {
+        const supabase = createAdminClient();
+        const desc = String(params.description || '').trim();
+        const supplierAmt = Number(params.supplierAmount);
+        if (!desc) throw new Error('Variation description is required.');
+        if (!Number.isFinite(supplierAmt) || supplierAmt <= 0) {
+            throw new Error('Supplier contracted extra amount must be greater than 0.');
+        }
+        if (params.chargeMode === 'charge_customer') {
+            const custAmt = Number(params.customerChargedUsd);
+            if (!Number.isFinite(custAmt) || custAmt <= 0) {
+                throw new Error('Customer charged amount (USD) must be greater than 0 when billing the customer.');
+            }
+        }
+
+        const { data: po, error: poErr } = await supabase
+            .from('purchase_orders')
+            .select('id, tour_id, po_number, vendor_name, currency, subtotal, total_amount, discount, tax, status, internal_notes')
+            .eq('id', params.poId)
+            .single();
+
+        if (poErr || !po) throw new Error('Purchase order not found.');
+        if (po.status === 'Cancelled') {
+            throw new Error('Cannot add a variation to a Cancelled PO.');
+        }
+
+        const poCurrency = (po.currency || 'USD').toUpperCase();
+        const fx = Number(params.fxRate) > 0 ? Number(params.fxRate) : 300;
+
+        let deltaInPoCurrency = supplierAmt;
+        let amountLkr = supplierAmt;
+        if (params.supplierCurrency === 'LKR') {
+            amountLkr = supplierAmt;
+            deltaInPoCurrency = poCurrency === 'LKR' ? supplierAmt : Number((supplierAmt / fx).toFixed(2));
+        } else {
+            amountLkr = Number((supplierAmt * fx).toFixed(2));
+            deltaInPoCurrency = poCurrency === 'LKR' ? amountLkr : supplierAmt;
+        }
+
+        const stamp = new Date().toISOString().slice(0, 10);
+        const billingTag =
+            params.chargeMode === 'charge_customer'
+                ? `Billed to Customer (USD ${Number(params.customerChargedUsd).toFixed(2)})`
+                : 'Absorbed by Nilathra';
+
+        const { error: itemErr } = await supabase
+            .from('purchase_order_items')
+            .insert({
+                purchase_order_id: po.id,
+                description: `[Post-Tour Extra] ${desc}`,
+                service_date: stamp,
+                quantity: 1,
+                unit_price: deltaInPoCurrency,
+                total_price: deltaInPoCurrency,
+                fx_rate: fx,
+                unit_price_lkr: amountLkr,
+                total_price_lkr: amountLkr,
+                special_notes: [billingTag, params.notes?.trim() || null].filter(Boolean).join(' · '),
+            });
+
+        if (itemErr) throw new Error(itemErr.message);
+
+        const newSubtotal = Number((Number(po.subtotal || 0) + deltaInPoCurrency).toFixed(2));
+        const newTotal = Number((Number(po.total_amount || 0) + deltaInPoCurrency).toFixed(2));
+        const auditNote = `[Variation ${stamp}]: ${desc} (+${poCurrency} ${deltaInPoCurrency.toFixed(2)} | ${billingTag})${params.notes?.trim() ? ` — ${params.notes.trim()}` : ''}`;
+        const combinedNotes = po.internal_notes ? `${po.internal_notes}\n${auditNote}` : auditNote;
+
+        const { error: updErr } = await supabase
+            .from('purchase_orders')
+            .update({
+                subtotal: newSubtotal,
+                total_amount: newTotal,
+                internal_notes: combinedNotes,
+                updated_at: new Date().toISOString(),
+            })
+            .eq('id', po.id);
+
+        if (updErr) throw new Error(updErr.message);
+
+        let supplementaryInvoice: any = null;
+        if (params.chargeMode === 'charge_customer' && po.tour_id) {
+            supplementaryInvoice = await CustomerInvoiceService.createSupplementaryInvoice({
+                tourId: po.tour_id,
+                description: desc,
+                chargedAmountUsd: Number(params.customerChargedUsd),
+                poNumber: po.po_number,
+                vendorName: po.vendor_name,
+                notes: params.notes,
+            });
+        }
+
+        return {
+            poId: po.id,
+            poNumber: po.po_number,
+            newTotalAmount: newTotal,
+            supplementaryInvoice,
+        };
     }
 }

@@ -683,4 +683,101 @@ export class CustomerInvoiceService {
 
         return true;
     }
+
+    /**
+     * Creates a separate Supplementary / Post-Tour Extra Customer Invoice on the same tour
+     * without mutating any already-issued or paid original tour invoice.
+     * The charged amount is explicitly entered by the user (never derived from contracted supplier cost).
+     */
+    static async createSupplementaryInvoice(params: {
+        tourId: string;
+        description: string;
+        chargedAmountUsd: number;
+        poNumber?: string;
+        vendorName?: string;
+        notes?: string;
+    }): Promise<any> {
+        const supabaseAdmin = createAdminClient();
+        const amount = Number(params.chargedAmountUsd);
+        if (!Number.isFinite(amount) || amount <= 0) {
+            throw new Error('Customer charged amount must be greater than 0.');
+        }
+
+        const { data: tour, error: tourErr } = await supabaseAdmin
+            .from('tours')
+            .select('id, tourist_id, planner_data')
+            .eq('id', params.tourId)
+            .single();
+
+        if (tourErr || !tour) {
+            throw new Error('Tour not found for supplementary invoice.');
+        }
+
+        // Inherit billing details from the tour's latest existing customer invoice if available
+        const { data: latestInv } = await supabaseAdmin
+            .from('customer_invoices')
+            .select('billing_details, currency')
+            .eq('tour_id', params.tourId)
+            .order('created_at', { ascending: false })
+            .limit(1)
+            .maybeSingle();
+
+        const currentYear = new Date().getFullYear();
+        const prefix = `INV-${currentYear}-`;
+        const { count } = await supabaseAdmin
+            .from('customer_invoices')
+            .select('*', { count: 'exact', head: true })
+            .ilike('invoice_number', `${prefix}%`);
+
+        const seq = (count || 0) + 1;
+        const invoiceNumber = `${prefix}${String(seq).padStart(4, '0')}-SUP`;
+
+        const refParts = [
+            params.poNumber ? `PO ${params.poNumber}` : null,
+            params.vendorName ? params.vendorName : null,
+        ].filter(Boolean);
+        const agencyNote = [
+            `Supplementary / Post-Tour Extra Charge${refParts.length ? ` (${refParts.join(' · ')})` : ''}`,
+            params.notes?.trim() || null,
+        ]
+            .filter(Boolean)
+            .join(' — ');
+
+        const { data: invoice, error: invErr } = await supabaseAdmin
+            .from('customer_invoices')
+            .insert({
+                tour_id: params.tourId,
+                tourist_id: tour.tourist_id,
+                amount,
+                currency: latestInv?.currency || tour.planner_data?.profile?.currency || 'USD',
+                status: 'Pending',
+                due_date: new Date().toISOString().split('T')[0],
+                invoice_number: invoiceNumber,
+                billing_details: latestInv?.billing_details || null,
+                agency_note: agencyNote,
+                discount_amount: 0,
+                tax_amount: 0,
+                service_fee_percentage: 0,
+            })
+            .select('*')
+            .single();
+
+        if (invErr || !invoice) {
+            throw new Error(invErr?.message || 'Failed to create supplementary customer invoice.');
+        }
+
+        const { error: itemErr } = await supabaseAdmin
+            .from('customer_invoice_items')
+            .insert({
+                invoice_id: invoice.id,
+                description: params.description.trim(),
+                amount,
+            });
+
+        if (itemErr) {
+            throw new Error(itemErr.message);
+        }
+
+        return invoice;
+    }
 }
