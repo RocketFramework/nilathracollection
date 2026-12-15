@@ -7,7 +7,7 @@ import SearchableUserSelect from '@/components/tasks/SearchableUserSelect';
 import type { TaskTemplateDTO, TaskUserOptionDTO, TaskDTO } from '@/dtos/task.dto';
 import { TASK_STEPS, PLANNER_STEP_TO_TASK_STEP } from '@/types/types';
 
-export default function AssignTaskButton({ tourId, plannerStepId }: { tourId: string | null; plannerStepId: string }) {
+export default function AssignTaskButton({ tourId, plannerStepId, onTasksChanged }: { tourId: string | null; plannerStepId: string; onTasksChanged?: () => void }) {
     const stepKey = PLANNER_STEP_TO_TASK_STEP[plannerStepId] || 'general';
     const stepLabel = TASK_STEPS.find(s => s.key === stepKey)?.label;
     const [open, setOpen] = useState(false);
@@ -54,6 +54,7 @@ export default function AssignTaskButton({ tourId, plannerStepId }: { tourId: st
             });
             setForm({ templateId: '', title: '', description: '', assignedTo: '', priority: 'medium', dueAt: '' });
             await load();
+            onTasksChanged?.();
         } catch (e: any) { setError(e.message); }
     });
 

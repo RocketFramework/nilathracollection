@@ -131,12 +131,13 @@ export async function deleteCommunityPostAction(postId: string) {
 
 export async function getYouTubeOutreachWorkspaceAction() {
   try {
-    const [comments, config, quota] = await Promise.all([
+    const [comments, config, quota, autoPilot] = await Promise.all([
       YouTubeOutreachService.listComments(50),
       Promise.resolve(YouTubeOutreachService.getConfigStatus()),
       YouTubeOutreachService.getDailyQuotaStatus(),
+      YouTubeOutreachService.getAutoPilotStatus(),
     ]);
-    return { success: true, comments, config, quota };
+    return { success: true, comments, config, quota, autoPilot };
   } catch (e: any) {
     return {
       success: false,
@@ -144,7 +145,31 @@ export async function getYouTubeOutreachWorkspaceAction() {
       comments: [],
       config: { canSearch: false, canPost: false },
       quota: { postedLast24h: 0, dailyLimit: 8, remainingToday: 8, cooldownMinutesLeft: 0, intervalHours: 3 },
+      autoPilot: { enabled: false, lastRunAt: null },
     };
+  }
+}
+
+export async function toggleYouTubeAutoPilotAction(enabled: boolean) {
+  try {
+    const res = await YouTubeOutreachService.setAutoPilotEnabled(enabled);
+    revalidatePath('/admin/ai-workforce');
+    return { success: true, enabled: res.enabled };
+  } catch (e: any) {
+    return { success: false, error: e?.message || 'Failed to update YouTube Auto-Pilot.' };
+  }
+}
+
+export async function runYouTubeAutoPilotNowAction() {
+  try {
+    const result = await YouTubeOutreachService.runAutoPilotSingleCycle({
+      skipAuthCheck: false,
+      ignoreCooldown: false,
+    });
+    revalidatePath('/admin/ai-workforce');
+    return { success: true, ...result };
+  } catch (e: any) {
+    return { success: false, error: e?.message || 'YouTube Auto-Pilot run failed.' };
   }
 }
 

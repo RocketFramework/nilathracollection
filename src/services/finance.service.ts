@@ -1,5 +1,6 @@
 import { createAdminClient } from "@/utils/supabase/admin";
 import { CustomerInvoiceService } from "@/services/customer-invoice.service";
+import { PoNumberService } from "@/services/po-number.service";
 import { DBPurchaseOrder, DBPurchaseOrderItem, DBSupplierInvoice, DBSupplierPayment } from "@/app/admin/(authenticated)/planner/types";
 
 export class FinanceService {
@@ -509,7 +510,6 @@ export class FinanceService {
                 service_date: stamp,
                 quantity: 1,
                 unit_price: deltaInPoCurrency,
-                total_price: deltaInPoCurrency,
                 fx_rate: fx,
                 unit_price_lkr: amountLkr,
                 total_price_lkr: amountLkr,
@@ -551,6 +551,164 @@ export class FinanceService {
             poId: po.id,
             poNumber: po.po_number,
             newTotalAmount: newTotal,
+            supplementaryInvoice,
+        };
+    }
+
+    /**
+     * Raises a brand-new standalone Hotel PO (e.g., guest adds an extra night at a new hotel)
+     * marked Accepted immediately for Finance Controlling, and optionally creates a separate
+     * Supplementary Customer Invoice (-SUP) in Collect Tourist Payment without touching
+     * any existing PO or original paid tour invoice.
+     */
+    static async createSupplementaryHotelPo(params: {
+        tourId: string;
+        hotelId?: string | null;
+        hotelName: string;
+        checkInDate: string;
+        nights: number;
+        rooms: number;
+        roomAndMealDetails?: string;
+        contractedRatePerRoomNight: number;
+        supplierCurrency: 'USD' | 'LKR';
+        fxRate?: number;
+        chargeMode: 'absorb' | 'charge_customer';
+        customerChargedUsd?: number;
+        notes?: string;
+    }): Promise<{
+        poId: string;
+        poNumber: string;
+        totalAmount: number;
+        currency: 'USD' | 'LKR';
+        supplementaryInvoice: any | null;
+    }> {
+        const supabase = createAdminClient();
+        const hotelName = String(params.hotelName || '').trim();
+        const nights = Math.max(1, Math.floor(Number(params.nights) || 1));
+        const rooms = Math.max(1, Math.floor(Number(params.rooms) || 1));
+        const unitRate = Number(params.contractedRatePerRoomNight);
+
+        if (!params.tourId) throw new Error('Tour ID is required.');
+        if (!hotelName) throw new Error('Hotel name is required.');
+        if (!params.checkInDate) throw new Error('Check-in date is required.');
+        if (!Number.isFinite(unitRate) || unitRate <= 0) {
+            throw new Error('Contracted rate per room per night must be greater than 0.');
+        }
+        if (params.chargeMode === 'charge_customer') {
+            const custAmt = Number(params.customerChargedUsd);
+            if (!Number.isFinite(custAmt) || custAmt <= 0) {
+                throw new Error('Customer charged amount (USD) must be greater than 0 when billing the guest.');
+            }
+        }
+
+        let vendorAddress = '';
+        let vendorPhone = '';
+        let vendorEmail = '';
+        if (params.hotelId) {
+            const { data: h } = await supabase
+                .from('hotels')
+                .select('address, phone, reservation_email, email')
+                .eq('id', params.hotelId)
+                .maybeSingle();
+            if (h) {
+                vendorAddress = h.address || '';
+                vendorPhone = h.phone || '';
+                vendorEmail = h.reservation_email || h.email || '';
+            }
+        }
+
+        const poNumber = await PoNumberService.getNextPoNumber('hotel');
+        const qty = rooms * nights;
+        const totalInCurrency = Number((qty * unitRate).toFixed(2));
+        const fx = Number(params.fxRate) > 0 ? Number(params.fxRate) : 300;
+        const unitLkr = params.supplierCurrency === 'LKR' ? unitRate : Number((unitRate * fx).toFixed(2));
+        const totalLkr = Number((qty * unitLkr).toFixed(2));
+        const nowIso = new Date().toISOString();
+        const stamp = nowIso.slice(0, 10);
+
+        const billingTag =
+            params.chargeMode === 'charge_customer'
+                ? `Billed to Customer (USD ${Number(params.customerChargedUsd).toFixed(2)})`
+                : 'Absorbed by Nilathra';
+
+        const staySummary = [
+            `${hotelName}`,
+            `${nights} Night${nights > 1 ? 's' : ''}, ${rooms} Room${rooms > 1 ? 's' : ''}`,
+            params.roomAndMealDetails?.trim() || null,
+            `Check-in ${params.checkInDate}`,
+        ]
+            .filter(Boolean)
+            .join(' · ');
+
+        const internalNotes = `[Supplementary Extra Hotel PO ${stamp}]: ${staySummary} | ${billingTag}${params.notes?.trim() ? ` — ${params.notes.trim()}` : ''}`;
+
+        const { data: createdPo, error: poErr } = await supabase
+            .from('purchase_orders')
+            .insert({
+                tour_id: params.tourId,
+                po_number: poNumber,
+                po_date: stamp,
+                hotel_id: params.hotelId || null,
+                vendor_type: 'hotel',
+                vendor_name: hotelName,
+                vendor_address: vendorAddress || null,
+                vendor_phone: vendorPhone || null,
+                vendor_email: vendorEmail || null,
+                currency: params.supplierCurrency,
+                status: 'Accepted',
+                subtotal: totalInCurrency,
+                discount: 0,
+                tax: 0,
+                total_amount: totalInCurrency,
+                advance_paid: 0,
+                internal_notes: internalNotes,
+                vendor_notes: params.notes?.trim() || null,
+                informed_by_name: 'Supplementary Extra Hotel Stay',
+                informed_date: nowIso,
+            })
+            .select('id, po_number')
+            .single();
+
+        if (poErr || !createdPo) {
+            throw new Error(poErr?.message || 'Failed to create supplementary hotel PO.');
+        }
+
+        // Insert unit-based line item (omit generated total_price so Postgres computes quantity * unit_price)
+        const { error: itemErr } = await supabase
+            .from('purchase_order_items')
+            .insert({
+                purchase_order_id: createdPo.id,
+                description: `[Extra Hotel Stay] ${staySummary}`,
+                service_date: params.checkInDate,
+                quantity: qty,
+                unit_price: unitRate,
+                fx_rate: fx,
+                unit_price_lkr: unitLkr,
+                total_price_lkr: totalLkr,
+                special_notes: [billingTag, params.notes?.trim() || null].filter(Boolean).join(' · '),
+            });
+
+        if (itemErr) {
+            throw new Error(itemErr.message);
+        }
+
+        let supplementaryInvoice: any = null;
+        if (params.chargeMode === 'charge_customer') {
+            supplementaryInvoice = await CustomerInvoiceService.createSupplementaryInvoice({
+                tourId: params.tourId,
+                description: `Extra Hotel Stay: ${staySummary}`,
+                chargedAmountUsd: Number(params.customerChargedUsd),
+                poNumber: createdPo.po_number,
+                vendorName: hotelName,
+                notes: params.notes,
+            });
+        }
+
+        return {
+            poId: createdPo.id,
+            poNumber: createdPo.po_number,
+            totalAmount: totalInCurrency,
+            currency: params.supplierCurrency,
             supplementaryInvoice,
         };
     }

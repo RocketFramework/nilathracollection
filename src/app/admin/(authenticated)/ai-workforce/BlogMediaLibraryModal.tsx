@@ -56,6 +56,51 @@ export default function BlogMediaLibraryModal({ isOpen, onClose, onSelectForBrie
 
   if (!isOpen) return null;
 
+  // Convert AVIF / WebP (including 10-bit/HDR AVIF bitstreams that server-side libheif rejects)
+  // into a clean, web- & social-ready JPEG in the browser before uploading.
+  const normalizeImageForUpload = async (file: File): Promise<File> => {
+    const lowerName = (file.name || '').toLowerCase();
+    const isAvifOrWebp =
+      file.type === 'image/avif' ||
+      file.type === 'image/webp' ||
+      lowerName.endsWith('.avif') ||
+      lowerName.endsWith('.webp');
+    if (!isAvifOrWebp) return file;
+
+    try {
+      const bitmap = await createImageBitmap(file);
+      const maxWidth = 1600;
+      const scale = bitmap.width > maxWidth ? maxWidth / bitmap.width : 1;
+      const targetW = Math.max(1, Math.round(bitmap.width * scale));
+      const targetH = Math.max(1, Math.round(bitmap.height * scale));
+
+      const canvas = document.createElement('canvas');
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        bitmap.close();
+        return file;
+      }
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, targetW, targetH);
+      ctx.drawImage(bitmap, 0, 0, targetW, targetH);
+      bitmap.close();
+
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob(resolve, 'image/jpeg', 0.92)
+      );
+      if (!blob) return file;
+
+      const jpgName = file.name.replace(/\.(avif|webp)$/i, '.jpg');
+      return new File([blob], jpgName.endsWith('.jpg') ? jpgName : `${jpgName}.jpg`, {
+        type: 'image/jpeg',
+      });
+    } catch {
+      return file;
+    }
+  };
+
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     if (files.length === 0) return;
@@ -66,19 +111,20 @@ export default function BlogMediaLibraryModal({ isOpen, onClose, onSelectForBrie
     let uploadedCount = 0;
 
     try {
-      for (const file of files) {
+      for (const rawFile of files) {
+        const file = await normalizeImageForUpload(rawFile);
         const fd = new FormData();
         fd.append('file', file);
         const derivedTitle =
           files.length === 1 && titleInput.trim()
             ? titleInput.trim()
-            : file.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim();
+            : rawFile.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim();
         fd.append('title', derivedTitle);
         fd.append('themeTags', tagsInput.trim());
 
         const res = await uploadBlogLibraryImageAction(fd);
         if (!res.success || !res.image) {
-          setError(res.error || `Failed to upload ${file.name}`);
+          setError(res.error || `Failed to upload ${rawFile.name}`);
         } else {
           setImages((prev) => [res.image!, ...prev]);
           uploadedCount++;
@@ -162,7 +208,7 @@ export default function BlogMediaLibraryModal({ isOpen, onClose, onSelectForBrie
               <span>{uploading ? 'Uploading...' : 'Upload Photo(s)'}</span>
               <input
                 type="file"
-                accept="image/*"
+                accept="image/jpeg,image/png,image/webp,image/avif,.jpg,.jpeg,.png,.webp,.avif,image/*"
                 multiple
                 disabled={uploading}
                 onChange={handleFileUpload}
@@ -170,6 +216,9 @@ export default function BlogMediaLibraryModal({ isOpen, onClose, onSelectForBrie
               />
             </label>
           </div>
+          <p className="text-[11px] text-neutral-500">
+            Supports <strong>JPG, PNG, WebP, and AVIF</strong> (up to 10 MB each — auto-optimized for blog, Pinterest, LinkedIn &amp; Blogger).
+          </p>
         </div>
 
         {/* Body */}

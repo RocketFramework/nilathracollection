@@ -1316,8 +1316,21 @@ export async function finalizeActivityPricesAction(
             // Agreed USD->LKR rates (manual). LKR amount = saved USD value x rate; never guessed when no rate is entered.
             const lkr = (usd: number | null | undefined, rate: number | null | undefined) =>
                 (usd != null && rate != null && Number(rate) > 0) ? Math.round(Number(usd) * Number(rate) * 100) / 100 : null;
-            const unitUsd = update.contracted_price !== undefined ? update.contracted_price : update.contracted_total_price;
-            const totalUsd = update.contracted_total_price !== undefined ? update.contracted_total_price : update.contracted_price;
+            let unitUsd = update.contracted_price !== undefined ? update.contracted_price : update.contracted_total_price;
+            let totalUsd = update.contracted_total_price !== undefined ? update.contracted_total_price : update.contracted_price;
+            // If only FX rate is being updated (e.g. applying FX rate across all rooms in a booking without changing each room's USD rate),
+            // read this activity's existing saved contracted USD prices so LKR is calculated from each room's own contracted rate.
+            if (update.contracted_fx_rate !== undefined && unitUsd === undefined && totalUsd === undefined) {
+                const { data: existingAct } = await adminSupabase
+                    .from('daily_activities')
+                    .select('contracted_price, contracted_total_price')
+                    .eq('id', update.id)
+                    .maybeSingle();
+                if (existingAct) {
+                    unitUsd = existingAct.contracted_price != null ? Number(existingAct.contracted_price) : (existingAct.contracted_total_price != null ? Number(existingAct.contracted_total_price) : null);
+                    totalUsd = existingAct.contracted_total_price != null ? Number(existingAct.contracted_total_price) : (existingAct.contracted_price != null ? Number(existingAct.contracted_price) : null);
+                }
+            }
             const unitLkr = update.contracted_fx_rate !== undefined ? lkr(unitUsd, update.contracted_fx_rate) : undefined;
             const totalLkr = update.contracted_fx_rate !== undefined ? lkr(totalUsd, update.contracted_fx_rate) : undefined;
             if (update.contracted_fx_rate !== undefined) {
@@ -3671,6 +3684,53 @@ export async function addPoVariationAction(params: {
     } catch (error: any) {
         console.error("Error in addPoVariationAction:", error);
         return { success: false, error: error.message || "Failed to add PO extra/variation." };
+    }
+}
+
+export async function createSupplementaryCustomerInvoiceAction(params: {
+    tourId: string;
+    description: string;
+    chargedAmountUsd: number;
+    poNumber?: string;
+    vendorName?: string;
+    notes?: string;
+}) {
+    try {
+        const invoice = await CustomerInvoiceService.createSupplementaryInvoice(params);
+        revalidatePath("/admin-new");
+        revalidatePath("/admin/payment-receive");
+        revalidatePath("/admin/reports/financial");
+        return { success: true, invoice };
+    } catch (error: any) {
+        console.error("Error in createSupplementaryCustomerInvoiceAction:", error);
+        return { success: false, error: error.message || "Failed to create supplementary customer invoice." };
+    }
+}
+
+export async function createSupplementaryHotelPoAction(params: {
+    tourId: string;
+    hotelId?: string | null;
+    hotelName: string;
+    checkInDate: string;
+    nights: number;
+    rooms: number;
+    roomAndMealDetails?: string;
+    contractedRatePerRoomNight: number;
+    supplierCurrency: 'USD' | 'LKR';
+    fxRate?: number;
+    chargeMode: 'absorb' | 'charge_customer';
+    customerChargedUsd?: number;
+    notes?: string;
+}) {
+    try {
+        const result = await FinanceService.createSupplementaryHotelPo(params);
+        revalidatePath("/admin-new");
+        revalidatePath("/admin/payment-receive");
+        revalidatePath("/admin/reports/financial");
+        return { success: true, ...result };
+    } catch (error: any) {
+        console.error("Error in createSupplementaryHotelPoAction:", error);
+        return { success: false, error: error.message || "Failed to create supplementary hotel PO." };
     }
 }
 

@@ -2,6 +2,7 @@ import { createAdminClient } from '@/utils/supabase/admin';
 import type {
     TaskDTO, CreateTaskDTO, TaskTemplateDTO, TaskTemplateInputDTO, TaskCategoryDTO,
     TaskCommentDTO, TaskEventDTO, TaskUserOptionDTO, TaskFiltersDTO, LeaderboardEntryDTO, TaskTourOptionDTO,
+    OperationTaskLinkDTO, CreateOperationTaskDTO,
 } from '@/dtos/task.dto';
 import type { TaskStatus } from '@/types/types';
 
@@ -73,7 +74,8 @@ export class TaskService {
             id: r.id, taskNo: Number(r.task_no), tourId: r.tour_id,
             tourCode: r.tour?.tour_code ?? null, tourTitle: r.tour?.title ?? null,
             templateId: r.template_id, title: r.title, description: r.description,
-            stepKey: r.step_key, priority: r.priority, status: r.status, dueAt: r.due_at,
+            stepKey: r.step_key, contextType: r.context_type ?? null, contextId: r.context_id ?? null,
+            priority: r.priority, status: r.status, dueAt: r.due_at,
             assignedTo: r.assigned_to, assignedToName: names[r.assigned_to] || 'Unknown',
             assignedBy: r.assigned_by, assignedByName: names[r.assigned_by] || 'Unknown',
             holdNote: r.hold_note, resumeOn: r.resume_on, reviewNote: r.review_note,
@@ -127,6 +129,7 @@ export class TaskService {
         const { data, error } = await db.from('tour_tasks').insert({
             tour_id: input.tourId ?? null, template_id: input.templateId ?? null,
             title: input.title, description: input.description ?? null, step_key: input.stepKey || 'general',
+            context_type: input.contextType ?? null, context_id: input.contextId ?? null,
             priority: input.priority, assigned_to: input.assignedTo, assigned_by: actorId, due_at: dueAt,
             due_offset_days: input.dueOffsetDays ?? null, due_offset_basis: input.dueOffsetBasis ?? null,
             requires_review: input.requiresReview ?? false, points: input.points ?? 10,
@@ -221,6 +224,174 @@ export class TaskService {
             n++;
         }
         return n;
+    }
+
+    // ---------- Operational Task Links Framework ----------
+    private static readonly OP_LINK_SELECT = `id, tour_id, entity_type, entity_id, operation_key, task_id, created_at, task:tour_tasks(id, task_no, title, status, assigned_to, due_at, created_at)`;
+
+    private static async hydrateOperationLinks(rows: any[]): Promise<OperationTaskLinkDTO[]> {
+        const validRows = (rows || []).filter((r: any) => r.task);
+        const names = await this.names(validRows.map((r: any) => r.task.assigned_to));
+        return validRows.map((r: any) => ({
+            id: r.id,
+            tourId: r.tour_id ?? null,
+            entityType: r.entity_type,
+            entityId: r.entity_id,
+            operationKey: r.operation_key,
+            taskId: r.task_id,
+            taskNo: Number(r.task.task_no),
+            taskTitle: r.task.title,
+            taskStatus: r.task.status,
+            assignedTo: r.task.assigned_to,
+            assignedToName: names[r.task.assigned_to] || 'Unknown',
+            dueAt: r.task.due_at ?? null,
+            createdAt: r.created_at,
+        }));
+    }
+
+    /** Batch-lists all operational task links for a tour (optionally filtered by entityType). */
+    static async listOperationTasksForTour(tourId: string, entityType?: string): Promise<OperationTaskLinkDTO[]> {
+        let q = this.db()
+            .from('task_operation_links')
+            .select(this.OP_LINK_SELECT)
+            .eq('tour_id', tourId)
+            .order('created_at', { ascending: false });
+        if (entityType) q = q.eq('entity_type', entityType);
+        const { data, error } = await q;
+        if (error) {
+            // Gracefully return empty if migration hasn't been executed yet
+            if (error.code === '42P01' || error.code === 'PGRST205') return [];
+            throw new Error(error.message);
+        }
+        return this.hydrateOperationLinks(data || []);
+    }
+
+    /**
+     * Idempotently creates a tracked operational task for a specific entity/activity
+     * (e.g. customer_invoice + share_invoice) and assigns it to the tour's SPOC (tours.agent_id).
+     */
+    static async createOperationTask(
+        input: CreateOperationTaskDTO,
+        actorId: string
+    ): Promise<{ link: OperationTaskLinkDTO; created: boolean; task?: TaskDTO }> {
+        const db = this.db();
+
+        // 1. Check if a link already exists for (entity_type, entity_id, operation_key)
+        const { data: existing, error: existErr } = await db
+            .from('task_operation_links')
+            .select(this.OP_LINK_SELECT)
+            .eq('entity_type', input.entityType)
+            .eq('entity_id', input.entityId)
+            .eq('operation_key', input.operationKey)
+            .maybeSingle();
+
+        if (existErr) {
+            if (existErr.code === '42P01' || existErr.code === 'PGRST205') {
+                throw new Error('The task_operation_links table is not set up yet. Please run data/migrations/create_task_operation_links.sql in Supabase first.');
+            }
+            throw new Error(existErr.message);
+        }
+
+        if (existing && (existing as any).task) {
+            const [hydrated] = await this.hydrateOperationLinks([existing]);
+            return { link: hydrated, created: false };
+        }
+
+        // 2. Resolve assignee: explicit override -> requested role (e.g. finance) -> tour SPOC (tours.agent_id) -> actor
+        let assignee = input.assignedTo || '';
+        if (!assignee && input.assigneeRole === 'finance') {
+            const { data: finRoles } = await db
+                .from('user_roles')
+                .select('user_id, roles!inner(name)')
+                .eq('roles.name', 'finance')
+                .limit(1);
+            if (finRoles && finRoles.length > 0 && finRoles[0].user_id) {
+                assignee = finRoles[0].user_id;
+            } else {
+                const { data: finProfiles } = await db
+                    .from('finance_profiles')
+                    .select('id')
+                    .limit(1);
+                if (finProfiles && finProfiles.length > 0 && finProfiles[0].id) {
+                    assignee = finProfiles[0].id;
+                }
+            }
+        }
+        if (!assignee && input.assigneeRole === 'admin') {
+            const { data: adminRoles } = await db
+                .from('user_roles')
+                .select('user_id, roles!inner(name)')
+                .eq('roles.name', 'admin')
+                .limit(1);
+            if (adminRoles && adminRoles.length > 0 && adminRoles[0].user_id) {
+                assignee = adminRoles[0].user_id;
+            }
+        }
+        if (!assignee && input.tourId) {
+            const { data: tour } = await db
+                .from('tours')
+                .select('agent_id')
+                .eq('id', input.tourId)
+                .maybeSingle();
+            if (tour?.agent_id) assignee = tour.agent_id;
+        }
+        if (!assignee) assignee = actorId;
+
+        // 3. Create the task in tour_tasks
+        const task = await this.createTask(
+            {
+                tourId: input.tourId,
+                title: input.title,
+                description: input.description ?? null,
+                stepKey: input.stepKey,
+                contextType: input.entityType,
+                contextId: input.entityId,
+                priority: input.priority || 'high',
+                assignedTo: assignee,
+                dueOffsetDays: input.dueOffsetDays ?? 1,
+                dueOffsetBasis: input.dueOffsetBasis ?? 'creation',
+                requiresReview: input.requiresReview ?? false,
+                points: input.points ?? 10,
+            },
+            actorId
+        );
+
+        // 4. Persist the operational link (enforces uniqueness at DB level)
+        const { data: inserted, error: insErr } = await db
+            .from('task_operation_links')
+            .insert({
+                tour_id: input.tourId,
+                entity_type: input.entityType,
+                entity_id: input.entityId,
+                operation_key: input.operationKey,
+                task_id: task.id,
+                created_by: actorId,
+            })
+            .select(this.OP_LINK_SELECT)
+            .single();
+
+        if (insErr) {
+            // Handle concurrent click race cleanly
+            if (insErr.code === '23505') {
+                await this.deleteTask(task.id).catch(() => {});
+                const { data: raceExisting } = await db
+                    .from('task_operation_links')
+                    .select(this.OP_LINK_SELECT)
+                    .eq('entity_type', input.entityType)
+                    .eq('entity_id', input.entityId)
+                    .eq('operation_key', input.operationKey)
+                    .maybeSingle();
+                if (raceExisting) {
+                    const [hydrated] = await this.hydrateOperationLinks([raceExisting]);
+                    return { link: hydrated, created: false };
+                }
+            }
+            await this.deleteTask(task.id).catch(() => {});
+            throw new Error(insErr.message);
+        }
+
+        const [hydrated] = await this.hydrateOperationLinks([inserted]);
+        return { link: hydrated, created: true, task };
     }
 
     /** Stores proof photos/files in the existing payment-proofs bucket under task-proofs/. */

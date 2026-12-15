@@ -10,6 +10,8 @@ import CommunityGrowthStudioPanel from './CommunityGrowthStudioPanel';
 import FacebookPostPickerModal from './FacebookPostPickerModal';
 import GoogleTrendsBriefModal from './GoogleTrendsBriefModal';
 import BlogMediaLibraryModal from './BlogMediaLibraryModal';
+import { listBlogLibraryImagesAction } from '@/actions/blog.actions';
+import type { BlogLibraryImageDTO } from '@/dtos/blog.dto';
 import {
   Bot,
   Sparkles,
@@ -139,6 +141,20 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
   const [fbPickerOpen, setFbPickerOpen] = useState(false);
   const [trendsModalOpen, setTrendsModalOpen] = useState(false);
   const [mediaLibraryOpen, setMediaLibraryOpen] = useState(false);
+  const [blogLibraryImages, setBlogLibraryImages] = useState<BlogLibraryImageDTO[]>([]);
+
+  const loadBlogLibraryImages = async () => {
+    try {
+      const res = await listBlogLibraryImagesAction();
+      if (res.success) setBlogLibraryImages(res.images);
+    } catch {
+      // ignore
+    }
+  };
+
+  useEffect(() => {
+    loadBlogLibraryImages();
+  }, []);
   const [revising, setRevising] = useState(false);
   const [revisionInput, setRevisionInput] = useState('');
   const [publishing, setPublishing] = useState(false);
@@ -873,25 +889,50 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
                               <label className="block text-xs font-semibold text-[#374151] mb-1">Cover Image</label>
                               <div className="flex gap-2">
                                 <select
-                                  value={SITE_HERO_IMAGES.some((i) => i.url === brief.heroImage) ? brief.heroImage : '__custom__'}
+                                  value={
+                                    blogLibraryImages.some((i) => i.image_url === brief.heroImage) ||
+                                    SITE_HERO_IMAGES.some((i) => i.url === brief.heroImage)
+                                      ? brief.heroImage
+                                      : '__custom__'
+                                  }
                                   onChange={(e) => {
                                     if (e.target.value !== '__custom__') setBrief({ ...brief, heroImage: e.target.value });
                                   }}
-                                  className="flex-1 px-3 py-2 rounded-xl border border-[#D1D5DB] text-sm bg-white"
+                                  className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-[#D1D5DB] text-sm bg-white"
                                 >
-                                  {SITE_HERO_IMAGES.map((img) => (
-                                    <option key={img.url} value={img.url}>{img.label}</option>
-                                  ))}
-                                  {!SITE_HERO_IMAGES.some((i) => i.url === brief.heroImage) && (
-                                    <option value="__custom__">Uploaded Custom Image</option>
+                                  {blogLibraryImages.length > 0 && (
+                                    <optgroup label="Aria's Media Library (Uploaded Photos)">
+                                      {blogLibraryImages.map((img) => (
+                                        <option key={img.id} value={img.image_url}>
+                                          {img.title} {img.used_count === 0 ? '★ Unused' : `(Used ${img.used_count}x)`}
+                                        </option>
+                                      ))}
+                                    </optgroup>
                                   )}
+                                  <optgroup label="Site Hero Images">
+                                    {SITE_HERO_IMAGES.map((img) => (
+                                      <option key={img.url} value={img.url}>{img.label}</option>
+                                    ))}
+                                  </optgroup>
+                                  {!blogLibraryImages.some((i) => i.image_url === brief.heroImage) &&
+                                    !SITE_HERO_IMAGES.some((i) => i.url === brief.heroImage) && (
+                                      <option value="__custom__">Uploaded Custom Image</option>
+                                    )}
                                 </select>
-                                <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#D1D5DB] bg-[#FAF8F5] hover:bg-gray-100 text-xs font-semibold cursor-pointer">
+                                <button
+                                  type="button"
+                                  onClick={() => setMediaLibraryOpen(true)}
+                                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#D4AF37]/60 bg-[#FAF8F5] hover:bg-[#F3ECE0] text-xs font-semibold text-[#0F2421] cursor-pointer shrink-0"
+                                  title="Browse & pick visually from Aria's Media Library"
+                                >
+                                  <span>Library</span>
+                                </button>
+                                <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#D1D5DB] bg-[#FAF8F5] hover:bg-gray-100 text-xs font-semibold cursor-pointer shrink-0">
                                   {uploadingImg ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
                                   <span>Upload</span>
                                   <input
                                     type="file"
-                                    accept="image/*"
+                                    accept="image/jpeg,image/png,image/webp,image/avif,.jpg,.jpeg,.png,.webp,.avif,image/*"
                                     className="hidden"
                                     disabled={uploadingImg}
                                     onChange={(e) => handleUploadHeroImage(e.target.files?.[0] || null, 'brief')}
@@ -1185,11 +1226,19 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
                                       onChange={(e) => setEditableDraft({ ...editableDraft, image: e.target.value })}
                                       className="flex-1 px-3 py-2 rounded-xl border border-[#D1D5DB] text-xs font-mono"
                                     />
-                                    <label className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-[#D1D5DB] bg-[#FAF8F5] text-xs font-semibold cursor-pointer">
+                                    <button
+                                      type="button"
+                                      onClick={() => setMediaLibraryOpen(true)}
+                                      className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-[#D4AF37]/60 bg-[#FAF8F5] hover:bg-[#F3ECE0] text-xs font-semibold text-[#0F2421] cursor-pointer shrink-0"
+                                      title="Pick cover image from Aria's Media Library"
+                                    >
+                                      <span>Library</span>
+                                    </button>
+                                    <label className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-[#D1D5DB] bg-[#FAF8F5] text-xs font-semibold cursor-pointer shrink-0">
                                       <Upload size={13} />
                                       <input
                                         type="file"
-                                        accept="image/*"
+                                        accept="image/jpeg,image/png,image/webp,image/avif,.jpg,.jpeg,.png,.webp,.avif,image/*"
                                         className="hidden"
                                         onChange={(e) => handleUploadHeroImage(e.target.files?.[0] || null, 'draft')}
                                       />
@@ -2048,10 +2097,19 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
       {/* Blog Media Library Modal (Upload & Auto-Pick Unused Photos for Aria) */}
       <BlogMediaLibraryModal
         isOpen={mediaLibraryOpen}
-        onClose={() => setMediaLibraryOpen(false)}
+        onClose={() => {
+          setMediaLibraryOpen(false);
+          loadBlogLibraryImages();
+        }}
         onSelectForBrief={(imageUrl, title) => {
           setBrief((prev) => ({ ...prev, heroImage: imageUrl }));
-          notifySuccess(`Selected "${title}" as the hero image for this brief.`);
+          if (editableDraft) {
+            setEditableDraft((prev) => (prev ? { ...prev, image: imageUrl } : prev));
+            notifySuccess(`Assigned "${title}" as the cover image for this blog draft.`);
+          } else {
+            notifySuccess(`Selected "${title}" as the cover image for this brief.`);
+          }
+          loadBlogLibraryImages();
         }}
       />
     </div>

@@ -127,18 +127,39 @@ export class BlogService {
     if (file.size > 10 * 1024 * 1024) throw new Error('Image is too large (max 10 MB).');
 
     const buffer = Buffer.from(await file.arrayBuffer());
-    const optimizedBuffer = await sharp(buffer)
-      .resize({ width: 1600, withoutEnlargement: true })
-      .jpeg({ quality: 88, mozjpeg: true })
-      .toBuffer();
+    const lowerName = (file.name || '').toLowerCase();
+    let uploadBuffer: Buffer;
+    let ext = 'jpg';
+    let contentType = 'image/jpeg';
+
+    try {
+      uploadBuffer = await sharp(buffer, { failOn: 'none' })
+        .rotate()
+        .resize({ width: 1600, withoutEnlargement: true })
+        .jpeg({ quality: 88, mozjpeg: true })
+        .toBuffer();
+    } catch {
+      // Fallback if an unusual AVIF/WebP variant cannot be transcoded by sharp
+      uploadBuffer = buffer;
+      if (file.type === 'image/avif' || lowerName.endsWith('.avif')) {
+        ext = 'avif';
+        contentType = 'image/avif';
+      } else if (file.type === 'image/webp' || lowerName.endsWith('.webp')) {
+        ext = 'webp';
+        contentType = 'image/webp';
+      } else if (file.type === 'image/png' || lowerName.endsWith('.png')) {
+        ext = 'png';
+        contentType = 'image/png';
+      }
+    }
 
     const db = createAdminClient();
-    const filePath = `blog-images/${Date.now()}_${Math.random().toString(36).slice(2, 10)}.jpg`;
+    const filePath = `blog-images/${Date.now()}_${Math.random().toString(36).slice(2, 10)}.${ext}`;
 
     const { error: uploadError } = await db.storage
       .from('payment-proofs')
-      .upload(filePath, optimizedBuffer, {
-        contentType: 'image/jpeg',
+      .upload(filePath, uploadBuffer, {
+        contentType,
         cacheControl: '31536000',
         upsert: false,
       });

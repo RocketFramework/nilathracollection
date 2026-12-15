@@ -1,6 +1,9 @@
 "use client";
 
 import AssignTaskButton from '@/components/tasks/AssignTaskButton';
+import OperationTaskButton, { buildOperationTaskMapKey } from '@/components/tasks/OperationTaskButton';
+import { listOperationTasksForTourAction, listTasksAction } from '@/actions/task.actions';
+import type { OperationTaskLinkDTO, TaskDTO } from '@/dtos/task.dto';
 import { PriceResolutionService, NOT_NEGOTIATED_LABEL } from '@/services/price-resolution.service';
 import React, { useState, useEffect, useMemo, startTransition } from 'react';
 import { createPortal } from 'react-dom';
@@ -89,7 +92,7 @@ import {
   FileSpreadsheet,
   Lock as LockIcon,
 } from 'lucide-react';
-import { TrackType, BasicStep, PrepareBasicSubStep, FinalStep, TravelStyle, Gender, RequestType, RequestStatus, TRAVEL_STYLES, GENDERS, REQUEST_TYPES, REQUEST_STATUSES, BINDABLE_BLOCK_TYPES, BindableBlockType, ITINERARY_BLOCK_TYPES, ItineraryBlockType, ItineraryBlockTypes, TierSettingDefinitions, RoomSizeName, GUIDE_RATE_KEYS, TravelStyleSettingKeys, Settings, VendorEmailStatus, VENDOR_EMAIL_STATUSES, TOUR_EXPENSE_CATEGORIES, TourExpenseCategory } from '../../types/types';
+import { TrackType, BasicStep, PrepareBasicSubStep, FinalStep, TravelStyle, Gender, RequestType, RequestStatus, TRAVEL_STYLES, GENDERS, REQUEST_TYPES, REQUEST_STATUSES, BINDABLE_BLOCK_TYPES, BindableBlockType, ITINERARY_BLOCK_TYPES, ItineraryBlockType, ItineraryBlockTypes, TierSettingDefinitions, RoomSizeName, GUIDE_RATE_KEYS, TravelStyleSettingKeys, Settings, VendorEmailStatus, VENDOR_EMAIL_STATUSES, TOUR_EXPENSE_CATEGORIES, TourExpenseCategory, PLANNER_STEP_TO_TASK_STEP } from '../../types/types';
 import { TourExpenseDTO } from '@/dtos/tour-expense.dto';
 import { ItineraryElements, TouristActivity, TripData, InternalItineraryBlock, BlockComment, DraftItineraryVersion, ItineraryLock, TourSharedEmail, TourRfqEmail, TourRfpEmail, ProfitLossLineItem, ProfitLossCustomerItem, ProfitLossSummary } from '../../other/interfaces';
 import { POStatus } from '../../types/finance';
@@ -202,7 +205,8 @@ import {
   getTourCodeAction,
   deleteTourExpenseAction,
   getUserRoleAction,
-  splitHotelStayRoomsAction
+  splitHotelStayRoomsAction,
+  createSupplementaryCustomerInvoiceAction
 } from '@/actions/admin.actions';
 import { SaveTourConciergeItemDTO } from '@/dtos/tour-concierge.dto';
 import { MasterDataService, SeamlessConciergeCostItem } from '@/services/master-data.service';
@@ -820,6 +824,11 @@ function PlannerWizardWorkspace() {
   const [poExclusiveBooking, setPoExclusiveBooking] = useState<string>('');
   const [poVendorNotes, setPoVendorNotes] = useState<string>('');
   const [poVendorType, setPoVendorType] = useState<'hotel' | 'vendor' | 'transport_provider' | 'tour_guide' | 'driver' | 'restaurant'>('hotel');
+  // Extra / Supplementary Charge toggle inside standard PO Modal
+  const [poIsExtraCharge, setPoIsExtraCharge] = useState<boolean>(false);
+  const [poExtraChargeMode, setPoExtraChargeMode] = useState<'charge_customer' | 'absorb'>('charge_customer');
+  const [poExtraCustomerAmount, setPoExtraCustomerAmount] = useState<string>('');
+  const [poExtraDescription, setPoExtraDescription] = useState<string>('');
 
   // Edit PO Details Modal state
   const [showEditPoModal, setShowEditPoModal] = useState(false);
@@ -2231,17 +2240,20 @@ function PlannerWizardWorkspace() {
       prev.map(act => {
         if (!targetActIds.includes(act.id)) return act;
         const isCurrent = act.id === actId;
+        const nextUnit = isCurrent ? (unitPrice ?? act.contracted_price) : act.contracted_price;
+        const nextTotal = isCurrent ? (totalPrice ?? act.contracted_total_price) : act.contracted_total_price;
+        const applyFx = isCurrent || applyToAll;
         return {
           ...act,
           driver_meal_included: customRateDriverMeal,
           driver_acc_included: customRateDriverAcc,
           parking_included: customRateParking,
           guide_room_discount: customRateGuideRoomDiscount === 'None' ? null : customRateGuideRoomDiscount,
-          contracted_price: isCurrent ? (unitPrice ?? act.contracted_price) : act.contracted_price,
-          contracted_total_price: isCurrent ? (totalPrice ?? act.contracted_total_price) : act.contracted_total_price,
-          contracted_fx_rate: isCurrent ? fxRate : act.contracted_fx_rate,
-          contracted_unit_price_lkr: isCurrent ? toLkr(unitPrice, fxRate) : act.contracted_unit_price_lkr,
-          contracted_total_price_lkr: isCurrent ? toLkr(totalPrice, fxRate) : act.contracted_total_price_lkr,
+          contracted_price: nextUnit,
+          contracted_total_price: nextTotal,
+          contracted_fx_rate: applyFx ? fxRate : act.contracted_fx_rate,
+          contracted_unit_price_lkr: applyFx ? toLkr(nextUnit, fxRate) : act.contracted_unit_price_lkr,
+          contracted_total_price_lkr: applyFx ? toLkr(nextTotal, fxRate) : act.contracted_total_price_lkr,
           description: note ?? act.description
         };
       })
@@ -2256,13 +2268,16 @@ function PlannerWizardWorkspace() {
           daily_activities: (block.daily_activities || []).map((act: any) => {
             if (!targetActIds.includes(act.id)) return act;
             const isCurrent = act.id === actId;
+            const nextUnit = isCurrent ? (unitPrice ?? act.contracted_price) : act.contracted_price;
+            const nextTotal = isCurrent ? (totalPrice ?? act.contracted_total_price) : act.contracted_total_price;
+            const applyFx = isCurrent || applyToAll;
             return {
               ...act,
-              contracted_price: isCurrent ? (unitPrice ?? act.contracted_price) : act.contracted_price,
-              contracted_total_price: isCurrent ? (totalPrice ?? act.contracted_total_price) : act.contracted_total_price,
-              contracted_fx_rate: isCurrent ? fxRate : act.contracted_fx_rate,
-              contracted_unit_price_lkr: isCurrent ? toLkr(unitPrice, fxRate) : act.contracted_unit_price_lkr,
-              contracted_total_price_lkr: isCurrent ? toLkr(totalPrice, fxRate) : act.contracted_total_price_lkr,
+              contracted_price: nextUnit,
+              contracted_total_price_lkr: applyFx ? toLkr(nextTotal, fxRate) : act.contracted_total_price_lkr,
+              contracted_total_price: nextTotal,
+              contracted_fx_rate: applyFx ? fxRate : act.contracted_fx_rate,
+              contracted_unit_price_lkr: applyFx ? toLkr(nextUnit, fxRate) : act.contracted_unit_price_lkr,
               description: note ?? act.description,
               driver_meal_included: customRateDriverMeal,
               driver_acc_included: customRateDriverAcc,
@@ -2284,7 +2299,7 @@ function PlannerWizardWorkspace() {
           id: id,
           contracted_price: isCurrent ? (unitPrice !== undefined ? unitPrice : null) : undefined,
           contracted_total_price: isCurrent ? (totalPrice !== undefined ? totalPrice : null) : undefined,
-          contracted_fx_rate: isCurrent ? fxRate : undefined,
+          contracted_fx_rate: (isCurrent || applyToAll) ? fxRate : undefined,
           driver_meal_included: customRateDriverMeal,
           driver_acc_included: customRateDriverAcc,
           parking_included: customRateParking,
@@ -3422,6 +3437,7 @@ function PlannerWizardWorkspace() {
   const activeIndex = track === 'basic' ? activeBasicStepIndex : activeFinalStepIndex;
   const currentStep = activeSteps[activeIndex] || activeSteps[0];
 
+
   // Load email template for Share with Tourist step
   useEffect(() => {
     if (currentStep?.id === 'share-tourist') {
@@ -4320,6 +4336,16 @@ function PlannerWizardWorkspace() {
         setCustomerAdvancePayments(advRes.payments);
       }
 
+      listOperationTasksForTourAction(tid)
+        .then((links) => {
+          const nextMap: Record<string, OperationTaskLinkDTO> = {};
+          (links || []).forEach((l) => {
+            nextMap[buildOperationTaskMapKey(l.entityType, l.entityId, l.operationKey)] = l;
+          });
+          setOperationTasksMap(nextMap);
+        })
+        .catch(() => {});
+
       if (guideActivitiesRes.success && guideActivitiesRes.activities) {
         setGuideActivities(guideActivitiesRes.activities);
       }
@@ -4483,6 +4509,36 @@ function PlannerWizardWorkspace() {
   // Customer Invoices states
   const [customerInvoices, setCustomerInvoices] = useState<any[]>([]);
   const [customerAdvancePayments, setCustomerAdvancePayments] = useState<any[]>([]);
+  const [operationTasksMap, setOperationTasksMap] = useState<Record<string, OperationTaskLinkDTO>>({});
+  const [tourPendingTasks, setTourPendingTasks] = useState<TaskDTO[]>([]);
+
+  const reloadTourPendingTasks = (tid?: string | null) => {
+    const targetTid = tid || tourId;
+    if (!targetTid) {
+      setTourPendingTasks([]);
+      return;
+    }
+    listTasksAction({ tourId: targetTid })
+      .then((tasks) => {
+        setTourPendingTasks((tasks || []).filter((t) => t.status !== 'completed' && t.status !== 'cancelled'));
+      })
+      .catch(() => {});
+  };
+
+  useEffect(() => {
+    reloadTourPendingTasks(tourId);
+  }, [tourId]);
+
+  const pendingTasksByStepKey = useMemo(() => {
+    const map: Record<string, TaskDTO[]> = {};
+    (tourPendingTasks || []).forEach((t) => {
+      const k = t.stepKey || 'general';
+      if (!map[k]) map[k] = [];
+      map[k].push(t);
+    });
+    return map;
+  }, [tourPendingTasks]);
+
   const [expandedInvoiceId, setExpandedInvoiceId] = useState<string | null>(null);
   const [isLoadingCustomerInvoices, setIsLoadingCustomerInvoices] = useState<boolean>(false);
   const [isGeneratingCustomerInvoice, setIsGeneratingCustomerInvoice] = useState<boolean>(false);
@@ -4721,6 +4777,158 @@ function PlannerWizardWorkspace() {
     const rate = Number(p.exchange_rate);
     const effectiveRate = (rate && rate > 1.0) ? rate : (tourLockedBuyingRate || defaultUsdLkrRate || 300);
     return effectiveRate > 0 ? amt / effectiveRate : amt;
+  };
+
+  // Alert flag for Collect Tourist Payment when tour has already started and customer still has an unpaid balance
+  const postStartPaymentAlert = useMemo(() => {
+    const rawStart =
+      guideRfqDetails?.tour?.start_date ||
+      touristData?.preferences?.arrival_date ||
+      tripData?.profile?.arrivalDate ||
+      dbActivities?.[0]?.service_date ||
+      '';
+    if (!rawStart) return null;
+
+    const parsedStart = new Date(rawStart);
+    if (Number.isNaN(parsedStart.getTime())) return null;
+
+    const toYmd = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const startDateStr = /^\d{4}-\d{2}-\d{2}/.test(String(rawStart))
+      ? String(rawStart).slice(0, 10)
+      : toYmd(parsedStart);
+    const todayStr = toYmd(new Date());
+
+    if (todayStr < startDateStr) return null;
+
+    const activeInvs = (customerInvoices || []).filter((i: any) => i.status !== 'Cancelled');
+    if (activeInvs.length === 0) return null;
+
+    const combinedBilled = activeInvs.reduce((s: number, i: any) => s + Number(i.amount || 0), 0);
+    const invoicePaid = activeInvs.reduce(
+      (s: number, i: any) => s + (i.payments || []).reduce((ps: number, pay: any) => ps + getPaymentAmountInUSD(pay), 0),
+      0
+    );
+    const advancePaid = (customerAdvancePayments || []).reduce(
+      (s: number, pay: any) => s + getPaymentAmountInUSD(pay),
+      0
+    );
+    const remainingBalance = Math.max(0, combinedBilled - invoicePaid - advancePaid);
+    if (remainingBalance <= 0.01) return null;
+
+    const unpaidSupplementaryCount = activeInvs.filter((inv: any) => {
+      const isSup =
+        String(inv.invoice_number || '').endsWith('-SUP') ||
+        String(inv.agency_note || '').toLowerCase().includes('supplementary');
+      if (!isSup) return false;
+      const paid = (inv.payments || []).reduce((ps: number, pay: any) => ps + getPaymentAmountInUSD(pay), 0);
+      return Number(inv.amount || 0) - paid > 0.01;
+    }).length;
+
+    const formattedBal = remainingBalance.toLocaleString(undefined, {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+    const extraSuffix =
+      unpaidSupplementaryCount > 0
+        ? ` (includes ${unpaidSupplementaryCount} extra/supplementary invoice${unpaidSupplementaryCount > 1 ? 's' : ''})`
+        : '';
+
+    return {
+      remainingBalance,
+      startDateStr,
+      unpaidSupplementaryCount,
+      message: `Unpaid balance after tour start (${startDateStr}): USD ${formattedBal} still pending collection${extraSuffix}.`,
+    };
+  }, [guideRfqDetails, touristData, tripData, dbActivities, customerInvoices, customerAdvancePayments, tourLockedBuyingRate, defaultUsdLkrRate]);
+  // Helper: check if a selected/accepted Hotel PO has gone 3+ days without a tallied & uploaded supplier invoice
+  const getHotelPoInvoiceFollowUpInfo = (po: any, fallbackSelectedAt?: string | null) => {
+    if (!po || po.vendor_type !== 'hotel' || po.status === 'Cancelled' || po.status === 'Completed') return null;
+    if (po.settlement_mode === 'direct') return null;
+    const isSelectedOrAccepted = po.status === 'Accepted' || Boolean(fallbackSelectedAt);
+    if (!isSelectedOrAccepted) return null;
+
+    const poInvoices = po.invoices || [];
+    const hasTalliedUploadedInvoice = poInvoices.some(
+      (inv: any) => Boolean(inv.is_tallied) && Boolean(inv.attachment_url)
+    );
+    if (hasTalliedUploadedInvoice) return null;
+
+    const selectedAtRaw = po.informed_date || fallbackSelectedAt || po.updated_at || po.po_date || po.created_at;
+    if (!selectedAtRaw) return null;
+    const selectedMs = new Date(selectedAtRaw).getTime();
+    if (Number.isNaN(selectedMs)) return null;
+
+    const daysSinceSelected = Math.floor((Date.now() - selectedMs) / (1000 * 60 * 60 * 24));
+    if (daysSinceSelected < 3) return null;
+
+    return {
+      daysSinceSelected,
+      selectedDateLabel: new Date(selectedMs).toLocaleDateString(),
+    };
+  };
+
+  // Helper: check if a Hotel PO has check-in <= 3 days away, invoice received & tallied, and zero payments made yet
+  const getHotelPoPaymentTaskInfo = (po: any) => {
+    if (!po || po.vendor_type !== 'hotel' || po.status === 'Cancelled' || po.status === 'Completed') return null;
+    if (po.status !== 'Accepted') return null;
+
+    const poInvoices = po.invoices || [];
+    const hasTalliedInvoice = poInvoices.some((inv: any) => Boolean(inv.is_tallied));
+    if (!hasTalliedInvoice) return null;
+
+    const advPayments = po.advance_payments || [];
+    const invPayments = poInvoices.flatMap((inv: any) => inv.payments || []);
+    if (advPayments.length + invPayments.length > 0) return null;
+
+    // Resolve earliest check-in date for this hotel PO
+    const candidateDates: string[] = [];
+    const poItemActIds = new Set(
+      (po.items || []).map((it: any) => it.daily_activity_id).filter(Boolean)
+    );
+    if (poItemActIds.size > 0) {
+      (dbActivities || []).forEach((act: any) => {
+        if (poItemActIds.has(act.id)) {
+          const d = act.tour_itineraries?.date || act.service_date;
+          if (d) candidateDates.push(String(d).slice(0, 10));
+        }
+      });
+    }
+    if (candidateDates.length === 0 && po.po_block_id) {
+      const blk = (poBlocks || []).find((b: any) => b.id === po.po_block_id);
+      (blk?.daily_activities || []).forEach((act: any) => {
+        const d = act.tour_itineraries?.date || act.service_date;
+        if (d) candidateDates.push(String(d).slice(0, 10));
+      });
+    }
+    if (candidateDates.length === 0) {
+      const hotelId = po.hotel_id || po.vendor_id;
+      if (hotelId) {
+        (dbActivities || []).forEach((act: any) => {
+          if (act.activity_type === 'sleep' && act.hotel_id === hotelId) {
+            const d = act.tour_itineraries?.date || act.service_date;
+            if (d) candidateDates.push(String(d).slice(0, 10));
+          }
+        });
+      }
+    }
+
+    const validYmds = candidateDates.filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+    if (validYmds.length === 0) return null;
+
+    const checkInYmd = validYmds[0];
+    const now = new Date();
+    const todayMid = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const [cy, cm, cd] = checkInYmd.split('-').map(Number);
+    const checkInMid = new Date(cy, cm - 1, cd).getTime();
+    const daysUntilCheckIn = Math.round((checkInMid - todayMid) / (1000 * 60 * 60 * 24));
+
+    if (daysUntilCheckIn > 3) return null;
+
+    return {
+      checkInYmd,
+      daysUntilCheckIn,
+    };
   };
 
   // LKR value of a payment: LKR payments are 1:1; otherwise the payment's own saved rate is used
@@ -7868,6 +8076,11 @@ ${chauffeurHtml}
       alert("Please enter a valid recipient email.");
       return;
     }
+    const parsedExtraChargeUsd = Number(poExtraCustomerAmount);
+    if (poIsExtraCharge && poExtraChargeMode === 'charge_customer' && (!Number.isFinite(parsedExtraChargeUsd) || parsedExtraChargeUsd <= 0)) {
+      alert("Please enter a valid positive USD amount to bill the customer on the supplementary invoice.");
+      return;
+    }
     setIsSendingPo(true);
     try {
       const sortedStays = [...selectedPoStays].sort((a, b) => {
@@ -7931,6 +8144,12 @@ ${chauffeurHtml}
       if (poAccommodationProvided) {
         finalNotes = finalNotes ? `${finalNotes}\nDriver Accommodation Provided: Yes` : 'Driver Accommodation Provided: Yes';
       }
+      if (poIsExtraCharge) {
+        const extraTag = poExtraChargeMode === 'charge_customer'
+          ? `[Extra Charge — Billed to Customer via Supplementary Invoice: $${parsedExtraChargeUsd.toFixed(2)} USD]`
+          : `[Extra Charge — Absorbed by Nilathra (No Customer Charge)]`;
+        finalNotes = finalNotes ? `${finalNotes}\n${extraTag}` : extraTag;
+      }
 
       const resDb = await createVendorBookingAction({
         tour_id: tourId,
@@ -7956,6 +8175,25 @@ ${chauffeurHtml}
         throw new Error("Parallel PO record was not auto-generated by the database/service");
       }
 
+      // If marked as Extra Charge -> Charge Customer, generate a new Supplementary Customer Invoice
+      let supplementaryInvoiceNum: string | null = null;
+      if (poIsExtraCharge && poExtraChargeMode === 'charge_customer') {
+        const desc = poExtraDescription.trim() || `Extra ${poVendorType.replace(/_/g, ' ')} service — ${selectedPoHotel?.name || poNum}`;
+        const supRes = await createSupplementaryCustomerInvoiceAction({
+          tourId,
+          description: desc,
+          chargedAmountUsd: parsedExtraChargeUsd,
+          poNumber: poNum,
+          vendorName: selectedPoHotel?.name,
+          notes: finalNotes || undefined,
+        });
+        if (!supRes.success) {
+          throw new Error(supRes.error || 'PO was created, but failed to create the supplementary customer invoice.');
+        }
+        supplementaryInvoiceNum = supRes.invoice?.invoiceNumber || 'Supplementary Invoice';
+        reloadCustomerInvoices();
+      }
+
       if (!sendEmail) {
         // Mark as Accepted immediately so it appears right away in Finance Controlling
         // without requiring an email send + supplier outcome round-trip
@@ -7967,11 +8205,19 @@ ${chauffeurHtml}
         if (!updRes.success) {
           throw new Error(updRes.error || 'PO was created, but failed to mark it Accepted.');
         }
-        alert(`Purchase Order ${poNum} created and marked Accepted (no email sent). It is now visible in Finance Controlling.`);
+        alert(
+          supplementaryInvoiceNum
+            ? `Purchase Order ${poNum} created (no email sent) & Supplementary Customer Invoice ${supplementaryInvoiceNum} ($${parsedExtraChargeUsd.toFixed(2)}) generated in Collect Tourist Payment.`
+            : `Purchase Order ${poNum} created and marked Accepted (no email sent). It is now visible in Finance Controlling.`
+        );
         setShowPoModal(false);
         setPoDiscount(0);
         setPoTax(0);
         setPoVendorNotes('');
+        setPoIsExtraCharge(false);
+        setPoExtraChargeMode('charge_customer');
+        setPoExtraCustomerAmount('');
+        setPoExtraDescription('');
         loadProcurementData(tourId);
         return;
       }
@@ -8069,11 +8315,19 @@ ${chauffeurHtml}
       });
 
       if (resEmail.success) {
-        alert("Purchase Order sent and booking generated successfully!");
+        alert(
+          supplementaryInvoiceNum
+            ? `Purchase Order ${poNum} sent & Supplementary Customer Invoice ${supplementaryInvoiceNum} ($${parsedExtraChargeUsd.toFixed(2)}) generated in Collect Tourist Payment!`
+            : "Purchase Order sent and booking generated successfully!"
+        );
         setShowPoModal(false);
         setPoDiscount(0);
         setPoTax(0);
         setPoVendorNotes('');
+        setPoIsExtraCharge(false);
+        setPoExtraChargeMode('charge_customer');
+        setPoExtraCustomerAmount('');
+        setPoExtraDescription('');
 
         // Log PO email history
         try {
@@ -10193,19 +10447,34 @@ ${chauffeurHtml}
               const StepIcon = step.icon;
               const isActive = step.id === currentStep.id;
               const isPast = idx < activeIndex;
+              const showPaymentAlert = step.id === 'payment-receive' && Boolean(postStartPaymentAlert);
+              const mappedTaskStepKey = PLANNER_STEP_TO_TASK_STEP[step.id] || step.id;
+              const stepPendingTasks = pendingTasksByStepKey[mappedTaskStepKey] || [];
+              const hasPendingTasks = stepPendingTasks.length > 0;
+              const pendingTasksSummary = hasPendingTasks
+                ? `${stepPendingTasks.length} pending task${stepPendingTasks.length > 1 ? 's' : ''}: ${stepPendingTasks.slice(0, 3).map((t) => `#${t.taskNo} ${t.title} (${t.assignedToName})`).join('; ')}${stepPendingTasks.length > 3 ? ` +${stepPendingTasks.length - 3} more` : ''}`
+                : '';
 
               return (
                 <button
                   key={step.id}
                   onClick={() => handleStepClick(idx)}
-                  title={`${idx + 1}. ${step.label}${step.description ? `: ${step.description}` : ''}`}
-                  className={`w-full flex items-start gap-3 rounded-xl transition-all text-left group ${isSidebarCollapsed ? 'p-2 justify-center' : 'p-2.5 sm:p-3'
+                  title={[
+                    `${idx + 1}. ${step.label}${step.description ? `: ${step.description}` : ''}`,
+                    showPaymentAlert && postStartPaymentAlert ? postStartPaymentAlert.message : '',
+                    pendingTasksSummary,
+                  ].filter(Boolean).join(' — ')}
+                  className={`w-full flex items-start gap-3 rounded-xl transition-all text-left group relative ${isSidebarCollapsed ? 'p-2 justify-center' : 'p-2.5 sm:p-3'
                     } ${isActive
                       ? 'bg-neutral-50 border border-neutral-200 shadow-sm'
-                      : 'hover:bg-neutral-50 border border-transparent'
+                      : showPaymentAlert
+                        ? 'bg-red-50/40 hover:bg-red-50/70 border border-red-200/70'
+                        : hasPendingTasks
+                          ? 'bg-amber-50/40 hover:bg-amber-50/70 border border-amber-200/70'
+                          : 'hover:bg-neutral-50 border border-transparent'
                     }`}
                 >
-                  <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border transition-all ${isSidebarCollapsed ? '' : 'mt-0.5'
+                  <div className={`relative w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border transition-all ${isSidebarCollapsed ? '' : 'mt-0.5'
                     } ${isActive
                       ? 'bg-emerald-800 border-emerald-800 text-white shadow-md scale-105'
                       : isPast
@@ -10214,16 +10483,63 @@ ${chauffeurHtml}
                     }`}
                   >
                     {isPast ? <CheckCircle className="w-4 h-4" /> : <StepIcon className="w-4 h-4" />}
+                    {isSidebarCollapsed && (showPaymentAlert || hasPendingTasks) && (
+                      <span className={`absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full text-white flex items-center justify-center shadow-sm ${showPaymentAlert ? 'bg-red-600' : 'bg-amber-500'}`}>
+                        <Flag className="w-2.5 h-2.5 fill-current" />
+                      </span>
+                    )}
                   </div>
                   {!isSidebarCollapsed && (
-                    <div className="overflow-hidden">
-                      <span className={`text-xs font-bold block transition-colors leading-tight ${isActive
-                          ? 'text-emerald-800'
-                          : 'text-neutral-600 group-hover:text-neutral-800'
-                        }`}
-                      >
-                        {step.label}
-                      </span>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className={`text-xs font-bold block transition-colors leading-tight truncate ${isActive
+                            ? 'text-emerald-800'
+                            : 'text-neutral-600 group-hover:text-neutral-800'
+                          }`}
+                        >
+                          {step.label}
+                        </span>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {hasPendingTasks && (
+                            <span
+                              className="relative inline-flex items-center gap-0.5 justify-center shrink-0 px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-bold group/taskflag"
+                              title={pendingTasksSummary}
+                            >
+                              <Flag className="w-2.5 h-2.5 fill-amber-500 text-amber-600" />
+                              <span>{stepPendingTasks.length}</span>
+                              <span className="pointer-events-none opacity-0 group-hover/taskflag:opacity-100 transition-opacity duration-150 absolute right-0 top-full mt-1.5 z-50 w-64 p-2.5 rounded-xl bg-neutral-900 text-white text-[11px] font-medium leading-snug shadow-xl whitespace-normal text-left">
+                                <span className="font-bold text-amber-300 block mb-1">
+                                  {stepPendingTasks.length} Pending Task{stepPendingTasks.length > 1 ? 's' : ''}
+                                </span>
+                                <span className="space-y-1 block">
+                                  {stepPendingTasks.slice(0, 4).map((t) => (
+                                    <span key={t.id} className="block text-[10px] text-neutral-200">
+                                      • #{t.taskNo} {t.title} <span className="text-neutral-400">({t.assignedToName})</span>
+                                    </span>
+                                  ))}
+                                  {stepPendingTasks.length > 4 && (
+                                    <span className="block text-[10px] text-amber-300">
+                                      +{stepPendingTasks.length - 4} more pending task(s)
+                                    </span>
+                                  )}
+                                </span>
+                              </span>
+                            </span>
+                          )}
+                          {showPaymentAlert && postStartPaymentAlert && (
+                            <span
+                              className="relative inline-flex items-center justify-center shrink-0 px-1.5 py-0.5 rounded-full bg-red-100 text-red-700 border border-red-200 group/flag"
+                              title={postStartPaymentAlert.message}
+                            >
+                              <Flag className="w-3 h-3 fill-red-600 text-red-600" />
+                              <span className="pointer-events-none opacity-0 group-hover/flag:opacity-100 transition-opacity duration-150 absolute right-0 top-full mt-1.5 z-50 w-60 p-2.5 rounded-xl bg-neutral-900 text-white text-[11px] font-medium leading-snug shadow-xl whitespace-normal text-left">
+                                <span className="font-bold text-red-300 block mb-0.5">Pending Payment Alert</span>
+                                {postStartPaymentAlert.message}
+                              </span>
+                            </span>
+                          )}
+                        </div>
+                      </div>
                       <span className="text-[10px] text-neutral-400 block truncate max-w-[190px]">
                         {step.description}
                       </span>
@@ -10254,7 +10570,7 @@ ${chauffeurHtml}
                     </span>
                     <h2 className="text-2xl font-serif font-bold text-neutral-800 mt-0.5">{currentStep.label}</h2>
                   </div>
-                  <AssignTaskButton tourId={tourId || null} plannerStepId={currentStep.id} />
+                  <AssignTaskButton tourId={tourId || null} plannerStepId={currentStep.id} onTasksChanged={() => reloadTourPendingTasks(tourId)} />
                 </div>
 
                 {/* 1. Tourist Data Workspace Form (Basic Track Step 1) */}
@@ -12974,7 +13290,7 @@ ${chauffeurHtml}
 
                               {/* Nights Detail Rows */}
                               {standardStays.length > 0 && (
-                                <div className="divide-y divide-neutral-150">
+                                <div className="divide-y divide-neutral-300 border border-neutral-200 bg-white rounded-2xl px-4">
                                   {standardStays.map((stay: any) => {
                                     const room = hotel?.hotel_rooms?.find((r: any) => r.id === stay.hotel_room_id);
                                     const dayNum = Number(stay.tour_itineraries?.day_number || stay.day_number || stay.dayNumber || 0);
@@ -13358,6 +13674,40 @@ ${chauffeurHtml}
                                                     >
                                                       Cancel PO
                                                     </button>
+                                                  );
+                                                })()}
+                                                {emailLog.logType === 'RFP' && emailLog.purchase_order_id && tourId && (() => {
+                                                  const linkedPo = purchaseOrders.find((p: any) => p.id === emailLog.purchase_order_id);
+                                                  if (!linkedPo || linkedPo.vendor_type !== 'hotel') return null;
+                                                  const opKey = buildOperationTaskMapKey('purchase_order', linkedPo.id, 'collect_hotel_invoice');
+                                                  const existingOpTask = operationTasksMap[opKey] || null;
+                                                  const isMarkedSelected = emailLog.status === 'Selected' || Boolean(emailLog.selected_vendor) || linkedPo.status === 'Accepted';
+                                                  const followUp = isMarkedSelected
+                                                    ? getHotelPoInvoiceFollowUpInfo(linkedPo, emailLog.updated_at || emailLog.sent_at)
+                                                    : null;
+                                                  if (!existingOpTask && !followUp) return null;
+                                                  return (
+                                                    <OperationTaskButton
+                                                      tourId={tourId}
+                                                      entityType="purchase_order"
+                                                      entityId={linkedPo.id}
+                                                      operationKey="collect_hotel_invoice"
+                                                      stepKey="finance-controlling"
+                                                      title={`Follow up & upload hotel invoice for ${linkedPo.po_number} (${linkedPo.vendor_name || hotel?.name || 'Hotel'})`}
+                                                      description={`Hotel PO ${linkedPo.po_number} (${linkedPo.vendor_name || hotel?.name || 'Hotel'}) was selected/accepted${followUp ? ` ${followUp.daysSinceSelected} days ago (${followUp.selectedDateLabel})` : ''}, and the supplier invoice has not been tallied and uploaded yet. Please request the invoice from the hotel and upload it in Finance Controlling.`}
+                                                      priority="high"
+                                                      dueOffsetDays={1}
+                                                      label={followUp ? `Task: Get Invoice (${followUp.daysSinceSelected}d)` : 'Task: Get Invoice'}
+                                                      compact
+                                                      existingTask={existingOpTask}
+                                                      onCreated={(link) => {
+                                                        setOperationTasksMap((prev) => ({
+                                                          ...prev,
+                                                          [buildOperationTaskMapKey(link.entityType, link.entityId, link.operationKey)]: link,
+                                                        }));
+                                          reloadTourPendingTasks(tourId);
+                                                      }}
+                                                    />
                                                   );
                                                 })()}
                                                 <button
@@ -13830,7 +14180,7 @@ ${chauffeurHtml}
 
                               {/* Meal Activity Rows */}
                               {mealActivities.length > 0 && (
-                                <div className="divide-y divide-neutral-100">
+                                <div className="divide-y divide-neutral-300 border border-neutral-200 bg-white rounded-2xl px-4">
                                   {mealActivities.map((meal: any) => {
                                     const dayNum = meal.tour_itineraries?.day_number || meal.day_number || meal.dayNumber || 0;
                                     const dateVal = meal.tour_itineraries?.date;
@@ -14398,7 +14748,7 @@ ${chauffeurHtml}
 
                               {/* Activity Item Rows */}
                               {actItems.length > 0 && (
-                                <div className="divide-y divide-neutral-100">
+                                <div className="divide-y divide-neutral-300 border border-neutral-200 bg-white rounded-2xl px-4">
                                   {actItems.map((act: any) => {
                                     const dayNum = act.tour_itineraries?.day_number || act.day_number || act.dayNumber || 0;
                                     const dateVal = act.tour_itineraries?.date;
@@ -15325,7 +15675,7 @@ ${chauffeurHtml}
                                 });
 
                                 return (
-                                  <div className="divide-y divide-neutral-100">
+                                  <div className="divide-y divide-neutral-300 border border-neutral-200 bg-white rounded-2xl px-4">
                                     {sortedGroupedDays.map(([dayKey, legs]: [string, any[]]) => {
                                       const firstLeg = legs[0];
                                       const dayNum = firstLeg.tour_itineraries?.day_number || firstLeg.day_number || 0;
@@ -16141,7 +16491,7 @@ ${chauffeurHtml}
                                       <th className="p-3.5 font-bold text-neutral-500 uppercase tracking-wider text-[10px]">Note / Remarks</th>
                                     </tr>
                                   </thead>
-                                  <tbody className="divide-y divide-neutral-100">
+                                  <tbody className="divide-y divide-neutral-300">
                                     {tourDays.map((day) => {
                                       const dayRate = rates[day.dayNum] || { rateType: 'Custom', contractedPrice: 0, note: '' };
                                       const guideDefaultRate = guide?.daily_rate || 20;
@@ -16897,7 +17247,7 @@ ${chauffeurHtml}
                                       <th className="p-3.5 font-bold text-neutral-500 uppercase tracking-wider text-[10px]">Note / Remarks</th>
                                     </tr>
                                   </thead>
-                                  <tbody className="divide-y divide-neutral-100">
+                                  <tbody className="divide-y divide-neutral-300">
                                     {tourDays.filter((day) => Boolean(rates[day.dayNum])).map((day) => {
                                       const dayRate = rates[day.dayNum];
                                       const driverDefaultRate = Number(driver?.per_day_rate) || 0;
@@ -17809,6 +18159,70 @@ ${chauffeurHtml}
                                         Add Extra / Variation
                                       </button>
                                     )}
+                                    {po.vendor_type === 'hotel' && tourId && (() => {
+                                      const opKey = buildOperationTaskMapKey('purchase_order', po.id, 'collect_hotel_invoice');
+                                      const existingOpTask = operationTasksMap[opKey] || null;
+                                      const followUp = getHotelPoInvoiceFollowUpInfo(po);
+                                      if (!existingOpTask && !followUp) return null;
+                                      return (
+                                        <OperationTaskButton
+                                          tourId={tourId}
+                                          entityType="purchase_order"
+                                          entityId={po.id}
+                                          operationKey="collect_hotel_invoice"
+                                          stepKey="finance-controlling"
+                                          title={`Follow up & upload hotel invoice for ${po.po_number} (${po.vendor_name || 'Hotel'})`}
+                                          description={`Hotel PO ${po.po_number} (${po.vendor_name || 'Hotel'}) was selected/accepted${followUp ? ` ${followUp.daysSinceSelected} days ago (${followUp.selectedDateLabel})` : ''}, and the supplier invoice has not been tallied and uploaded yet. Please follow up with the hotel to obtain the invoice, tally it against the PO, and upload it in Finance Controlling.`}
+                                          priority="high"
+                                          dueOffsetDays={1}
+                                          label={followUp ? `Task: Get Hotel Invoice (${followUp.daysSinceSelected}d)` : 'Task: Get Hotel Invoice'}
+                                          existingTask={existingOpTask}
+                                          onCreated={(link) => {
+                                            setOperationTasksMap((prev) => ({
+                                              ...prev,
+                                              [buildOperationTaskMapKey(link.entityType, link.entityId, link.operationKey)]: link,
+                                            }));
+                                          reloadTourPendingTasks(tourId);
+                                          }}
+                                        />
+                                      );
+                                    })()}
+                                    {po.vendor_type === 'hotel' && tourId && (() => {
+                                      const payOpKey = buildOperationTaskMapKey('purchase_order', po.id, 'pay_hotel_invoice');
+                                      const existingPayTask = operationTasksMap[payOpKey] || null;
+                                      const payInfo = getHotelPoPaymentTaskInfo(po);
+                                      if (!existingPayTask && !payInfo) return null;
+                                      const urgencyLabel = payInfo
+                                        ? payInfo.daysUntilCheckIn < 0
+                                          ? 'Task: Pay Hotel (Check-in passed)'
+                                          : payInfo.daysUntilCheckIn === 0
+                                            ? 'Task: Pay Hotel (Check-in today)'
+                                            : `Task: Pay Hotel (${payInfo.daysUntilCheckIn}d to check-in)`
+                                        : 'Task: Pay Hotel';
+                                      return (
+                                        <OperationTaskButton
+                                          tourId={tourId}
+                                          entityType="purchase_order"
+                                          entityId={po.id}
+                                          operationKey="pay_hotel_invoice"
+                                          stepKey="finance-controlling"
+                                          assigneeRole="finance"
+                                          title={`Process hotel payment for ${po.po_number} (${po.vendor_name || 'Hotel'})`}
+                                          description={`Hotel PO ${po.po_number} (${po.vendor_name || 'Hotel'}) has a tallied invoice${payInfo ? ` and check-in is on ${payInfo.checkInYmd} (${payInfo.daysUntilCheckIn <= 0 ? 'due immediately' : `${payInfo.daysUntilCheckIn} day(s) away`})` : ''}, with no payment recorded yet. Please process the supplier payment in Finance Controlling.`}
+                                          priority="urgent"
+                                          dueOffsetDays={0}
+                                          label={urgencyLabel}
+                                          existingTask={existingPayTask}
+                                          onCreated={(link) => {
+                                            setOperationTasksMap((prev) => ({
+                                              ...prev,
+                                              [buildOperationTaskMapKey(link.entityType, link.entityId, link.operationKey)]: link,
+                                            }));
+                                          reloadTourPendingTasks(tourId);
+                                          }}
+                                        />
+                                      );
+                                    })()}
                                     <div className="text-right">
                                       <span className="text-[10px] text-neutral-400 block font-bold font-sans">PO Total</span>
                                       <span className="text-base font-bold text-neutral-800 font-mono">LKR {poValLkr.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
@@ -20265,6 +20679,28 @@ ${chauffeurHtml}
                                       <Share2 className="w-3.5 h-3.5" />
                                       Share Invoice
                                     </button>
+                                    {inv.status !== 'Cancelled' && tourId && (
+                                      <OperationTaskButton
+                                        tourId={tourId}
+                                        entityType="customer_invoice"
+                                        entityId={inv.id}
+                                        operationKey="share_invoice"
+                                        stepKey="payment-receive"
+                                        title={`Share Invoice ${inv.invoice_number} (${inv.currency || 'USD'} ${Number(inv.amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}) with customer`}
+                                        description={`Share ${isSupplementary ? 'supplementary extra-charge ' : ''}invoice ${inv.invoice_number} with ${inv.billing_details?.name || 'the guest'}${inv.billing_details?.email ? ` (${inv.billing_details.email})` : ''} and confirm receipt.`}
+                                        priority="high"
+                                        dueOffsetDays={1}
+                                        label="Task: Share Invoice"
+                                        existingTask={operationTasksMap[buildOperationTaskMapKey('customer_invoice', inv.id, 'share_invoice')] || null}
+                                        onCreated={(link) => {
+                                          setOperationTasksMap((prev) => ({
+                                            ...prev,
+                                            [buildOperationTaskMapKey(link.entityType, link.entityId, link.operationKey)]: link,
+                                          }));
+                                          reloadTourPendingTasks(tourId);
+                                        }}
+                                      />
+                                    )}
                                     <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider ${inv.status === 'Paid'
                                       ? 'bg-green-50 text-green-700 border border-green-100'
                                       : inv.status === 'Cancelled'
@@ -24283,7 +24719,7 @@ ${chauffeurHtml}
                         onChange={(e) => setCustomRateApplyToAllInBlock(e.target.checked)}
                         className="rounded text-amber-600 border-neutral-300 focus:ring-amber-600/20 w-4 h-4 cursor-pointer"
                       />
-                      <span>Apply inclusions & reason note to all rooms/nights in this booking</span>
+                      <span>Apply FX rate, inclusions & reason note to all rooms/nights in this booking</span>
                     </label>
                   </div>
                 )}
@@ -24750,6 +25186,99 @@ ${chauffeurHtml}
 
                 {/* Left Column: Form Controls */}
                 <div className="lg:col-span-5 space-y-4">
+                  {/* Extra / Supplementary Charge section */}
+                  <div className="space-y-3 pb-3 border-b border-neutral-100">
+                    <span className="text-[10px] font-black text-amber-700 uppercase tracking-wider block mb-1">
+                      Extra / Post-Tour Charge
+                    </span>
+                    <label className="flex items-start gap-3 p-3.5 bg-amber-50/60 hover:bg-amber-50 border border-amber-200/80 rounded-2xl cursor-pointer transition-all hover:shadow-sm">
+                      <input
+                        type="checkbox"
+                        checked={poIsExtraCharge}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setPoIsExtraCharge(checked);
+                          if (checked && !poExtraDescription && selectedPoHotel?.name) {
+                            setPoExtraDescription(`Extra ${poVendorType.replace(/_/g, ' ')} service — ${selectedPoHotel.name}`);
+                          }
+                        }}
+                        className="w-4 h-4 rounded text-amber-700 border-amber-300 focus:ring-amber-600/20 cursor-pointer mt-0.5"
+                      />
+                      <div className="flex flex-col">
+                        <span className="text-xs font-bold text-amber-950">Mark this PO as an Extra Charge</span>
+                        <span className="text-[10px] text-amber-800/80 mt-0.5">
+                          Optionally raise a new Supplementary Customer Invoice (leaves original invoice untouched)
+                        </span>
+                      </div>
+                    </label>
+
+                    {poIsExtraCharge && (
+                      <div className="bg-amber-50/40 border border-amber-200 rounded-2xl p-3.5 space-y-3">
+                        <div className="grid grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setPoExtraChargeMode('charge_customer')}
+                            className={`px-2.5 py-2 rounded-xl text-[11px] font-bold border transition-all ${
+                              poExtraChargeMode === 'charge_customer'
+                                ? 'bg-amber-700 text-white border-amber-700 shadow-sm'
+                                : 'bg-white text-neutral-700 border-neutral-200 hover:bg-neutral-50'
+                            }`}
+                          >
+                            Charge Customer
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPoExtraChargeMode('absorb')}
+                            className={`px-2.5 py-2 rounded-xl text-[11px] font-bold border transition-all ${
+                              poExtraChargeMode === 'absorb'
+                                ? 'bg-neutral-800 text-white border-neutral-800 shadow-sm'
+                                : 'bg-white text-neutral-700 border-neutral-200 hover:bg-neutral-50'
+                            }`}
+                          >
+                            Absorb by Nilathra
+                          </button>
+                        </div>
+
+                        {poExtraChargeMode === 'charge_customer' ? (
+                          <div className="space-y-2.5">
+                            <div>
+                              <label className="text-[10px] font-bold text-amber-900 uppercase tracking-wider block mb-1">
+                                Customer Supplementary Charge (USD) *
+                              </label>
+                              <input
+                                type="number"
+                                min="0"
+                                step="0.01"
+                                value={poExtraCustomerAmount}
+                                onChange={(e) => setPoExtraCustomerAmount(e.target.value)}
+                                placeholder="e.g. 350.00"
+                                className="w-full px-3 py-2 text-xs font-bold bg-white border border-amber-300 rounded-xl outline-none focus:ring-2 focus:ring-amber-500/20"
+                              />
+                            </div>
+                            <div>
+                              <label className="text-[10px] font-bold text-amber-900 uppercase tracking-wider block mb-1">
+                                Invoice Line Description
+                              </label>
+                              <input
+                                type="text"
+                                value={poExtraDescription}
+                                onChange={(e) => setPoExtraDescription(e.target.value)}
+                                placeholder="e.g. Extra night stay at Heritance Tea Factory"
+                                className="w-full px-3 py-2 text-xs bg-white border border-amber-300 rounded-xl outline-none focus:ring-2 focus:ring-amber-500/20"
+                              />
+                            </div>
+                            <p className="text-[10px] text-amber-800 leading-relaxed">
+                              Generates a new <strong>Supplementary Invoice (-SUP)</strong> in Collect Tourist Payment for this exact USD amount.
+                            </p>
+                          </div>
+                        ) : (
+                          <p className="text-[10px] text-neutral-600 leading-relaxed">
+                            This PO will be recorded as a supplier cost absorbed by Nilathra — no extra customer invoice will be created.
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
                   <div className="space-y-3">
                     <div>
                       <label className="text-[10px] font-bold text-neutral-400 uppercase tracking-wider block mb-1.5">
@@ -24961,6 +25490,7 @@ ${chauffeurHtml}
                       </div>
                     )}
                   </div>
+
                 </div>
 
                 {/* Right Column: Email Body Preview & Editor */}

@@ -4,7 +4,7 @@ import { createClient } from '@/utils/supabase/server';
 import { TaskService } from '@/services/task.service';
 import { PushService } from '@/services/push.service';
 import { SmsService } from '@/services/sms.service';
-import type { CreateTaskDTO, TaskFiltersDTO, TaskTemplateInputDTO } from '@/dtos/task.dto';
+import type { CreateTaskDTO, TaskFiltersDTO, TaskTemplateInputDTO, CreateOperationTaskDTO } from '@/dtos/task.dto';
 import type { TaskStatus } from '@/types/types';
 
 async function me(): Promise<string> {
@@ -59,4 +59,25 @@ export async function uploadTaskProofAction(formData: FormData) {
     const file = formData.get('file') as File;
     if (!file) throw new Error('No file provided');
     return TaskService.uploadProof(file);
+}
+
+export async function listOperationTasksForTourAction(tourId: string, entityType?: string) {
+    await me();
+    return TaskService.listOperationTasksForTour(tourId, entityType);
+}
+
+export async function createOperationTaskAction(input: CreateOperationTaskDTO) {
+    const actor = await me();
+    const result = await TaskService.createOperationTask(input, actor);
+    if (result.created && result.task) {
+        if (result.task.assignedTo !== actor) {
+            await PushService.sendToUser(result.task.assignedTo, {
+                title: 'New task assigned',
+                body: result.task.title,
+                url: '/admin/m-tasks',
+            });
+        }
+        await SmsService.sendTaskAssignedSms(result.task);
+    }
+    return result;
 }

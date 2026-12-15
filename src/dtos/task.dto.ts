@@ -49,6 +49,8 @@ export interface TaskDTO {
     title: string;
     description: string | null;
     stepKey: string;
+    contextType?: string | null;
+    contextId?: string | null;
     priority: TaskPriority;
     status: TaskStatus;
     dueAt: string | null;
@@ -72,6 +74,8 @@ export interface CreateTaskDTO {
     title: string;
     description?: string | null;
     stepKey: string;
+    contextType?: string | null;
+    contextId?: string | null;
     priority: TaskPriority;
     assignedTo: string;
     dueAt?: string | null;
@@ -128,4 +132,37 @@ export interface LeaderboardEntryDTO {
 export interface TaskTourOptionDTO {
     id: string;
     label: string;
+}
+
+export interface OperationTaskLinkDTO {
+    id: string;
+    tourId: string | null;
+    entityType: string;
+    entityId: string;
+    operationKey: string;
+    taskId: string;
+    taskNo: number;
+    taskTitle: string;
+    taskStatus: TaskStatus;
+    assignedTo: string;
+    assignedToName: string;
+    dueAt: string | null;
+    createdAt: string;
+}
+
+export interface CreateOperationTaskDTO {
+    tourId: string;
+    entityType: string;
+    entityId: string;
+    operationKey: string;
+    stepKey: string;
+    title: string;
+    description?: string | null;
+    priority?: TaskPriority;
+    dueOffsetDays?: number | null;
+    dueOffsetBasis?: TaskDueBasis | null;
+    requiresReview?: boolean;
+    points?: number;
+    assignedTo?: string | null;
+    assigneeRole?: 'spoc' | 'finance' | 'admin';
 }

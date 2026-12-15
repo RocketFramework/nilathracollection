@@ -28,6 +28,8 @@ import {
   saveYouTubeDraftCommentAction,
   dismissYouTubeCommentAction,
   approveAndPostYouTubeCommentAction,
+  toggleYouTubeAutoPilotAction,
+  runYouTubeAutoPilotNowAction,
 } from '@/actions/community-growth.actions';
 
 interface Props {
@@ -57,6 +59,12 @@ export default function YouTubeOutreachTab({ onNotifySuccess, onNotifyError }: P
     cooldownMinutesLeft: number;
     intervalHours?: number;
   }>({ postedLast24h: 0, dailyLimit: 8, remainingToday: 8, cooldownMinutesLeft: 0, intervalHours: 3 });
+  const [autoPilot, setAutoPilot] = useState<{ enabled: boolean; lastRunAt: string | null }>({
+    enabled: false,
+    lastRunAt: null,
+  });
+  const [togglingAutoPilot, setTogglingAutoPilot] = useState(false);
+  const [runningAutoPilot, setRunningAutoPilot] = useState(false);
 
   const formatCooldown = (mins: number) => {
     if (mins < 60) return `${mins}m`;
@@ -90,6 +98,7 @@ export default function YouTubeOutreachTab({ onNotifySuccess, onNotifyError }: P
         setComments(res.comments);
         setConfig(res.config);
         if (res.quota) setQuota(res.quota);
+        if (res.autoPilot) setAutoPilot(res.autoPilot);
         setCommentEdits((prev) => {
           const next = { ...prev };
           for (const c of res.comments) {
@@ -230,6 +239,47 @@ export default function YouTubeOutreachTab({ onNotifySuccess, onNotifyError }: P
     onNotifySuccess('Moved to Dismissed.');
   };
 
+  const handleToggleAutoPilot = async () => {
+    setTogglingAutoPilot(true);
+    try {
+      const next = !autoPilot.enabled;
+      const res = await toggleYouTubeAutoPilotAction(next);
+      if (!res.success) {
+        onNotifyError(res.error || 'Failed to update YouTube Auto-Pilot.');
+        return;
+      }
+      setAutoPilot((prev) => ({ ...prev, enabled: next }));
+      onNotifySuccess(
+        next
+          ? 'YouTube Auto-Pilot turned ON! Maya will automatically scout high-view Sri Lanka videos and post 1 comment every 3 hours (max 8/day, never repeating a video).'
+          : 'YouTube Auto-Pilot turned OFF. Only manually approved comments will post.'
+      );
+    } finally {
+      setTogglingAutoPilot(false);
+    }
+  };
+
+  const handleRunAutoPilotNow = async () => {
+    setRunningAutoPilot(true);
+    try {
+      const res = await runYouTubeAutoPilotNowAction();
+      if (!res.success) {
+        onNotifyError(res.error || 'Auto-Pilot run failed.');
+        return;
+      }
+      if ((res as any).posted) {
+        onNotifySuccess(
+          `Maya posted a comment on "${(res as any).videoTitle}" (${Number((res as any).viewCount || 0).toLocaleString()} views)!`
+        );
+      } else {
+        onNotifySuccess((res as any).reason || 'Auto-Pilot skipped this slot (quota/cooldown).');
+      }
+      await loadQueue(true);
+    } finally {
+      setRunningAutoPilot(false);
+    }
+  };
+
   if (loading) {
     return (
       <div className="py-12 flex items-center justify-center gap-2 text-xs text-neutral-500">
@@ -255,6 +305,55 @@ export default function YouTubeOutreachTab({ onNotifySuccess, onNotifyError }: P
           </div>
         </div>
       )}
+
+      {/* YouTube Daily Auto-Pilot Control Bar */}
+      <div className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="space-y-0.5">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-xs font-extrabold uppercase tracking-wider text-emerald-900">
+              Daily High-View YouTube Auto-Pilot
+            </span>
+            <span
+              className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                autoPilot.enabled
+                  ? 'bg-emerald-700 text-white'
+                  : 'bg-neutral-200 text-neutral-600'
+              }`}
+            >
+              {autoPilot.enabled ? 'ON · Fully Autonomous' : 'OFF · Manual Queue Only'}
+            </span>
+          </div>
+          <p className="text-xs text-emerald-900/80">
+            Automatically finds the highest-viewed Sri Lanka travel videos not yet commented on (never posts twice on the same video), drafts a zero-link luxury insider comment, and posts <strong>1 every {quota.intervalHours ?? 3} hours</strong> (up to {quota.dailyLimit}/day).
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          <button
+            type="button"
+            disabled={togglingAutoPilot || !config.canPost}
+            onClick={handleToggleAutoPilot}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold shadow-xs transition-colors disabled:opacity-50 ${
+              autoPilot.enabled
+                ? 'bg-white border border-rose-300 text-rose-700 hover:bg-rose-50'
+                : 'bg-emerald-700 hover:bg-emerald-800 text-white'
+            }`}
+          >
+            {togglingAutoPilot && <Loader2 size={12} className="animate-spin" />}
+            {autoPilot.enabled ? 'Turn Auto-Pilot OFF' : 'Turn Auto-Pilot ON'}
+          </button>
+          <button
+            type="button"
+            disabled={runningAutoPilot || !config.canPost || quota.remainingToday <= 0 || quota.cooldownMinutesLeft > 0}
+            onClick={handleRunAutoPilotNow}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0F2421] hover:bg-black text-[#E8C868] text-xs font-bold shadow-xs disabled:opacity-50"
+            title="Scout the highest-view unvisited video, draft, and post 1 comment right now"
+          >
+            {runningAutoPilot ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
+            {runningAutoPilot ? 'Scouting & Posting...' : 'Run 1 Auto-Post Now'}
+          </button>
+        </div>
+      </div>
 
       {/* Search Box */}
       <div className="rounded-2xl border border-[#E5E0D8] bg-[#FAF8F4] p-5 space-y-4">
