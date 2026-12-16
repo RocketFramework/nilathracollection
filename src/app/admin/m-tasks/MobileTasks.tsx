@@ -83,6 +83,7 @@ const STATUS_META: Record<TaskStatus, { label: string; badge: string; accent: st
 export default function MobileTasks({ initialTasks, tourOptions, userName }: { initialTasks: TaskDTO[]; tourOptions: TaskTourOptionDTO[]; userName: string }) {
     const [tasks, setTasks] = useState(initialTasks);
     const [tab, setTab] = useState<Tab>('pending');
+    const [completedLimit, setCompletedLimit] = useState(10);
     const [tour, setTour] = useState('');
     const [holdFor, setHoldFor] = useState<TaskDTO | null>(null);
     const [note, setNote] = useState('');
@@ -120,8 +121,12 @@ export default function MobileTasks({ initialTasks, tourOptions, userName }: { i
         pending: inTour.filter(t => ['pending', 'in_progress', 'in_review'].includes(t.status) && !t.isOverdue),
         hold: inTour.filter(t => t.status === 'on_hold'),
         delayed: inTour.filter(t => t.isOverdue && t.status !== 'completed' && t.status !== 'cancelled'),
-        done: inTour.filter(t => t.status === 'completed'),
+        done: inTour
+            .filter(t => t.status === 'completed')
+            .sort((a, b) => new Date(b.completedAt || b.createdAt || 0).getTime() - new Date(a.completedAt || a.createdAt || 0).getTime()),
     };
+    const visibleItems = tab === 'done' ? groups.done.slice(0, completedLimit) : groups[tab];
+    const hiddenCompletedCount = tab === 'done' ? Math.max(0, groups.done.length - visibleItems.length) : 0;
     const usedTours = tourOptions.filter(o => tasks.some(t => t.tourId === o.id));
 
     return (
@@ -197,7 +202,7 @@ export default function MobileTasks({ initialTasks, tourOptions, userName }: { i
                         <p className="text-sm font-medium text-stone-500">Nothing here.</p>
                     </div>
                 )}
-                {groups[tab].map(t => {
+                {visibleItems.map(t => {
                     const statusStyle = STATUS_META[t.status] ?? STATUS_META.pending;
                     const priorityStyle = PRIORITY_STYLES[t.priority] ?? PRIORITY_STYLES.low;
                     const isDelayed = t.isOverdue && t.status !== 'completed' && t.status !== 'cancelled';
@@ -275,6 +280,24 @@ export default function MobileTasks({ initialTasks, tourOptions, userName }: { i
                         </article>
                     );
                 })}
+                {tab === 'done' && hiddenCompletedCount > 0 && (
+                    <button
+                        type="button"
+                        onClick={() => setCompletedLimit(l => l + 10)}
+                        className="w-full py-2.5 px-4 rounded-xl border border-stone-300 bg-white hover:bg-stone-50 text-xs font-semibold text-slate-700 shadow-xs transition-colors cursor-pointer"
+                    >
+                        Load more ({hiddenCompletedCount} remaining)
+                    </button>
+                )}
+                {tab === 'done' && completedLimit > 10 && groups.done.length > 10 && (
+                    <button
+                        type="button"
+                        onClick={() => setCompletedLimit(10)}
+                        className="w-full py-1.5 text-xs font-medium text-slate-500 hover:text-slate-800 underline cursor-pointer"
+                    >
+                        Show latest 10 only
+                    </button>
+                )}
             </main>
 
             {detail && <TaskDetailPanel task={detail} onClose={() => setDetail(null)} />}

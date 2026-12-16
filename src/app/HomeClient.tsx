@@ -2,6 +2,7 @@
 
 import MainLayout from "@/components/layout/MainLayout";
 import Hero from "@/components/home/Hero";
+import MonthlyAllocationSection from "@/components/home/MonthlyAllocationSection";
 import AccreditationSection from "@/components/home/AccreditationSection";
 import {
   ArrowRight,
@@ -364,7 +365,7 @@ function ExperienceGallery() {
           >
             <Image
               src={current.src}
-              alt={current.label}
+              alt={`${current.label} — ${current.note}`}
               fill
               className="object-cover"
               priority={currentIndex === 0}
@@ -466,6 +467,9 @@ export default function HomeClient() {
         </div>
         <PartnerMarquee />
       </section>
+
+      {/* 1.5 Private Monthly Allocation Ledger (Tactful Scarcity) */}
+      <MonthlyAllocationSection />
 
       {/* 2. Editorial Brand Story & Interactive 7-Chapter Experience Showcase */}
       <section className="py-28 px-6 md:px-12 bg-white relative overflow-hidden">

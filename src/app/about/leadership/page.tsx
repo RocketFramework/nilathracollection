@@ -155,7 +155,7 @@ export default async function LeadershipPage() {
                 <section className="relative h-[55vh] min-h-[400px] flex items-center justify-center overflow-hidden">
                     <Image
                         src="/images/hero_sigiriya_breakfast.avif"
-                        alt="Nilathra Leadership Steering"
+                        alt="Nilathra Collection luxury travel leadership — sunrise view over Sigiriya, Sri Lanka"
                         fill
                         className="object-cover"
                         priority
@@ -185,7 +185,7 @@ export default async function LeadershipPage() {
                                     <div className="relative h-80 w-full overflow-hidden bg-slate-950">
                                         <Image
                                             src={member.image}
-                                            alt={member.name}
+                                            alt={`${member.name} — ${member.role}, Nilathra Collection Sri Lanka`}
                                             fill
                                             className="object-cover object-top group-hover:scale-105 transition-transform duration-500"
                                         />

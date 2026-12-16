@@ -66,7 +66,7 @@ export default function DestinationsSection() {
                         >
                             <Image
                                 src={dest.image}
-                                alt={dest.name}
+                                alt={`${dest.name} luxury destination in Sri Lanka`}
                                 fill
                                 className="object-cover transition-transform duration-1000 group-hover:scale-110"
                                 sizes="(max-width: 768px) 100vw, (max-width: 1024px) 50vw, 25vw"

@@ -93,7 +93,7 @@ export default async function AboutPage() {
                 <section className="relative h-[60vh] min-h-[400px] flex items-center justify-center overflow-hidden">
                     <Image
                         src="/images/hero_sigiriya_breakfast.avif"
-                        alt="Luxury hospitality"
+                        alt="Private sunrise breakfast overlooking Sigiriya Lion Rock Fortress in Sri Lanka"
                         fill
                         className="object-cover"
                         priority
@@ -241,7 +241,7 @@ export default async function AboutPage() {
                             <div className="relative h-[500px] w-full rounded-sm overflow-hidden">
                                 <Image
                                     src="/images/yala_hero.avif"
-                                    alt="Expert guide"
+                                    alt="Private naturalist-guided wildlife jeep safari in Yala National Park, Sri Lanka"
                                     fill
                                     className="object-cover"
                                 />

@@ -1,14 +1,11 @@
 import type { Metadata } from "next";
-import { withLocalizedCanonical } from "@/utils/seo-i18n";
 
-export async function generateMetadata(): Promise<Metadata> {
-    return withLocalizedCanonical("/reference", {
-        title: "Sri Lanka Travel Reference, Visa (ETA) & Entry Guidelines",
-        description:
-            "Essential Sri Lanka travel reference including official Electronic Travel Authorization (ETA) visa links, customs, immigration, and concierge health & safety guidance.",
-    });
-}
+export const metadata: Metadata = {
+  title: "Sri Lanka Travel Essentials & Reference Guide",
+  description:
+    "Essential Sri Lanka travel reference covering ETA visas, seasonal weather, health & safety, local etiquette, and luxury packing tips.",
+};
 
 export default function ReferenceLayout({ children }: { children: React.ReactNode }) {
-    return children;
+  return children;
 }

@@ -89,7 +89,7 @@ export default function VIPContent() {
                     >
                         <Image
                             src="/images/sri-lanka/climate/sandy-beaches.avif"
-                            alt="Sri Lanka VIP Beach"
+                            alt="Secluded golden-sand private beach cove in southern Sri Lanka"
                             fill
                             className="object-cover object-top opacity-60"
                             priority
@@ -153,7 +153,7 @@ export default function VIPContent() {
                     <div className="lg:col-span-5 relative h-[700px] w-full mt-10 lg:mt-0">
                         <Image
                             src="/images/sri-lanka/climate/hill-country.avif"
-                            alt="Tea Estates Above the Clouds"
+                            alt="Misty emerald Ceylon tea estates above the clouds in Sri Lanka's central highlands"
                             fill
                             className="object-cover grayscale hover:grayscale-0 transition-all duration-1000 opacity-80 rounded-sm"
                         />
@@ -455,11 +455,11 @@ export default function VIPContent() {
 
                     <div className="grid grid-cols-1 md:grid-cols-12 gap-8 md:gap-16">
                         <motion.div variants={fadeUpVariant} initial="hidden" whileInView="visible" viewport={{ once: true }} className="md:col-span-7 relative h-[600px]">
-                            <Image src="/images/sri-lanka/man made/8th-wonder-of-the-world-lion-rock.avif" alt="Sigiriya" fill className="object-cover" />
+                            <Image src="/images/sri-lanka/man made/8th-wonder-of-the-world-lion-rock.avif" alt="Sigiriya Lion Rock ancient fortress rising above lush jungle canopy in Sri Lanka" fill className="object-cover" />
                         </motion.div>
                         <motion.div variants={fadeUpVariant} initial="hidden" whileInView="visible" viewport={{ once: true }} className="md:col-span-5 flex flex-col justify-center space-y-8">
                             <div className="relative h-[300px] w-full -ml-0 md:-ml-24 z-10 hidden md:block border-8 border-neutral-900">
-                                <Image src="/images/sri-lanka/culture/devil-dance.avif" alt="Culture" fill className="object-cover grayscale hover:grayscale-0 transition-all duration-700" />
+                                <Image src="/images/sri-lanka/culture/devil-dance.avif" alt="Traditional Sri Lankan Kandyan cultural dancer in ceremonial attire" fill className="object-cover grayscale hover:grayscale-0 transition-all duration-700" />
                             </div>
                             <p className="text-neutral-400 font-light text-lg">
                                 {t.heritage_text || "Our culture is an unbroken lineage, alive with the mesmerizing rhythms of traditional dances and rituals that have safeguarded our people for millennia. Experience heritage that treats you not just as a guest, but as royalty."}
@@ -484,15 +484,15 @@ export default function VIPContent() {
 
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-6 auto-rows-[300px]">
                         <div className="relative md:col-span-2 md:row-span-2 rounded-sm overflow-hidden group">
-                            <Image src="/images/sri-lanka/animals/leopard.avif" alt="Leopard" fill className="object-cover transition-transform duration-1000 group-hover:scale-105" />
+                            <Image src="/images/sri-lanka/animals/leopard.avif" alt="Wild Sri Lankan leopard resting on a granite outcrop in Yala National Park" fill className="object-cover transition-transform duration-1000 group-hover:scale-105" />
                             <div className="absolute inset-0 bg-black/20 group-hover:bg-transparent transition-colors" />
                         </div>
                         <div className="relative md:col-span-1 md:row-span-1 rounded-sm overflow-hidden group">
-                            <Image src="/images/sri-lanka/animals/whale.avif" alt="Whale" fill className="object-cover transition-transform duration-1000 group-hover:scale-105" />
+                            <Image src="/images/sri-lanka/animals/whale.avif" alt="Blue whale breaching off the southern coast of Mirissa, Sri Lanka" fill className="object-cover transition-transform duration-1000 group-hover:scale-105" />
                             <div className="absolute inset-0 bg-black/20 group-hover:bg-transparent transition-colors" />
                         </div>
                         <div className="relative md:col-span-1 md:row-span-1 rounded-sm overflow-hidden group">
-                            <Image src="/images/sri-lanka/animals/tusker.avif" alt="Elephant" fill className="object-cover transition-transform duration-1000 group-hover:scale-105" />
+                            <Image src="/images/sri-lanka/animals/tusker.avif" alt="Wild Sri Lankan tusker elephant walking through open grasslands" fill className="object-cover transition-transform duration-1000 group-hover:scale-105" />
                             <div className="absolute inset-0 bg-black/20 group-hover:bg-transparent transition-colors" />
                         </div>
                     </div>
@@ -519,21 +519,21 @@ export default function VIPContent() {
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-12">
                         <div className="space-y-12 mt-0 md:mt-24">
                             <div className="relative h-[500px] w-full shadow-2xl">
-                                <Image src="/images/sri-lanka/food/crab-curry.webp" alt="Lagoon Crab" fill className="object-cover" />
+                                <Image src="/images/sri-lanka/food/crab-curry.webp" alt="Sri Lankan artisanal Jaffna lagoon crab curry served with fresh spices" fill className="object-cover" />
                                 <p className="absolute -bottom-6 right-8 text-brand-gold uppercase tracking-[0.2em] text-sm bg-black px-4 py-2">{t.culinary_crab || "Lagoon Crab"}</p>
                             </div>
                             <div className="relative h-[600px] w-full shadow-2xl">
-                                <Image src="/images/sri-lanka/food/hopper.avif" alt="Artisanal Hoppers" fill className="object-cover" />
+                                <Image src="/images/sri-lanka/food/hopper.avif" alt="Crisp Sri Lankan coconut-milk egg hoppers prepared by a private chef" fill className="object-cover" />
                                 <p className="absolute -bottom-6 left-8 text-brand-gold uppercase tracking-[0.2em] text-sm bg-black px-4 py-2">{t.culinary_hoppers || "Artisanal Hoppers"}</p>
                             </div>
                         </div>
                         <div className="space-y-12">
                             <div className="relative h-[600px] w-full shadow-2xl">
-                                <Image src="/images/sri-lanka/fruit/mangosteen-fruit.avif" alt="Fresh Mangosteen" fill className="object-cover" />
+                                <Image src="/images/sri-lanka/fruit/mangosteen-fruit.avif" alt="Freshly harvested purple tropical mangosteen fruit from a Sri Lankan estate" fill className="object-cover" />
                                 <p className="absolute top-8 -right-4 md:-right-8 text-brand-gold uppercase tracking-[0.2em] text-sm bg-black px-4 py-2 whitespace-nowrap z-10 border-l border-brand-gold/30">{t.culinary_mangosteen || "Queen of Fruits"}</p>
                             </div>
                             <div className="relative h-[500px] w-full shadow-2xl">
-                                <Image src="/images/sri-lanka/fruit/king-coconut.avif" alt="King Coconut" fill className="object-cover" />
+                                <Image src="/images/sri-lanka/fruit/king-coconut.avif" alt="Chilled golden Sri Lankan king coconut served fresh" fill className="object-cover" />
                                 <p className="absolute bottom-8 -left-4 md:-left-8 text-brand-gold uppercase tracking-[0.2em] text-sm bg-black px-4 py-2 whitespace-nowrap z-10 border-r border-brand-gold/30">{t.culinary_coconut || "Kings Coconut"}</p>
                             </div>
                         </div>
@@ -544,7 +544,7 @@ export default function VIPContent() {
             {/* 7. Final Invitation CTA */}
             <section className="relative py-48 flex items-center justify-center">
                 <div className="absolute inset-0 z-0">
-                    <Image src="/images/sri-lanka/nature/watch-sunrise.avif" alt="Sunrise" fill className="object-cover grayscale" />
+                    <Image src="/images/sri-lanka/nature/watch-sunrise.avif" alt="Golden sunrise illuminating Sri Lanka's highland valleys and mountain peaks" fill className="object-cover grayscale" />
                     <div className="absolute inset-0 bg-black/80" />
                 </div>
                 <div className="relative z-10 text-center px-6 max-w-4xl">

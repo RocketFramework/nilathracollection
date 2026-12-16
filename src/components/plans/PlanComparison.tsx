@@ -127,7 +127,7 @@ export default function PlanComparison() {
 
   return (
     <div className="bg-white rounded-3xl p-8 shadow-xl border border-neutral-200">
-      <h3 className="text-3xl font-serif text-brand-green mb-10 text-center">{comp.title || "Compare Journeys"}</h3>
+      <h1 className="text-3xl font-serif text-brand-green mb-10 text-center">{comp.title || "Compare Journeys"}</h1>
 
       <div className="overflow-x-auto pb-6">
         <table className="w-full min-w-[800px]">

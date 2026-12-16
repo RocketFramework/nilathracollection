@@ -67,7 +67,7 @@ export default function DestinationClient({ slug }: { slug: string }) {
             <section className="relative h-[70vh] flex items-center justify-center overflow-hidden">
                 <Image
                     src={baseObj.heroImage}
-                    alt={lSlug.name}
+                    alt={`${lSlug.name} luxury travel destination in Sri Lanka`}
                     fill
                     className="object-cover"
                     priority
@@ -155,7 +155,7 @@ export default function DestinationClient({ slug }: { slug: string }) {
                         <div className="relative h-[300px] rounded-sm overflow-hidden group">
                             <Image
                                 src="/images/galle_hero.avif"
-                                alt="Luxury travel"
+                                alt="Historic Galle Fort coastal ramparts and ocean sunset in southern Sri Lanka"
                                 fill
                                 className="object-cover transition-transform group-hover:scale-110"
                             />

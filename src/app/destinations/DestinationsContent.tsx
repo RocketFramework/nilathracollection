@@ -99,7 +99,7 @@ export default function DestinationsContent() {
                                 <div className="relative h-[400px] w-full mb-6 overflow-hidden rounded-sm">
                                     <Image
                                         src={dest.image}
-                                        alt={dest.name}
+                                        alt={`${dest.name} — luxury travel destination in Sri Lanka`}
                                         fill
                                         className="object-cover transition-transform duration-1000 group-hover:scale-110"
                                     />

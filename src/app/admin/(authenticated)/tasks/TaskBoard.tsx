@@ -23,6 +23,7 @@ export default function TaskBoard({ initialTasks, users, templates, tourOptions,
     const [tourFilter, setTourFilter] = useState('');
     const [userFilter, setUserFilter] = useState(isAdmin ? '' : currentUserId);
     const [creating, setCreating] = useState(false);
+    const [completedLimit, setCompletedLimit] = useState(10);
     const [detail, setDetail] = useState<TaskDTO | null>(null);
     const [error, setError] = useState('');
     const [pending, start] = useTransition();
@@ -90,12 +91,26 @@ export default function TaskBoard({ initialTasks, users, templates, tourOptions,
 
             <div className="grid grid-cols-5 gap-4">
                 {COLUMNS.map(col => {
-                    const items = visible.filter(t => t.status === col.status);
+                    const isCompletedCol = col.status === 'completed';
+                    const allItems = visible.filter(t => t.status === col.status);
+                    const sortedItems = isCompletedCol
+                        ? [...allItems].sort((a, b) => {
+                            const ta = new Date(a.completedAt || a.createdAt || 0).getTime();
+                            const tb = new Date(b.completedAt || b.createdAt || 0).getTime();
+                            return tb - ta;
+                        })
+                        : allItems;
+                    const items = isCompletedCol ? sortedItems.slice(0, completedLimit) : sortedItems;
+                    const hiddenCompletedCount = isCompletedCol ? Math.max(0, sortedItems.length - items.length) : 0;
                     return (
                         <div key={col.status} className="bg-[#FAF9F6] rounded-xl p-3 min-h-[300px]">
                             <div className="flex items-center gap-2 mb-3 text-sm font-medium">
                                 <span className="w-2 h-2 rounded-full" style={{ background: col.color }} />{col.label}
-                                <span className="ml-auto text-xs text-[#6B7280]">{items.length}</span>
+                                <span className="ml-auto text-xs text-[#6B7280]">
+                                    {isCompletedCol && sortedItems.length > items.length
+                                        ? `${items.length} / ${sortedItems.length}`
+                                        : sortedItems.length}
+                                </span>
                             </div>
                             <div className="space-y-2">
                                 {items.map(t => {
@@ -141,6 +156,24 @@ export default function TaskBoard({ initialTasks, users, templates, tourOptions,
                                         </div>
                                     );
                                 })}
+                                {isCompletedCol && hiddenCompletedCount > 0 && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setCompletedLimit(l => l + 10)}
+                                        className="w-full py-2 px-3 rounded-lg border border-[#E5E7EB] bg-white hover:bg-neutral-50 text-xs font-medium text-[#374151] transition-colors cursor-pointer"
+                                    >
+                                        Load more ({hiddenCompletedCount} remaining)
+                                    </button>
+                                )}
+                                {isCompletedCol && completedLimit > 10 && sortedItems.length > 10 && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setCompletedLimit(10)}
+                                        className="w-full py-1.5 text-[11px] font-medium text-[#6B7280] hover:text-[#2B2B2B] underline cursor-pointer"
+                                    >
+                                        Show latest 10 only
+                                    </button>
+                                )}
                             </div>
                         </div>
                     );

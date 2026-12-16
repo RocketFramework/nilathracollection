@@ -783,7 +783,7 @@ export default function EliteJourneysContent() {
                         <h2 className="section-title">Your Private Transport</h2>
                         <div className="flex flex-col md:flex-row items-center gap-12 bg-white p-8 md:p-12 rounded-xl shadow-[0_4px_20px_rgba(12,35,64,0.03)] border border-neutral-100 reveal">
                             <div className="w-full md:w-1/2 flex justify-center">
-                                <img src="/images/elite-suv.webp" alt="Toyota Prado 150" className="w-full max-w-md h-auto object-contain drop-shadow-2xl" />
+                                <img src="/images/elite-suv.webp" alt="Chauffeur-driven Toyota Prado 150 luxury SUV for private Sri Lanka touring" className="w-full max-w-md h-auto object-contain drop-shadow-2xl" />
                             </div>
                             <div className="w-full md:w-1/2">
                                 <h3 className="text-3xl font-serif text-[#0C2340] mb-4">Toyota Prado 150</h3>

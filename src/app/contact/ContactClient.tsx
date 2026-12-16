@@ -41,6 +41,7 @@ export default function ContactClient() {
             const nights = params.get("nights");
             const travelers = params.get("travelers");
             const budget = params.get("budget");
+            const month = params.get("month");
 
             setForm(prev => {
                 let inquiryType = prev.inquiryType;
@@ -52,9 +53,29 @@ export default function ContactClient() {
                 else if (plan === "regular") inquiryType = "Regular Plan";
                 else if (plan === "mixed") inquiryType = "Custom Mixed Plan";
 
+                let startDate = prev.startDate;
+                let message = prev.message;
+                if (month && /^\d{4}-\d{2}$/.test(month)) {
+                    const [yr, mo] = month.split("-").map(Number);
+                    const monthDate = new Date(yr, mo - 1, 1);
+                    if (!isNaN(monthDate.getTime())) {
+                        const today = new Date();
+                        const isSameMonth = today.getFullYear() === yr && today.getMonth() === mo - 1;
+                        startDate = isSameMonth
+                            ? `${yr}-${String(mo).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`
+                            : `${month}-01`;
+                        if (!message) {
+                            const monthName = monthDate.toLocaleDateString("en-US", { month: "long", year: "numeric" });
+                            message = `I would like to request a private group allocation for ${monthName} (48-hour courtesy hold).`;
+                        }
+                    }
+                }
+
                 return {
                     ...prev,
                     inquiryType,
+                    startDate,
+                    message,
                     durationNights: nights ? parseInt(nights) || prev.durationNights : prev.durationNights,
                     adults: travelers ? parseInt(travelers) || prev.adults : prev.adults,
                     budget: budget ? parseInt(budget) || prev.budget : prev.budget
@@ -485,7 +506,7 @@ export default function ContactClient() {
                 <div className="absolute inset-0 grayscale opacity-20 mix-blend-luminosity">
                     <Image
                         src="/images/luxury_resort_sunset.avif"
-                        alt="Nilathra Global Hubs Map"
+                        alt="Sri Lanka luxury beachfront resort pool at sunset — Nilathra Collection global concierge"
                         fill
                         className="object-cover"
                     />

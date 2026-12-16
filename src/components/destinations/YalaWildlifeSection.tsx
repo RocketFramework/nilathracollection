@@ -78,7 +78,7 @@ export default function YalaWildlifeSection() {
                     <div className="relative w-full md:w-1/3 h-[250px] rounded-sm overflow-hidden">
                         <Image
                             src="/images/wildlife_elephant_jeep.avif"
-                            alt="Private Safari"
+                            alt="Private 4x4 luxury safari jeep encountering wild elephants in Yala National Park"
                             fill
                             className="object-cover"
                         />

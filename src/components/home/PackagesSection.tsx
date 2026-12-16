@@ -111,7 +111,7 @@ export default function PackagesSection() {
                                     <>
                                         <Image
                                             src={pkg.image}
-                                            alt={tPkg.title}
+                                            alt={`${tPkg.title} — bespoke Sri Lanka luxury journey`}
                                             fill
                                             className="object-cover scale-110 group-hover:scale-125 transition-transform duration-[2s] pointer-events-none"
                                             sizes="(max-width: 768px) 100vw, (max-width: 1024px) 50vw, 25vw"
