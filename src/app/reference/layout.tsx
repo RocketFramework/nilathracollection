@@ -1,11 +1,14 @@
-import type { Metadata } from "next";
+import { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Sri Lanka Travel Essentials & Reference Guide",
-  description:
-    "Essential Sri Lanka travel reference covering ETA visas, seasonal weather, health & safety, local etiquette, and luxury packing tips.",
+    title: "Travel Reference & Essentials",
+    description: "Official resources and essential information for travelers to Sri Lanka, including visa links and health guidelines.",
 };
 
-export default function ReferenceLayout({ children }: { children: React.ReactNode }) {
-  return children;
+export default function ReferenceLayout({
+    children,
+}: {
+    children: React.ReactNode;
+}) {
+    return <>{children}</>;
 }
