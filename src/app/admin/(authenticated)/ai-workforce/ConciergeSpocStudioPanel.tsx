@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import WhatsAppMessageBody from '@/components/whatsapp/WhatsAppMessageBody';
 import Link from 'next/link';
 import {
   Mail,
@@ -991,9 +992,12 @@ export default function ConciergeSpocStudioPanel({
                         </>
                       )}
                     </div>
-                    <pre className="whitespace-pre-wrap font-sans text-xs text-neutral-700 leading-relaxed max-h-56 overflow-y-auto bg-neutral-50/60 p-3 rounded-xl border border-neutral-100">
-                      {selectedDraft.incoming_body_text || selectedDraft.incoming_snippet || '(Empty message body)'}
-                    </pre>
+                    <div className="max-h-96 overflow-y-auto bg-neutral-50/60 p-3 rounded-xl border border-neutral-100">
+                      <WhatsAppMessageBody
+                        text={selectedDraft.incoming_body_text || selectedDraft.incoming_snippet}
+                        textClassName="whitespace-pre-wrap font-sans text-xs text-neutral-700 leading-relaxed"
+                      />
+                    </div>
                   </div>
                 )}
               </div>

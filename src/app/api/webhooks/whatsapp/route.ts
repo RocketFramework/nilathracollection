@@ -45,6 +45,24 @@ export async function POST(req: Request) {
 
     let draftedCount = 0;
     for (const msg of inboundMessages) {
+      // Download & permanently store any inbound WhatsApp image/document before Meta's 5-min URL expires
+      if (msg.mediaId) {
+        const storedUrl = await WhatsAppService.downloadAndStoreMedia({
+          mediaId: msg.mediaId,
+          messageType: msg.messageType,
+          mimeType: msg.mediaMimeType,
+          filename: msg.mediaFilename,
+        });
+        if (storedUrl) {
+          msg.mediaUrl = storedUrl;
+          const isImg = msg.messageType === 'image' || msg.messageType === 'sticker';
+          const marker = isImg
+            ? `[MEDIA_IMAGE:${storedUrl}]`
+            : `[MEDIA_FILE:${storedUrl}|${msg.mediaFilename || msg.messageType}]`;
+          msg.text = `${msg.text}\n${marker}`;
+        }
+      }
+
       let draft: Awaited<ReturnType<typeof ConciergeSpocService.triageInboundWhatsAppMessage>> = null;
       let triageError: string | null = null;
 

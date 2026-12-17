@@ -1017,7 +1017,23 @@ export class ConciergeSpocService {
     const senderEmail = extractEmailAddress(message.replyTo || message.from);
     const senderName = extractSenderName(message.from);
     const receivingAlias = extractReceivingNilathraAlias(message.to, message.cc, message.deliveredTo);
-    const bodyText = (message.bodyText || stripHtmlToPlainText(message.bodyHtml || '') || message.snippet || '').slice(0, 6000);
+    const rawBodyText = (message.bodyText || stripHtmlToPlainText(message.bodyHtml || '') || message.snippet || '').slice(0, 6000);
+    // Download & store any Gmail email attachments permanently in Supabase Storage
+    const storedAttachments =
+      message.attachments && message.attachments.length > 0
+        ? await gmailService.downloadAndStoreAttachments(message).catch(() => [])
+        : [];
+    const attachmentMarkers = storedAttachments.map((att) =>
+      att.isImage ? `[MEDIA_IMAGE:${att.url}]` : `[MEDIA_FILE:${att.url}|${att.filename}]`
+    );
+    const bodyText =
+      attachmentMarkers.length > 0
+        ? `${rawBodyText}\n\n${attachmentMarkers.join('\n')}`
+        : rawBodyText;
+    const attachmentNamesLine =
+      storedAttachments.length > 0
+        ? `\n[Attachments received: ${storedAttachments.map((a) => a.filename).join(', ')}]`
+        : '';
 
     // 1. Fetch full Gmail thread history so the SPOC reads prior back-and-forth
     const threadMsgs = await gmailService.getThreadMessages(message.threadId);
@@ -1025,7 +1041,7 @@ export class ConciergeSpocService {
       .slice(-6)
       .map((m, idx) => {
         const txt = (m.bodyText || stripHtmlToPlainText(m.bodyHtml || '') || m.snippet || '').slice(0, 1400);
-        return `[Message ${idx + 1} | ${m.date} | From: ${m.from} | To: ${m.to}]\n${txt}`;
+        return `[Message ${idx + 1} | ${m.date} | From: ${m.from} | To: ${m.to}]\n${txt}${idx === threadMsgs.slice(-6).length - 1 ? attachmentNamesLine : ''}`;
       })
       .join('\n\n---\n\n');
 
@@ -1512,16 +1528,91 @@ Analyze the email, classify sender_category (use "noise" ONLY for automated news
     const messageKey = msg.wamid.startsWith('wa:') ? msg.wamid : `wa:${msg.wamid}`;
     const phoneDigits = WhatsAppService.normalizePhoneDigits(msg.fromPhone);
     const threadKey = `wa:${phoneDigits || msg.fromPhone}`;
+    const isExplicitRedraft = Boolean(options?.forcedTourId || options?.extraInstructions);
 
-    // Deduplicate unless explicitly redrafting
-    if (!options?.forcedTourId && !options?.extraInstructions) {
+    const formatWaTime = (iso: string) => {
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return iso;
+      return d.toLocaleString('en-US', {
+        timeZone: 'Asia/Colombo',
+        day: 'numeric',
+        month: 'short',
+        hour: 'numeric',
+        minute: '2-digit',
+        hour12: true,
+      });
+    };
+
+    const senderDisplay = msg.senderName || `+${phoneDigits}`;
+    const formattedEntry = `[${formatWaTime(msg.timestampIso)} · ${senderDisplay}]\n${msg.text}`;
+
+    // Deduplicate & check if an open pending_approval draft already exists for this sender
+    let mergeTargetDraft: any = null;
+    if (!isExplicitRedraft) {
       const { data: existing } = await db
         .from('ai_spoc_email_drafts')
         .select('id')
         .eq('gmail_message_id', messageKey)
         .maybeSingle();
       if (existing) return null;
+
+      const { data: openPending } = await db
+        .from('ai_spoc_email_drafts')
+        .select('*')
+        .eq('gmail_thread_id', threadKey)
+        .eq('channel', 'whatsapp')
+        .eq('status', 'pending_approval')
+        .order('received_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (openPending) {
+        const mergedWamids = String(openPending.cc_header || '')
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
+        if (
+          openPending.message_id_header === msg.wamid ||
+          mergedWamids.includes(msg.wamid) ||
+          mergedWamids.includes(messageKey)
+        ) {
+          // Duplicate webhook delivery of a message already merged into this draft
+          return null;
+        }
+        mergeTargetDraft = openPending;
+      }
     }
+
+    // Build combined incoming body text (merging sequential messages from the same sender into one card)
+    let combinedIncomingBody: string;
+    if (isExplicitRedraft) {
+      combinedIncomingBody = msg.text;
+    } else if (mergeTargetDraft) {
+      const prevBody = String(mergeTargetDraft.incoming_body_text || mergeTargetDraft.incoming_snippet || '').trim();
+      const prevAlreadyTimestamped = prevBody.startsWith('[');
+      const prevHeader = `[${formatWaTime(mergeTargetDraft.received_at || mergeTargetDraft.created_at)} · ${mergeTargetDraft.sender_name || senderDisplay}]`;
+      const normalizedPrev = prevBody
+        ? prevAlreadyTimestamped
+          ? prevBody
+          : `${prevHeader}\n${prevBody}`
+        : '';
+      combinedIncomingBody = normalizedPrev
+        ? `${normalizedPrev}\n\n${formattedEntry}`
+        : formattedEntry;
+    } else {
+      combinedIncomingBody = formattedEntry;
+    }
+
+    const mergedWamidsList = Array.from(
+      new Set([
+        ...String(mergeTargetDraft?.cc_header || '')
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
+        ...(mergeTargetDraft?.message_id_header ? [String(mergeTargetDraft.message_id_header)] : []),
+        msg.wamid,
+      ])
+    ).join(',');
 
     const { data: agent } = await db
       .from('ai_agents')
@@ -1537,7 +1628,7 @@ Analyze the email, classify sender_category (use "noise" ONLY for automated news
       TaskService.listAssignableUsers().catch(() => []),
       db
         .from('ai_spoc_email_drafts')
-        .select('incoming_body_text, draft_body_text, status, received_at, matched_tour_id, sender_category')
+        .select('id, incoming_body_text, draft_body_text, status, received_at, matched_tour_id, sender_category')
         .eq('gmail_thread_id', threadKey)
         .order('received_at', { ascending: true })
         .limit(8),
@@ -1548,13 +1639,14 @@ Analyze the email, classify sender_category (use "noise" ONLY for automated news
       .map((k) => `### ${k.title} (${k.category})\n${k.content}`)
       .join('\n\n');
 
-    const priorMsgs = priorChatRes.data || [];
+    // Exclude the mergeTargetDraft itself from priorMsgs so it isn't duplicated in the prompt
+    const priorMsgs = (priorChatRes.data || []).filter((m: any) => !mergeTargetDraft || m.id !== mergeTargetDraft.id);
     const chatTranscript = [
       ...priorMsgs.map(
         (m: any, idx: number) =>
           `[WhatsApp ${idx + 1} | ${m.received_at}]\nGuest: ${m.incoming_body_text || ''}${m.status === 'approved_sent' && m.draft_body_text ? `\nNilathra Reply: ${m.draft_body_text}` : ''}`
       ),
-      `[Latest Inbound WhatsApp | ${msg.timestampIso}]\nFrom: ${msg.senderName || msg.fromPhone} (+${phoneDigits})\nMessage: ${msg.text}`,
+      `[Latest Inbound WhatsApp | ${msg.timestampIso}]\nFrom: ${senderDisplay} (+${phoneDigits})\nMessages:\n${combinedIncomingBody}`,
     ].join('\n\n---\n\n');
 
     // Deterministic phone-number & thread matching
@@ -1782,6 +1874,12 @@ Draft the best WhatsApp concierge reply and propose any concrete internal follow
     const costUsd = estimateCostUsd(agent.model_name || 'gemini-2.5-flash', totalPromptTokens, totalCompletionTokens);
     const subjectLine = `WhatsApp: ${msg.text.slice(0, 70)}${msg.text.length > 70 ? '...' : ''}`;
 
+    const cleanSnippet = combinedIncomingBody
+      .replace(/\[MEDIA_(?:IMAGE|FILE):[^\]]+\]/g, '[Attachment]')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 240);
+
     const recordPayload = {
       agent_id: agent.id,
       channel: 'whatsapp',
@@ -1790,20 +1888,20 @@ Draft the best WhatsApp concierge reply and propose any concrete internal follow
       message_id_header: msg.wamid,
       sender_email: `+${phoneDigits}`,
       sender_phone: `+${phoneDigits}`,
-      sender_name: msg.senderName || `+${phoneDigits}`,
+      sender_name: msg.senderName || mergeTargetDraft?.sender_name || `+${phoneDigits}`,
       recipient_alias: 'WhatsApp (+94 77 727 8282)',
-      cc_header: null,
+      cc_header: mergedWamidsList || null,
       subject: subjectLine,
       received_at: msg.timestampIso,
-      incoming_snippet: msg.text.slice(0, 240),
-      incoming_body_text: msg.text,
+      incoming_snippet: cleanSnippet,
+      incoming_body_text: combinedIncomingBody,
       thread_summary: finalParsed.thread_summary || null,
       sender_category: finalCategory,
-      matched_tour_id: matchedTour?.id || null,
-      matched_tour_label: matchedTour?.label || null,
-      assigned_spoc_id: matchedTour?.assigned_spoc_id || null,
-      assigned_spoc_name: matchedTour?.assigned_spoc_name || null,
-      assigned_spoc_email: matchedTour?.assigned_spoc_email || null,
+      matched_tour_id: matchedTour?.id || mergeTargetDraft?.matched_tour_id || null,
+      matched_tour_label: matchedTour?.label || mergeTargetDraft?.matched_tour_label || null,
+      assigned_spoc_id: matchedTour?.assigned_spoc_id || mergeTargetDraft?.assigned_spoc_id || null,
+      assigned_spoc_name: matchedTour?.assigned_spoc_name || mergeTargetDraft?.assigned_spoc_name || null,
+      assigned_spoc_email: matchedTour?.assigned_spoc_email || mergeTargetDraft?.assigned_spoc_email || null,
       match_confidence: Math.min(100, Math.max(0, Number(finalParsed.match_confidence ?? preConfidence ?? 0))),
       match_reasoning: finalParsed.match_reasoning || preReason || null,
       detected_intent: finalParsed.detected_intent || null,
@@ -1817,7 +1915,7 @@ Draft the best WhatsApp concierge reply and propose any concrete internal follow
       draft_subject: subjectLine,
       draft_body_html: plainTextToEmailHtml(draftBodyText),
       draft_body_text: draftBodyText,
-      status: finalCategory === 'noise' ? 'ignored' : 'pending_approval',
+      status: mergeTargetDraft ? 'pending_approval' : (finalCategory === 'noise' ? 'ignored' : 'pending_approval'),
       error_message: aiFailureReason,
       model_used: `${agent.model_provider}/${agent.model_name}`,
       prompt_tokens: totalPromptTokens,
@@ -1826,11 +1924,18 @@ Draft the best WhatsApp concierge reply and propose any concrete internal follow
       updated_at: new Date().toISOString(),
     };
 
-    const { data: saved, error: saveErr } = await db
-      .from('ai_spoc_email_drafts')
-      .upsert(recordPayload, { onConflict: 'gmail_message_id' })
-      .select('*')
-      .single();
+    const { data: saved, error: saveErr } = mergeTargetDraft
+      ? await db
+          .from('ai_spoc_email_drafts')
+          .update(recordPayload)
+          .eq('id', mergeTargetDraft.id)
+          .select('*')
+          .single()
+      : await db
+          .from('ai_spoc_email_drafts')
+          .upsert(recordPayload, { onConflict: 'gmail_message_id' })
+          .select('*')
+          .single();
 
     if (saveErr) throw saveErr;
     return mapDraftRow(saved);
@@ -1891,7 +1996,76 @@ Draft the best WhatsApp concierge reply and propose any concrete internal follow
       drafts = drafts.filter((d) => !d.assigned_spoc_id || d.assigned_spoc_id === actor.userId);
     }
 
-    return { drafts, actor };
+    // Consolidate multiple pending_approval WhatsApp drafts from the same sender into ONE sender card
+    const formatWaStamp = (iso: string) => {
+      const dt = new Date(iso);
+      if (Number.isNaN(dt.getTime())) return iso;
+      return dt.toLocaleString('en-US', {
+        timeZone: 'Asia/Colombo',
+        day: 'numeric',
+        month: 'short',
+        hour: 'numeric',
+        minute: '2-digit',
+        hour12: true,
+      });
+    };
+
+    const waPendingBySender = new Map<string, SpocEmailDraftDTO[]>();
+    const nonGrouped: SpocEmailDraftDTO[] = [];
+
+    for (const d of drafts) {
+      if (d.channel === 'whatsapp' && d.status === 'pending_approval') {
+        const senderKey =
+          WhatsAppService.normalizePhoneDigits(d.sender_phone || d.draft_to || d.sender_email) ||
+          d.gmail_thread_id ||
+          d.id;
+        if (!waPendingBySender.has(senderKey)) waPendingBySender.set(senderKey, []);
+        waPendingBySender.get(senderKey)!.push(d);
+      } else {
+        nonGrouped.push(d);
+      }
+    }
+
+    const consolidatedWa: SpocEmailDraftDTO[] = [];
+    for (const group of waPendingBySender.values()) {
+      if (group.length === 1) {
+        consolidatedWa.push(group[0]);
+        continue;
+      }
+      // Sort oldest -> newest so messages read naturally top-to-bottom
+      const chrono = [...group].sort(
+        (a, b) => new Date(a.received_at || a.created_at).getTime() - new Date(b.received_at || b.created_at).getTime()
+      );
+      const latest = chrono[chrono.length - 1];
+      const combinedBody = chrono
+        .map((item) => {
+          const raw = String(item.incoming_body_text || item.incoming_snippet || '').trim();
+          if (!raw) return '';
+          if (raw.startsWith('[')) return raw;
+          return `[${formatWaStamp(item.received_at || item.created_at)} · ${item.sender_name || item.sender_phone || 'Guest'}]\n${raw}`;
+        })
+        .filter(Boolean)
+        .join('\n\n');
+
+      const cleanSnippet = combinedBody
+        .replace(/\[MEDIA_(?:IMAGE|FILE):[^\]]+\]/g, '[Attachment]')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 240);
+
+      consolidatedWa.push({
+        ...latest,
+        subject: `${latest.subject} (${chrono.length} messages)`,
+        incoming_body_text: combinedBody,
+        incoming_snippet: cleanSnippet,
+      });
+    }
+
+    const finalDrafts = [...nonGrouped, ...consolidatedWa].sort(
+      (a, b) => new Date(b.received_at || b.created_at).getTime() - new Date(a.received_at || a.created_at).getTime()
+    );
+
+    return { drafts: finalDrafts, actor };
   }
 
   /**
@@ -2201,6 +2375,12 @@ Draft the best WhatsApp concierge reply and propose any concrete internal follow
       throw new Error(sendRes.error || `Failed to send ${draft.channel} reply.`);
     }
 
+    // Clear temporary cached email attachments from Supabase Storage once the reply is sent
+    const cleanedBodyText =
+      draft.channel !== 'whatsapp'
+        ? await this.cleanupTemporaryEmailAttachments(draft.incoming_body_text)
+        : undefined;
+
     const { data: updated, error: updErr } = await db
       .from('ai_spoc_email_drafts')
       .update({
@@ -2210,6 +2390,7 @@ Draft the best WhatsApp concierge reply and propose any concrete internal follow
         approved_at: new Date().toISOString(),
         sent_gmail_message_id: sendRes.sentMessageId || null,
         error_message: null,
+        ...(cleanedBodyText !== undefined ? { incoming_body_text: cleanedBodyText } : {}),
         updated_at: new Date().toISOString(),
       })
       .eq('id', draftId)
@@ -2217,7 +2398,58 @@ Draft the best WhatsApp concierge reply and propose any concrete internal follow
       .single();
 
     if (updErr) throw updErr;
+
+    // If this was a WhatsApp sender card, also clear any other pending_approval rows for the same sender
+    // so replying once resolves all grouped messages from that sender together.
+    if (draft.channel === 'whatsapp' && draft.gmail_thread_id) {
+      await db
+        .from('ai_spoc_email_drafts')
+        .update({
+          status: 'approved_sent',
+          draft_body_text: null,
+          draft_body_html: null,
+          approved_by: actor.userId,
+          approved_by_name: actor.displayName,
+          approved_at: new Date().toISOString(),
+          sent_gmail_message_id: sendRes.sentMessageId || null,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('channel', 'whatsapp')
+        .eq('gmail_thread_id', draft.gmail_thread_id)
+        .eq('status', 'pending_approval')
+        .neq('id', draftId);
+    }
+
     return mapDraftRow(updated);
+  }
+
+  /**
+   * Deletes temporary cached email attachments (email-attachments/*) from Supabase Storage
+   * after an email draft is replied to or dismissed, keeping storage clean since originals remain in Gmail.
+   */
+  private static async cleanupTemporaryEmailAttachments(
+    incomingBodyText?: string | null
+  ): Promise<string | undefined> {
+    if (!incomingBodyText) return undefined;
+    const storagePathRegex = /\/storage\/v1\/object\/public\/payment-proofs\/(email-attachments\/[^|\]]+)/g;
+    const paths = new Set<string>();
+    let m: RegExpExecArray | null;
+    while ((m = storagePathRegex.exec(incomingBodyText)) !== null) {
+      if (m[1]) paths.add(decodeURIComponent(m[1].trim()));
+    }
+    if (paths.size === 0) return undefined;
+
+    try {
+      const db = createAdminClient();
+      await db.storage.from('payment-proofs').remove(Array.from(paths));
+    } catch (err) {
+      console.error('Failed to clean up temporary email attachments:', err);
+    }
+
+    return incomingBodyText
+      .replace(/\[MEDIA_IMAGE:https?:\/\/[^\]]*email-attachments\/[^\]]+\]/g, '[Email image attachment cleared after reply — available in original email]')
+      .replace(/\[MEDIA_FILE:https?:\/\/[^\]]*email-attachments\/[^|\]]+\|([^\]]*)\]/g, '[Email attachment "$1" cleared after reply — available in original email]')
+      .replace(/\[MEDIA_FILE:https?:\/\/[^\]]*email-attachments\/[^\]]+\]/g, '[Email attachment cleared after reply — available in original email]');
   }
 
   /**
@@ -2237,6 +2469,12 @@ Draft the best WhatsApp concierge reply and propose any concrete internal follow
     const draft = mapDraftRow(existing);
     this.assertCanActOnDraft(actor, draft);
 
+    // Clear temporary cached email attachments from Supabase Storage when dismissed
+    const cleanedBodyText =
+      draft.channel !== 'whatsapp'
+        ? await this.cleanupTemporaryEmailAttachments(draft.incoming_body_text)
+        : undefined;
+
     const { data: updated, error: updErr } = await db
       .from('ai_spoc_email_drafts')
       .update({
@@ -2245,6 +2483,7 @@ Draft the best WhatsApp concierge reply and propose any concrete internal follow
         approved_by: actor.userId,
         approved_by_name: actor.displayName,
         approved_at: new Date().toISOString(),
+        ...(cleanedBodyText !== undefined ? { incoming_body_text: cleanedBodyText } : {}),
         updated_at: new Date().toISOString(),
       })
       .eq('id', draftId)
@@ -2252,6 +2491,25 @@ Draft the best WhatsApp concierge reply and propose any concrete internal follow
       .single();
 
     if (updErr) throw updErr;
+
+    // If dismissing a WhatsApp sender card, also dismiss any other pending_approval rows for that same sender
+    if (draft.channel === 'whatsapp' && draft.gmail_thread_id) {
+      await db
+        .from('ai_spoc_email_drafts')
+        .update({
+          status: 'rejected',
+          rejection_reason: reason?.trim() || 'Dismissed with grouped sender card',
+          approved_by: actor.userId,
+          approved_by_name: actor.displayName,
+          approved_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        })
+        .eq('channel', 'whatsapp')
+        .eq('gmail_thread_id', draft.gmail_thread_id)
+        .eq('status', 'pending_approval')
+        .neq('id', draftId);
+    }
+
     return mapDraftRow(updated);
   }
 }

@@ -55,23 +55,23 @@ function buildProjectedAllocations(referenceDate: Date): MonthlyAllocationSlot[]
     const shortMonth = target.toLocaleDateString("en-US", { month: "short" });
     const season = SEASON_NOTES[monthIdx] || { note: "Private Season", isPeak: false };
 
-    // Strict monthly limit of 12–15 private groups
-    const capacity = season.isPeak ? 15 : 12;
+    // Strict monthly limit of 8 private groups
+    const capacity = 8;
 
-    // Realistic forward booking curve: nearest months nearly full, outer months gradually open
+    // Realistic forward booking curve for an 8-group monthly cap
     let remaining: number;
     if (i === 0) {
       remaining = season.isPeak ? 1 : 2;
     } else if (i === 1) {
-      remaining = season.isPeak ? 2 : 3;
+      remaining = season.isPeak ? 1 : 2;
     } else if (i === 2) {
-      remaining = season.isPeak ? 3 : 4;
+      remaining = season.isPeak ? 2 : 3;
     } else if (i === 3) {
-      remaining = season.isPeak ? 5 : 6;
+      remaining = season.isPeak ? 3 : 4;
     } else if (i === 4) {
-      remaining = season.isPeak ? 7 : 7;
+      remaining = season.isPeak ? 4 : 5;
     } else {
-      remaining = season.isPeak ? 9 : 8;
+      remaining = season.isPeak ? 5 : 6;
     }
 
     const clampedRemaining = Math.max(0, Math.min(capacity, remaining));
@@ -79,7 +79,7 @@ function buildProjectedAllocations(referenceDate: Date): MonthlyAllocationSlot[]
     const status: MonthlyAllocationSlot["status"] =
       clampedRemaining === 0
         ? "waitlist"
-        : clampedRemaining <= 3
+        : clampedRemaining <= 2
           ? "limited"
           : "open";
 
@@ -101,9 +101,9 @@ function buildProjectedAllocations(referenceDate: Date): MonthlyAllocationSlot[]
 
 export default function MonthlyAllocationSection() {
   const allocations = useMemo(() => buildProjectedAllocations(new Date()), []);
-  // Default highlight: nearest month with 1–3 slots remaining (or first slot)
+  // Default highlight: nearest month with 1–2 slots remaining (or first slot)
   const defaultFocusIdx = useMemo(() => {
-    const idx = allocations.findIndex((s) => s.remaining > 0 && s.remaining <= 3);
+    const idx = allocations.findIndex((s) => s.remaining > 0 && s.remaining <= 2);
     return idx >= 0 ? idx : 0;
   }, [allocations]);
 
@@ -129,14 +129,14 @@ export default function MonthlyAllocationSection() {
                 <span className="relative inline-flex rounded-full h-2 w-2 bg-[#D4AF37]" />
               </span>
               <span className="text-[10px] font-bold uppercase tracking-[0.28em] text-[#E8C868]">
-                Private Commission Ledger · 12–15 Groups / Month
+                Private Commission Ledger · 8 Groups / Month
               </span>
             </div>
 
             <h2 className="font-serif text-3xl sm:text-4xl md:text-[2.75rem] leading-[1.12] text-white">
               Intentionally Limited to{" "}
               <span className="italic font-light text-[#E8C868]">
-                12–15 Private Groups
+                8 Private Groups
               </span>{" "}
               Each Month.
             </h2>
@@ -149,7 +149,7 @@ export default function MonthlyAllocationSection() {
               reshaping every hour in real time to suit your mood and dynamic
               needs. That level of flexibility cannot be scaled, which is why we
               strictly cap intake at{" "}
-              <span className="text-white font-medium">12–15 private groups per month</span>.
+              <span className="text-white font-medium">8 private groups per month</span>.
               {featuredSlot && (
                 <>
                   {" "}
@@ -244,7 +244,7 @@ export default function MonthlyAllocationSection() {
                   <div className="flex items-baseline justify-between gap-2 text-[11px]">
                     <span
                       className={`whitespace-nowrap ${
-                        slot.remaining <= 3
+                        slot.remaining <= 2
                           ? "font-semibold text-[#E8C868]"
                           : "font-medium text-white/85"
                       }`}

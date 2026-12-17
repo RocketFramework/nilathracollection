@@ -85,6 +85,19 @@ export interface CreateTaskDTO {
     points?: number;
 }
 
+export interface UpdateTaskDTO {
+    title?: string;
+    description?: string | null;
+    stepKey?: string;
+    tourId?: string | null;
+    priority?: TaskPriority;
+    status?: TaskStatus;
+    assignedTo?: string;
+    dueAt?: string | null;
+    requiresReview?: boolean;
+    points?: number;
+}
+
 export interface TaskCommentDTO {
     id: string;
     taskId: string;

@@ -1,6 +1,6 @@
 import { createAdminClient } from '@/utils/supabase/admin';
 import type {
-    TaskDTO, CreateTaskDTO, TaskTemplateDTO, TaskTemplateInputDTO, TaskCategoryDTO,
+    TaskDTO, CreateTaskDTO, UpdateTaskDTO, TaskTemplateDTO, TaskTemplateInputDTO, TaskCategoryDTO,
     TaskCommentDTO, TaskEventDTO, TaskUserOptionDTO, TaskFiltersDTO, LeaderboardEntryDTO, TaskTourOptionDTO,
     OperationTaskLinkDTO, CreateOperationTaskDTO,
 } from '@/dtos/task.dto';
@@ -153,11 +153,99 @@ export class TaskService {
             if (cur.requires_review && cur.status !== 'in_review') throw new Error('This task must be submitted for review first');
             patch.completed_at = new Date().toISOString();
             if (cur.requires_review) { patch.approved_by = actorId; patch.approved_at = patch.completed_at; }
+        } else if (cur.status === 'completed') {
+            // Re-opening a previously completed task
+            patch.completed_at = null;
+            patch.approved_by = null;
+            patch.approved_at = null;
         }
         const { error } = await db.from('tour_tasks').update(patch).eq('id', taskId);
         if (error) throw new Error(error.message);
-        await this.logEvent(taskId, actorId, 'status_changed', cur.status, status, note);
+        const eventType = cur.status === 'completed' && status !== 'completed' ? 'reopened' : 'status_changed';
+        await this.logEvent(taskId, actorId, eventType, cur.status, status, note);
         if (status === 'completed') await this.awardPoints({ ...cur, ...patch });
+    }
+
+    static async updateTask(taskId: string, input: UpdateTaskDTO, actorId: string): Promise<{ task: TaskDTO; reassigned: boolean }> {
+        const db = this.db();
+        const { data: cur, error: e0 } = await db.from('tour_tasks').select('*').eq('id', taskId).single();
+        if (e0 || !cur) throw new Error('Task not found');
+
+        const patch: Record<string, any> = { updated_at: new Date().toISOString() };
+        if (input.title !== undefined) {
+            const trimmed = input.title.trim();
+            if (!trimmed) throw new Error('Task title cannot be empty');
+            patch.title = trimmed;
+        }
+        if (input.description !== undefined) patch.description = input.description?.trim() || null;
+        if (input.stepKey !== undefined) patch.step_key = input.stepKey || 'general';
+        if (input.tourId !== undefined) patch.tour_id = input.tourId || null;
+        if (input.priority !== undefined) patch.priority = input.priority;
+        if (input.assignedTo !== undefined && input.assignedTo) patch.assigned_to = input.assignedTo;
+        if (input.dueAt !== undefined) patch.due_at = input.dueAt || null;
+        if (input.requiresReview !== undefined) patch.requires_review = input.requiresReview;
+        if (input.points !== undefined) patch.points = input.points;
+
+        const statusChanged = input.status !== undefined && input.status !== cur.status;
+        if (statusChanged && input.status) {
+            patch.status = input.status;
+            if (input.status === 'completed') {
+                patch.completed_at = new Date().toISOString();
+            } else if (cur.status === 'completed') {
+                patch.completed_at = null;
+                patch.approved_by = null;
+                patch.approved_at = null;
+            }
+            if (input.status === 'in_progress' && !cur.started_at) {
+                patch.started_at = new Date().toISOString();
+            }
+        }
+
+        const { data: updated, error } = await db
+            .from('tour_tasks')
+            .update(patch)
+            .eq('id', taskId)
+            .select(TASK_SELECT)
+            .single();
+        if (error) throw new Error(error.message);
+
+        const reassigned = Boolean(input.assignedTo && input.assignedTo !== cur.assigned_to);
+        if (reassigned) {
+            await this.logEvent(taskId, actorId, 'reassigned', cur.assigned_to, input.assignedTo);
+        }
+        if (statusChanged && input.status) {
+            const evType = cur.status === 'completed' && input.status !== 'completed' ? 'reopened' : 'status_changed';
+            await this.logEvent(taskId, actorId, evType, cur.status, input.status);
+        }
+        if (!reassigned && !statusChanged) {
+            await this.logEvent(taskId, actorId, 'edited', null, null, 'Task details updated');
+        }
+
+        return { task: (await this.hydrate([updated]))[0], reassigned };
+    }
+
+    static async bulkUpdateTasks(
+        taskIds: string[],
+        input: { assignedTo?: string; status?: TaskStatus; priority?: UpdateTaskDTO['priority'] },
+        actorId: string
+    ): Promise<number> {
+        const uniqIds = Array.from(new Set((taskIds || []).filter(Boolean)));
+        if (uniqIds.length === 0) return 0;
+
+        let count = 0;
+        for (const id of uniqIds) {
+            await this.updateTask(
+                id,
+                {
+                    ...(input.assignedTo ? { assignedTo: input.assignedTo } : {}),
+                    ...(input.status ? { status: input.status } : {}),
+                    ...(input.priority ? { priority: input.priority } : {}),
+                },
+                actorId
+            );
+            count++;
+        }
+        return count;
     }
 
     static async deleteTask(taskId: string): Promise<void> {

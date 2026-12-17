@@ -1,9 +1,17 @@
 'use client';
 
 import { useEffect, useRef, useState, useTransition } from 'react';
-import { addTaskCommentAction, listTaskCommentsAction, listTaskEventsAction, uploadTaskProofAction } from '@/actions/task.actions';
-import type { TaskDTO, TaskCommentDTO, TaskEventDTO } from '@/dtos/task.dto';
-import { TASK_STEPS } from '@/types/types';
+import {
+    addTaskCommentAction,
+    listTaskCommentsAction,
+    listTaskEventsAction,
+    reopenTaskAction,
+    updateTaskAction,
+    uploadTaskProofAction,
+} from '@/actions/task.actions';
+import SearchableUserSelect from '@/components/tasks/SearchableUserSelect';
+import type { TaskDTO, TaskCommentDTO, TaskEventDTO, TaskUserOptionDTO, TaskTourOptionDTO } from '@/dtos/task.dto';
+import { TASK_STEPS, type TaskPriority, type TaskStatus } from '@/types/types';
 import {
     X,
     Calendar,
@@ -19,6 +27,9 @@ import {
     ExternalLink,
     CheckCircle2,
     PauseCircle,
+    Pencil,
+    RotateCcw,
+    Save,
 } from 'lucide-react';
 
 const PRIORITY_STYLES: Record<string, string> = {
@@ -36,13 +47,90 @@ const STATUS_STYLES: Record<string, string> = {
     completed: 'bg-emerald-50 text-emerald-800 border-emerald-200',
 };
 
-export default function TaskDetailPanel({ task, onClose }: { task: TaskDTO; onClose: () => void }) {
+export default function TaskDetailPanel({
+    task,
+    onClose,
+    isAdmin = false,
+    users = [],
+    tourOptions = [],
+    onTaskUpdated,
+}: {
+    task: TaskDTO;
+    onClose: () => void;
+    isAdmin?: boolean;
+    users?: TaskUserOptionDTO[];
+    tourOptions?: TaskTourOptionDTO[];
+    onTaskUpdated?: (updated?: TaskDTO) => void | Promise<void>;
+}) {
     const [comments, setComments] = useState<TaskCommentDTO[]>([]);
     const [events, setEvents] = useState<TaskEventDTO[]>([]);
     const [body, setBody] = useState('');
     const [error, setError] = useState('');
     const [pending, start] = useTransition();
     const fileRef = useRef<HTMLInputElement>(null);
+
+    const [editing, setEditing] = useState(false);
+    const [editForm, setEditForm] = useState({
+        title: task.title,
+        description: task.description || '',
+        assignedTo: task.assignedTo,
+        priority: task.priority as TaskPriority,
+        status: task.status as TaskStatus,
+        dueAt: task.dueAt ? String(task.dueAt).slice(0, 10) : '',
+        stepKey: task.stepKey || 'general',
+        tourId: task.tourId || '',
+    });
+
+    useEffect(() => {
+        setEditing(false);
+        setEditForm({
+            title: task.title,
+            description: task.description || '',
+            assignedTo: task.assignedTo,
+            priority: task.priority as TaskPriority,
+            status: task.status as TaskStatus,
+            dueAt: task.dueAt ? String(task.dueAt).slice(0, 10) : '',
+            stepKey: task.stepKey || 'general',
+            tourId: task.tourId || '',
+        });
+    }, [task]);
+
+    const saveEdit = () =>
+        start(async () => {
+            try {
+                setError('');
+                const updated = await updateTaskAction(task.id, {
+                    title: editForm.title,
+                    description: editForm.description || null,
+                    assignedTo: editForm.assignedTo,
+                    priority: editForm.priority,
+                    status: editForm.status,
+                    dueAt: editForm.dueAt ? new Date(editForm.dueAt).toISOString() : null,
+                    stepKey: editForm.stepKey,
+                    tourId: editForm.tourId || null,
+                });
+                setEditing(false);
+                await load();
+                await onTaskUpdated?.(updated);
+            } catch (e: any) {
+                setError(e.message || 'Failed to update task');
+            }
+        });
+
+    const handleReopen = () => {
+        const reason = prompt('Reason for re-opening this completed task (optional):');
+        if (reason === null) return;
+        start(async () => {
+            try {
+                setError('');
+                await reopenTaskAction(task.id, reason || undefined, 'pending');
+                await load();
+                await onTaskUpdated?.();
+            } catch (e: any) {
+                setError(e.message || 'Failed to re-open task');
+            }
+        });
+    };
 
     const load = async () => {
         const [c, e] = await Promise.all([listTaskCommentsAction(task.id), listTaskEventsAction(task.id)]);
@@ -113,6 +201,30 @@ export default function TaskDetailPanel({ task, onClose }: { task: TaskDTO; onCl
                                 )}
                             </div>
                             <h3 className="font-semibold text-base sm:text-lg leading-snug text-white">{task.title}</h3>
+                            {isAdmin && (
+                                <div className="flex flex-wrap items-center gap-2 pt-2">
+                                    <button
+                                        type="button"
+                                        disabled={pending}
+                                        onClick={() => setEditing(v => !v)}
+                                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-semibold transition cursor-pointer"
+                                    >
+                                        <Pencil className="w-3.5 h-3.5 text-[#E8C868]" />
+                                        {editing ? 'Cancel Edit' : 'Edit / Reassign'}
+                                    </button>
+                                    {task.status === 'completed' && (
+                                        <button
+                                            type="button"
+                                            disabled={pending}
+                                            onClick={handleReopen}
+                                            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-300/40 text-amber-200 text-xs font-semibold transition cursor-pointer"
+                                        >
+                                            <RotateCcw className="w-3.5 h-3.5" />
+                                            Re-open Task
+                                        </button>
+                                    )}
+                                </div>
+                            )}
                         </div>
                         <button
                             onClick={onClose}
@@ -126,6 +238,130 @@ export default function TaskDetailPanel({ task, onClose }: { task: TaskDTO; onCl
 
                 {/* Scrollable Body */}
                 <div className="flex-1 overflow-y-auto p-6 space-y-6">
+                    {/* Admin Inline Edit Panel */}
+                    {isAdmin && editing && (
+                        <div className="bg-white rounded-2xl p-4 border-2 border-[#D4AF37]/60 shadow-sm space-y-3">
+                            <div className="flex items-center justify-between">
+                                <h4 className="text-xs font-bold uppercase tracking-wider text-[#0F2421]">
+                                    Edit Task &amp; Assignment
+                                </h4>
+                            </div>
+                            <div className="space-y-2.5">
+                                <div>
+                                    <label className="text-[10px] font-bold uppercase tracking-wider text-neutral-500 block mb-1">Title</label>
+                                    <input
+                                        type="text"
+                                        value={editForm.title}
+                                        onChange={e => setEditForm(f => ({ ...f, title: e.target.value }))}
+                                        className="w-full border border-neutral-200 rounded-xl px-3 py-2 text-sm"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="text-[10px] font-bold uppercase tracking-wider text-neutral-500 block mb-1">Description / Instructions</label>
+                                    <textarea
+                                        rows={3}
+                                        value={editForm.description}
+                                        onChange={e => setEditForm(f => ({ ...f, description: e.target.value }))}
+                                        className="w-full border border-neutral-200 rounded-xl px-3 py-2 text-sm"
+                                    />
+                                </div>
+                                {users.length > 0 && (
+                                    <div>
+                                        <label className="text-[10px] font-bold uppercase tracking-wider text-neutral-500 block mb-1">Assign To</label>
+                                        <SearchableUserSelect
+                                            users={users}
+                                            value={editForm.assignedTo}
+                                            onChange={v => setEditForm(f => ({ ...f, assignedTo: v }))}
+                                        />
+                                    </div>
+                                )}
+                                <div className="grid grid-cols-2 gap-2.5">
+                                    <div>
+                                        <label className="text-[10px] font-bold uppercase tracking-wider text-neutral-500 block mb-1">Status</label>
+                                        <select
+                                            value={editForm.status}
+                                            onChange={e => setEditForm(f => ({ ...f, status: e.target.value as TaskStatus }))}
+                                            className="w-full border border-neutral-200 rounded-xl px-2.5 py-2 text-xs bg-white"
+                                        >
+                                            <option value="pending">Pending</option>
+                                            <option value="in_progress">In Progress</option>
+                                            <option value="on_hold">On Hold</option>
+                                            <option value="in_review">In Review</option>
+                                            <option value="completed">Completed</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label className="text-[10px] font-bold uppercase tracking-wider text-neutral-500 block mb-1">Priority</label>
+                                        <select
+                                            value={editForm.priority}
+                                            onChange={e => setEditForm(f => ({ ...f, priority: e.target.value as TaskPriority }))}
+                                            className="w-full border border-neutral-200 rounded-xl px-2.5 py-2 text-xs bg-white"
+                                        >
+                                            <option value="low">Low</option>
+                                            <option value="medium">Medium</option>
+                                            <option value="high">High</option>
+                                            <option value="urgent">Urgent</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label className="text-[10px] font-bold uppercase tracking-wider text-neutral-500 block mb-1">Due Date</label>
+                                        <input
+                                            type="date"
+                                            value={editForm.dueAt}
+                                            onChange={e => setEditForm(f => ({ ...f, dueAt: e.target.value }))}
+                                            className="w-full border border-neutral-200 rounded-xl px-2.5 py-2 text-xs bg-white"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="text-[10px] font-bold uppercase tracking-wider text-neutral-500 block mb-1">Workflow Step</label>
+                                        <select
+                                            value={editForm.stepKey}
+                                            onChange={e => setEditForm(f => ({ ...f, stepKey: e.target.value }))}
+                                            className="w-full border border-neutral-200 rounded-xl px-2.5 py-2 text-xs bg-white"
+                                        >
+                                            {TASK_STEPS.map(s => (
+                                                <option key={s.key} value={s.key}>{s.label}</option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                </div>
+                                {tourOptions.length > 0 && (
+                                    <div>
+                                        <label className="text-[10px] font-bold uppercase tracking-wider text-neutral-500 block mb-1">Linked Tour</label>
+                                        <select
+                                            value={editForm.tourId}
+                                            onChange={e => setEditForm(f => ({ ...f, tourId: e.target.value }))}
+                                            className="w-full border border-neutral-200 rounded-xl px-2.5 py-2 text-xs bg-white"
+                                        >
+                                            <option value="">General (no tour)</option>
+                                            {tourOptions.map(t => (
+                                                <option key={t.id} value={t.id}>{t.label}</option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                )}
+                                <div className="flex justify-end gap-2 pt-2">
+                                    <button
+                                        type="button"
+                                        onClick={() => setEditing(false)}
+                                        className="px-3 py-1.5 rounded-xl border border-neutral-200 text-xs font-semibold text-neutral-600"
+                                    >
+                                        Cancel
+                                    </button>
+                                    <button
+                                        type="button"
+                                        disabled={pending || !editForm.title.trim()}
+                                        onClick={saveEdit}
+                                        className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-[#0F2421] hover:bg-black text-[#E8C868] text-xs font-bold disabled:opacity-50 cursor-pointer"
+                                    >
+                                        <Save className="w-3.5 h-3.5" />
+                                        Save Changes
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
                     {/* Task Metadata Grid */}
                     <div className="grid grid-cols-2 gap-3 bg-white rounded-2xl p-4 border border-[#E5E7EB] shadow-2xs">
                         <div className="flex items-start gap-2.5">

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import WhatsAppMessageBody from '@/components/whatsapp/WhatsAppMessageBody';
 import Link from 'next/link';
 import {
   MessageCircle,
@@ -348,9 +349,11 @@ export default function WhatsAppLiveChatClient({
                         <div className="text-[10px] font-bold text-neutral-500">
                           {isOut ? m.senderLabel : activeChat.contactName}
                         </div>
-                        <p className="text-xs sm:text-[13px] whitespace-pre-wrap leading-relaxed">
-                          {m.text}
-                        </p>
+                        <WhatsAppMessageBody
+                          text={m.text}
+                          fallbackText=""
+                          textClassName="text-xs sm:text-[13px] whitespace-pre-wrap leading-relaxed"
+                        />
                         <div className="flex items-center justify-end gap-1 text-[10px] text-neutral-500">
                           <span>{formatChatTime(m.timestamp)}</span>
                           {isOut && <CheckCheck size={12} className="text-sky-600" />}

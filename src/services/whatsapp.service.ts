@@ -1,3 +1,5 @@
+import { createAdminClient } from '@/utils/supabase/admin';
+
 export interface InboundWhatsAppMessage {
   wamid: string;
   fromPhone: string;
@@ -5,6 +7,10 @@ export interface InboundWhatsAppMessage {
   text: string;
   timestampIso: string;
   messageType: string;
+  mediaId?: string;
+  mediaMimeType?: string;
+  mediaFilename?: string;
+  mediaUrl?: string;
 }
 
 /**
@@ -67,6 +73,10 @@ export class WhatsAppService {
           const type = String(msg.type || 'text');
 
           let text = '';
+          let mediaId: string | undefined;
+          let mediaMimeType: string | undefined;
+          let mediaFilename: string | undefined;
+
           if (type === 'text') {
             text = msg.text?.body || '';
           } else if (type === 'button') {
@@ -76,10 +86,21 @@ export class WhatsAppService {
               msg.interactive?.button_reply?.title ||
               msg.interactive?.list_reply?.title ||
               '';
-          } else if (type === 'image' || type === 'document' || type === 'video') {
-            const caption = msg[type]?.caption || '';
-            text = caption ? `[${type.toUpperCase()}] ${caption}` : `[Sent a ${type} attachment]`;
+          } else if (type === 'image' || type === 'document' || type === 'video' || type === 'sticker') {
+            const mediaObj = msg[type] || {};
+            mediaId = mediaObj.id ? String(mediaObj.id) : undefined;
+            mediaMimeType = mediaObj.mime_type ? String(mediaObj.mime_type) : undefined;
+            mediaFilename = mediaObj.filename ? String(mediaObj.filename) : undefined;
+            const caption = mediaObj.caption || '';
+            text = caption
+              ? `[${type.toUpperCase()}] ${caption}`
+              : mediaFilename
+                ? `[${type.toUpperCase()}] ${mediaFilename}`
+                : `[Sent a ${type} attachment]`;
           } else if (type === 'audio' || type === 'voice') {
+            const mediaObj = msg[type] || {};
+            mediaId = mediaObj.id ? String(mediaObj.id) : undefined;
+            mediaMimeType = mediaObj.mime_type ? String(mediaObj.mime_type) : undefined;
             text = '[Sent a voice/audio message — please listen in WhatsApp]';
           } else if (type === 'location') {
             text = `[Shared location: ${msg.location?.name || ''} ${msg.location?.latitude || ''}, ${msg.location?.longitude || ''}]`.trim();
@@ -99,12 +120,102 @@ export class WhatsAppService {
             text: text.trim(),
             timestampIso,
             messageType: type,
+            mediaId,
+            mediaMimeType,
+            mediaFilename,
           });
         }
       }
     }
 
     return results;
+  }
+
+  /**
+   * Downloads inbound WhatsApp media from Meta Cloud API (where URLs expire in ~5 minutes)
+   * and uploads it permanently to Supabase Storage so it can be viewed in AI Workforce & Live Chat.
+   */
+  static async downloadAndStoreMedia(params: {
+    mediaId: string;
+    messageType: string;
+    mimeType?: string;
+    filename?: string;
+  }): Promise<string | null> {
+    const token = process.env.WHATSAPP_ACCESS_TOKEN;
+    if (!token || !params.mediaId) return null;
+
+    try {
+      // 1. Resolve temporary download URL from Meta Graph API
+      const metaRes = await fetch(
+        `https://graph.facebook.com/${this.apiVersion}/${encodeURIComponent(params.mediaId)}`,
+        {
+          headers: { Authorization: `Bearer ${token}` },
+        }
+      );
+      if (!metaRes.ok) {
+        console.error(`WhatsApp media lookup failed (${metaRes.status}) for ${params.mediaId}`);
+        return null;
+      }
+      const metaJson: any = await metaRes.json().catch(() => ({}));
+      const downloadUrl = metaJson?.url;
+      if (!downloadUrl) return null;
+
+      // 2. Download binary media from Meta CDN (requires same Bearer token)
+      const binRes = await fetch(downloadUrl, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!binRes.ok) {
+        console.error(`WhatsApp media download failed (${binRes.status}) for ${params.mediaId}`);
+        return null;
+      }
+
+      const contentType =
+        (params.mimeType || metaJson?.mime_type || binRes.headers.get('content-type') || 'application/octet-stream')
+          .split(';')[0]
+          .trim()
+          .toLowerCase();
+
+      const mimeToExt: Record<string, string> = {
+        'image/jpeg': 'jpg',
+        'image/jpg': 'jpg',
+        'image/png': 'png',
+        'image/webp': 'webp',
+        'image/gif': 'gif',
+        'application/pdf': 'pdf',
+        'video/mp4': 'mp4',
+        'audio/ogg': 'ogg',
+        'audio/mpeg': 'mp3',
+        'audio/mp4': 'm4a',
+      };
+      const filenameExt = params.filename?.includes('.')
+        ? params.filename.split('.').pop()?.replace(/[^a-zA-Z0-9]/g, '').toLowerCase()
+        : undefined;
+      const ext = mimeToExt[contentType] || filenameExt || (params.messageType === 'image' ? 'jpg' : 'bin');
+
+      const buffer = Buffer.from(await binRes.arrayBuffer());
+      if (buffer.length === 0 || buffer.length > 20 * 1024 * 1024) return null;
+
+      const db = createAdminClient();
+      const filePath = `whatsapp-media/${Date.now()}_${Math.random().toString(36).slice(2, 10)}.${ext}`;
+      const { error: uploadErr } = await db.storage
+        .from('payment-proofs')
+        .upload(filePath, buffer, {
+          contentType,
+          cacheControl: '31536000',
+          upsert: false,
+        });
+
+      if (uploadErr) {
+        console.error('WhatsApp media Supabase upload failed:', uploadErr.message);
+        return null;
+      }
+
+      const { data: pub } = db.storage.from('payment-proofs').getPublicUrl(filePath);
+      return pub?.publicUrl || null;
+    } catch (err) {
+      console.error('WhatsApp downloadAndStoreMedia error:', err);
+      return null;
+    }
   }
 
   /**
@@ -308,7 +419,18 @@ export class WhatsAppService {
             <div style="font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: #15803d; font-weight: 700; margin-bottom: 6px;">
               Incoming WhatsApp Message
             </div>
-            <div style="white-space: pre-wrap; color: #111827; font-size: 14px;">${escapeHtml(message.text)}</div>
+            <div style="white-space: pre-wrap; color: #111827; font-size: 14px;">${escapeHtml(message.text.replace(/\n?\[MEDIA_(?:IMAGE|FILE):[^\]]+\]/g, '').trim() || '[Media attachment]')}</div>
+            ${message.mediaUrl && (message.messageType === 'image' || message.messageType === 'sticker') ? `
+            <div style="margin-top: 10px;">
+              <a href="${escapeHtml(message.mediaUrl)}" target="_blank" rel="noopener noreferrer">
+                <img src="${escapeHtml(message.mediaUrl)}" alt="WhatsApp image attachment" style="max-width: 100%; max-height: 360px; border-radius: 8px; border: 1px solid #d1fae5; display: block;" />
+              </a>
+            </div>` : message.mediaUrl ? `
+            <div style="margin-top: 10px;">
+              <a href="${escapeHtml(message.mediaUrl)}" target="_blank" rel="noopener noreferrer" style="display: inline-block; color: #15803d; font-weight: 600; font-size: 13px; text-decoration: underline;">
+                View attached ${escapeHtml(message.mediaFilename || message.messageType)} ↗
+              </a>
+            </div>` : ''}
           </div>
 
           ${draftReplyText ? `

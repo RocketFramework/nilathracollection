@@ -1,4 +1,13 @@
 import { google } from 'googleapis';
+import { createAdminClient } from '@/utils/supabase/admin';
+
+export interface GmailAttachmentMeta {
+    attachmentId: string;
+    filename: string;
+    mimeType: string;
+    size: number;
+    isInline?: boolean;
+}
 
 export interface GmailMessage {
     id: string;
@@ -17,6 +26,7 @@ export interface GmailMessage {
     bodyText?: string;
     messageIdHeader?: string;
     referencesHeader?: string;
+    attachments?: GmailAttachmentMeta[];
 }
 
 export class GmailService {
@@ -115,16 +125,41 @@ export class GmailService {
             // Determine if unread
             const isUnread = data.labelIds?.includes('UNREAD') || false;
 
-            // Extract body parts (can be nested in multipart emails)
+            // Extract body parts and attachments (can be nested in multipart emails)
             let bodyHtml = '';
             let bodyText = '';
+            const attachments: GmailAttachmentMeta[] = [];
 
             const extractBody = (part: any) => {
-                if (part.mimeType === 'text/plain' && part.body?.data) {
+                const mime = String(part.mimeType || '').toLowerCase();
+                const filename = String(part.filename || '').trim();
+                const attachmentId = part.body?.attachmentId ? String(part.body.attachmentId) : '';
+                const size = Number(part.body?.size || 0);
+                const partHeaders = Array.isArray(part.headers) ? part.headers : [];
+                const disp = String(
+                    partHeaders.find((h: any) => h.name?.toLowerCase() === 'content-disposition')?.value || ''
+                ).toLowerCase();
+                const isInline = disp.includes('inline') && !disp.includes('attachment');
+
+                if (mime === 'text/plain' && part.body?.data && !filename) {
                     bodyText += Buffer.from(part.body.data, 'base64').toString('utf-8');
-                } else if (part.mimeType === 'text/html' && part.body?.data) {
+                } else if (mime === 'text/html' && part.body?.data && !filename) {
                     bodyHtml += Buffer.from(part.body.data, 'base64').toString('utf-8');
-                } else if (part.parts) {
+                } else if (attachmentId && (filename || mime.startsWith('image/') || mime.startsWith('application/'))) {
+                    // Skip tiny inline email-signature icons (< 4 KB)
+                    const isTinySignatureIcon = isInline && mime.startsWith('image/') && size > 0 && size < 4096;
+                    if (!isTinySignatureIcon) {
+                        attachments.push({
+                            attachmentId,
+                            filename: filename || `attachment.${mime.split('/')[1] || 'bin'}`,
+                            mimeType: mime || 'application/octet-stream',
+                            size,
+                            isInline,
+                        });
+                    }
+                }
+
+                if (Array.isArray(part.parts)) {
                     part.parts.forEach(extractBody);
                 }
             };
@@ -150,11 +185,86 @@ export class GmailService {
                 bodyText,
                 messageIdHeader,
                 referencesHeader,
+                attachments,
             };
         } catch (error) {
             console.error(`Error fetching message details for ${messageId}:`, error);
             return null;
         }
+    }
+
+    /**
+     * Downloads a Gmail message attachment binary via Gmail API.
+     */
+    async downloadAttachment(messageId: string, attachmentId: string): Promise<Buffer | null> {
+        try {
+            const res = await this.gmail.users.messages.attachments.get({
+                userId: 'me',
+                messageId,
+                id: attachmentId,
+            });
+            const data = res.data?.data;
+            if (!data) return null;
+            const b64 = data.replace(/-/g, '+').replace(/_/g, '/');
+            return Buffer.from(b64, 'base64');
+        } catch (error) {
+            console.error(`Error downloading Gmail attachment ${attachmentId} for ${messageId}:`, error);
+            return null;
+        }
+    }
+
+    /**
+     * Downloads up to 8 real attachments from a Gmail message and uploads them permanently
+     * to Supabase Storage (email-attachments/) so they display inline in AI Workforce.
+     */
+    async downloadAndStoreAttachments(
+        message: GmailMessage
+    ): Promise<{ url: string; filename: string; mimeType: string; isImage: boolean }[]> {
+        const list = (message.attachments || []).slice(0, 8);
+        if (list.length === 0) return [];
+
+        const db = createAdminClient();
+        const stored: { url: string; filename: string; mimeType: string; isImage: boolean }[] = [];
+
+        for (const att of list) {
+            if (att.size > 15 * 1024 * 1024) continue;
+            const buffer = await this.downloadAttachment(message.id, att.attachmentId);
+            if (!buffer || buffer.length === 0 || buffer.length > 15 * 1024 * 1024) continue;
+
+            const safeExt = att.filename.includes('.')
+                ? att.filename.split('.').pop()?.replace(/[^a-zA-Z0-9]/g, '').toLowerCase() || 'bin'
+                : (att.mimeType.split('/')[1]?.replace(/[^a-zA-Z0-9]/g, '').toLowerCase() || 'bin');
+            const filePath = `email-attachments/${Date.now()}_${Math.random().toString(36).slice(2, 10)}.${safeExt}`;
+
+            const { error: uploadErr } = await db.storage
+                .from('payment-proofs')
+                .upload(filePath, buffer, {
+                    contentType: att.mimeType || 'application/octet-stream',
+                    cacheControl: '31536000',
+                    upsert: false,
+                });
+
+            if (uploadErr) {
+                console.error(`Failed to store email attachment ${att.filename}:`, uploadErr.message);
+                continue;
+            }
+
+            const { data: pub } = db.storage.from('payment-proofs').getPublicUrl(filePath);
+            if (pub?.publicUrl) {
+                const lowerName = att.filename.toLowerCase();
+                const isImage =
+                    att.mimeType.startsWith('image/') ||
+                    /\.(jpg|jpeg|png|webp|gif|avif)$/i.test(lowerName);
+                stored.push({
+                    url: pub.publicUrl,
+                    filename: att.filename,
+                    mimeType: att.mimeType,
+                    isImage,
+                });
+            }
+        }
+
+        return stored;
     }
 
     /**

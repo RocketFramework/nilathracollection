@@ -12,7 +12,7 @@ export default async function StandupPage() {
     const { data: role } = await supabase.rpc('get_user_role', { user_id: user.id });
     const isAdmin = role === 'admin';
     const [tasks, leaderboard] = await Promise.all([
-        TaskService.listTasks(isAdmin ? {} : { assignedTo: user.id }),
+        TaskService.listTasks(isAdmin ? { excludePastTours: true } : { assignedTo: user.id, excludePastTours: true }),
         TaskService.getLeaderboard(),
     ]);
     return <StandupBoard tasks={tasks} leaderboard={leaderboard} />;
