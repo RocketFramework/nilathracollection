@@ -91,6 +91,15 @@ export const generateHotelPoPdf = async (
         mealProvided?: boolean;
         accommodationProvided?: boolean;
         roomNames?: Record<string, string>;
+        amendment?: {
+            isAmendment: boolean;
+            previousTotal: number;
+            revisedTotal: number;
+            delta: number;
+            category?: string;
+            reason?: string;
+            waiverReference?: string;
+        };
     }
 ): Promise<any> => {
     const jspdfModule = await loadJsPDF();
@@ -142,10 +151,17 @@ export const generateHotelPoPdf = async (
         logoBottomY = topY + 15;
     }
 
+    const isAmendmentPdf = Boolean(options.amendment?.isAmendment);
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(18);
+    doc.setFontSize(isAmendmentPdf ? 15 : 18);
     doc.setTextColor(primaryColor[0], primaryColor[1], primaryColor[2]);
-    doc.text("PURCHASE ORDER", 108, 28);
+    doc.text(isAmendmentPdf ? "AMENDED PURCHASE ORDER" : "PURCHASE ORDER", 108, 28);
+    if (isAmendmentPdf) {
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8);
+        doc.setTextColor(180, 83, 9); // amber-700 accent for revision clarity
+        doc.text("CHANGE ORDER / REVISION NOTICE", 108, 32.5);
+    }
     
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(9);
@@ -156,7 +172,7 @@ export const generateHotelPoPdf = async (
         day: 'numeric',
         year: 'numeric'
     });
-    doc.text(`Date: ${formattedDate}`, 108, 34);
+    doc.text(`Date: ${formattedDate}`, 108, isAmendmentPdf ? 37 : 34);
     
     // Sort stays by date / day number
     const sortedStays = [...stays].sort((a, b) => {
@@ -214,12 +230,12 @@ export const generateHotelPoPdf = async (
 
     const poNum = options.poNumber || `PO-HOT-${Date.now().toString().slice(-6)}`;
 
-    doc.text(`PO Number: ${poNum}`, 108, 39);
-    doc.text(`Tour ID: ${options.tourCode || '-'}`, 108, 44);
-    doc.text(`Check-in: ${formatDate(checkInDate)}`, 108, 49);
-    doc.text(`Check-out: ${formatDate(checkOutDate)}`, 108, 54);
+    doc.text(`PO Number: ${poNum}`, 108, isAmendmentPdf ? 42 : 39);
+    doc.text(`Tour ID: ${options.tourCode || '-'}`, 108, isAmendmentPdf ? 47 : 44);
+    doc.text(`Check-in: ${formatDate(checkInDate)}`, 108, isAmendmentPdf ? 52 : 49);
+    doc.text(`Check-out: ${formatDate(checkOutDate)}`, 108, isAmendmentPdf ? 57 : 54);
 
-    const lineY = Math.max(logoBottomY + 6, 59);
+    const lineY = Math.max(logoBottomY + 6, isAmendmentPdf ? 62 : 59);
     doc.setDrawColor(secondaryColor[0], secondaryColor[1], secondaryColor[2]);
     doc.setLineWidth(0.5);
     doc.line(20, lineY, 190, lineY);
@@ -329,6 +345,55 @@ export const generateHotelPoPdf = async (
     doc.text(occupancyStr, 24, guestTextY);
 
     topY += 21 + poGuestExtraLines * 5;
+
+    // Global Standard PO Amendment / Change Order Justification Box
+    if (options.amendment?.isAmendment) {
+        const am = options.amendment;
+        const deltaSign = am.delta > 0 ? '+' : am.delta < 0 ? '-' : '';
+        const financialLine = `Original PO Total: USD ${am.previousTotal.toFixed(2)}   |   Revised PO Total: USD ${am.revisedTotal.toFixed(2)}   |   Net Change: ${deltaSign}USD ${Math.abs(am.delta).toFixed(2)}`;
+        const detailLines: string[] = [financialLine];
+        if (am.category) detailLines.push(`Amendment Category: ${am.category}`);
+        if (am.reason) detailLines.push(`Justification / Reason: ${am.reason}`);
+        if (am.waiverReference) detailLines.push(`Supplier Confirmation / Cancellation Waiver Ref: ${am.waiverReference}`);
+        if (am.delta < -0.005) {
+            detailLines.push(
+                `Cancellation Policy & Settlement Notice: This Amended Purchase Order reflects the mutually agreed booking modification / waiver and supersedes the previous total. Kindly issue a revised Final Invoice or Credit Note for USD ${am.revisedTotal.toFixed(2)} and confirm receipt in writing.`
+            );
+        } else {
+            detailLines.push(
+                `Notice: This Amended Purchase Order supersedes the previous booking schedule. Kindly confirm acceptance of the revised terms and updated total of USD ${am.revisedTotal.toFixed(2)}.`
+            );
+        }
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(8.5);
+        const wrappedDetailLines: string[] = [];
+        for (const l of detailLines) {
+            const wrapped = doc.splitTextToSize(l, 162);
+            wrappedDetailLines.push(...wrapped);
+        }
+        const boxHeight = 10 + wrappedDetailLines.length * 4.2 + 3;
+
+        doc.setFillColor(255, 251, 235); // subtle amber-50
+        doc.setDrawColor(217, 119, 6);   // amber-600 border
+        doc.setLineWidth(0.35);
+        doc.rect(20, topY, 170, boxHeight, 'FD');
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8.5);
+        doc.setTextColor(146, 64, 14); // amber-800
+        doc.text("PURCHASE ORDER AMENDMENT / CHANGE ORDER SUMMARY", 24, topY + 6);
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(8.2);
+        doc.setTextColor(charcoalColor[0], charcoalColor[1], charcoalColor[2]);
+        let amY = topY + 11;
+        for (const wl of wrappedDetailLines) {
+            doc.text(wl, 24, amY);
+            amY += 4.2;
+        }
+        topY += boxHeight + 6;
+    }
 
     const sleepStays = sortedStays.filter(s => s && !s.isCustomPO && (s.activity_type === 'sleep' || s.type === 'sleep'));
     const customStays = sortedStays.filter(s => s && (s.isCustomPO || (s.activity_type !== 'sleep' && s.type !== 'sleep')));

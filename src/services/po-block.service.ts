@@ -251,18 +251,27 @@ export class POBlockService {
 
         if (blockErr) throw blockErr;
 
-        // 2. Insert mappings
-        if (dailyActivityIds.length > 0) {
-            const mappingPayload = dailyActivityIds.map(id => ({
-                po_block_id: block.id,
-                daily_activity_id: id
-            }));
+        // 2. Insert mappings (filter against existing daily_activities to guard against stale client IDs)
+        const uniqueIds = Array.from(new Set((dailyActivityIds || []).filter(Boolean)));
+        if (uniqueIds.length > 0) {
+            const { data: existingActs } = await adminSupabase
+                .from('daily_activities')
+                .select('id')
+                .in('id', uniqueIds);
+            const validIds = (existingActs || []).map((a: any) => a.id);
 
-            const { error: mapErr } = await adminSupabase
-                .from('po_block_daily_activities')
-                .insert(mappingPayload);
+            if (validIds.length > 0) {
+                const mappingPayload = validIds.map(id => ({
+                    po_block_id: block.id,
+                    daily_activity_id: id
+                }));
 
-            if (mapErr) throw mapErr;
+                const { error: mapErr } = await adminSupabase
+                    .from('po_block_daily_activities')
+                    .insert(mappingPayload);
+
+                if (mapErr) throw mapErr;
+            }
         }
 
         return block;
@@ -275,6 +284,19 @@ export class POBlockService {
         dailyActivityIds: string[]
     ): Promise<void> {
         const adminSupabase = createAdminClient();
+
+        // Validate & deduplicate dailyActivityIds BEFORE deleting existing mappings
+        // so a stale client ID never throws FK 23503 or leaves the block empty.
+        const uniqueIds = Array.from(new Set((dailyActivityIds || []).filter(Boolean)));
+        let validIds: string[] = [];
+        if (uniqueIds.length > 0) {
+            const { data: existingActs, error: checkErr } = await adminSupabase
+                .from('daily_activities')
+                .select('id')
+                .in('id', uniqueIds);
+            if (checkErr) throw checkErr;
+            validIds = (existingActs || []).map((a: any) => a.id);
+        }
 
         // 1. Update po_blocks fields
         const { error: blockErr } = await adminSupabase
@@ -292,9 +314,9 @@ export class POBlockService {
 
         if (deleteErr) throw deleteErr;
 
-        // 3. Insert new mappings
-        if (dailyActivityIds.length > 0) {
-            const mappingPayload = dailyActivityIds.map(id => ({
+        // 3. Insert validated mappings
+        if (validIds.length > 0) {
+            const mappingPayload = validIds.map(id => ({
                 po_block_id: blockId,
                 daily_activity_id: id
             }));

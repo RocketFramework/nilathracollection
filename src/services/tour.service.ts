@@ -1610,7 +1610,8 @@ export class TourService {
         tourId: string,
         stayIds: string[],
         newHotelId: string,
-        selectedRooms: any[]
+        selectedRooms: any[],
+        targetPoBlockId?: string
     ) {
         const supabaseAdmin = createAdminClient();
         const selectedRoomIds = selectedRooms.map(r => r.roomId).filter(Boolean);
@@ -1652,6 +1653,7 @@ export class TourService {
         ]);
 
         const oldHotelName: string = (oldHotelResult.data as any)?.name ?? "Originally planned hotel";
+        const isSameHotel = Boolean(firstStay?.hotel_id && firstStay.hotel_id === newHotelId);
         const itineraries: any[] = ((itinerariesResult as any).data) || [];
 
         const dayNumbers: number[] = [];
@@ -1671,7 +1673,7 @@ export class TourService {
             const roomUpdatePayload: any = {
                 hotel_id: newHotelId,
                 location_name: newHotel.location_address || '',
-                description: `${oldHotelName} changed due to ${newHotel.name} due to availability`,
+                ...(isSameHotel ? {} : { description: `${oldHotelName} changed due to ${newHotel.name} due to availability` }),
                 single_room_id: null,  single_room_count: null,
                 double_room_id: null,  double_room_count: null,
                 twin_room_id: null,    twin_room_count: null,
@@ -1758,72 +1760,81 @@ export class TourService {
             supabaseAdmin.from('po_block_daily_activities').select('po_block_id').in('daily_activity_id', stayIds)
         ]);
 
-        const poBlockIds = Array.from(new Set((junctionResult.data || []).map((r: any) => r.po_block_id).filter(Boolean)));
+        // Strictly scope PO block updates to the targetPoBlockId if provided so we never
+        // cross-contaminate another hotel's PO block if a stay is temporarily linked to two blocks.
+        const poBlockIds = targetPoBlockId
+            ? [targetPoBlockId]
+            : Array.from(new Set((junctionResult.data || []).map((r: any) => r.po_block_id).filter(Boolean)));
 
         // Fire all final writes in parallel
         const finalWrites: PromiseLike<any>[] = [];
 
-        // 1. Fetch all mapped daily activities for these blocks (includes standard stay + custom activities!)
-        let mappedActivityIds: string[] = [];
-        if (poBlockIds.length > 0) {
-            const { data: mappedActs } = await supabaseAdmin
-                .from('po_block_daily_activities')
-                .select('daily_activity_id')
-                .in('po_block_id', poBlockIds);
-            mappedActivityIds = (mappedActs || []).map(m => m.daily_activity_id);
-        }
+        // When only editing rooms/meal plan on the SAME hotel, do NOT touch other blocks,
+        // do NOT overwrite other stays, and do NOT cancel/mutate existing POs — the user
+        // will explicitly click "Amend PO" / "Amend PO (Change Order)" to update the PO.
+        if (!isSameHotel) {
+            // 1. Fetch all mapped daily activities for these blocks (includes standard stay + custom activities!)
+            let mappedActivityIds: string[] = [];
+            if (poBlockIds.length > 0) {
+                const { data: mappedActs } = await supabaseAdmin
+                    .from('po_block_daily_activities')
+                    .select('daily_activity_id')
+                    .in('po_block_id', poBlockIds);
+                mappedActivityIds = (mappedActs || []).map(m => m.daily_activity_id);
+            }
 
-        // 2. Update all mapped daily activities
-        if (mappedActivityIds.length > 0) {
-            const { data: actsToUpdate } = await supabaseAdmin
-                .from('daily_activities')
-                .select('*')
-                .in('id', mappedActivityIds);
+            // 2. Update all mapped daily activities
+            if (mappedActivityIds.length > 0) {
+                const { data: actsToUpdate } = await supabaseAdmin
+                    .from('daily_activities')
+                    .select('*')
+                    .in('id', mappedActivityIds);
 
-            for (const act of actsToUpdate || []) {
-                const actUpdates: any = {
-                    location_name: newHotel.location_address || '',
-                    updated_at: new Date().toISOString()
-                };
+                for (const act of actsToUpdate || []) {
+                    const actUpdates: any = {
+                        location_name: newHotel.location_address || '',
+                        updated_at: new Date().toISOString()
+                    };
 
-                // Check if it's a sleep stay or has hotel_id
-                if (act.hotel_id || act.activity_type === 'sleep' || act.activity_type === 'accommodation') {
-                    actUpdates.hotel_id = newHotelId;
+                    // Check if it's a sleep stay or has hotel_id
+                    if (act.hotel_id || act.activity_type === 'sleep' || act.activity_type === 'accommodation') {
+                        actUpdates.hotel_id = newHotelId;
+                    }
+
+                    if (act.title && oldHotelName) {
+                        actUpdates.title = act.title.replace(new RegExp(oldHotelName, 'gi'), newHotel.name);
+                    }
+                    if (act.description && oldHotelName) {
+                        actUpdates.description = act.description.replace(new RegExp(oldHotelName, 'gi'), newHotel.name);
+                    }
+                    
+                    finalWrites.push(
+                        supabaseAdmin
+                            .from('daily_activities')
+                            .update(actUpdates)
+                            .eq('id', act.id)
+                    );
                 }
+            }
 
-                if (act.title && oldHotelName) {
-                    actUpdates.title = act.title.replace(new RegExp(oldHotelName, 'gi'), newHotel.name);
-                }
-                if (act.description && oldHotelName) {
-                    actUpdates.description = act.description.replace(new RegExp(oldHotelName, 'gi'), newHotel.name);
-                }
-                
-                finalWrites.push(
-                    supabaseAdmin
-                        .from('daily_activities')
-                        .update(actUpdates)
-                        .eq('id', act.id)
+            // 3. Update POs and items using our helper (never auto-cancels paid POs)
+            if (poBlockIds.length > 0) {
+                await TourService.handlePOChangesForAssignmentUpdate(
+                    supabaseAdmin,
+                    tourId,
+                    poBlockIds,
+                    oldHotelName,
+                    newHotel.name,
+                    newHotelId,
+                    {
+                        name: newHotel.name,
+                        address: newHotel.location_address,
+                        phone: newHotel.reservation_agent_contact,
+                        email: newHotel.reservation_email
+                    },
+                    'hotel'
                 );
             }
-        }
-
-        // 3. Update POs and items using our helper
-        if (poBlockIds.length > 0) {
-            await TourService.handlePOChangesForAssignmentUpdate(
-                supabaseAdmin,
-                tourId,
-                poBlockIds,
-                oldHotelName,
-                newHotel.name,
-                newHotelId,
-                {
-                    name: newHotel.name,
-                    address: newHotel.location_address,
-                    phone: newHotel.reservation_agent_contact,
-                    email: newHotel.reservation_email
-                },
-                'hotel'
-            );
         }
 
         if (tourRecord.data?.planner_data) {
@@ -1876,7 +1887,7 @@ export class TourService {
             finalWrites.push(supabaseAdmin.from('draft_itinerary_versions').update({ itinerary_data: updatedDraft }).eq('id', (latestDraftResult.data as any).id).then(r => r));
         }
 
-        if (poBlockIds.length > 0) {
+        if (!isSameHotel && poBlockIds.length > 0) {
             finalWrites.push(supabaseAdmin.from('po_blocks').update({ name: `${newHotel.name} Block`, updated_at: new Date().toISOString() }).in('id', poBlockIds).then(r => r));
         }
 
@@ -2995,30 +3006,29 @@ export class TourService {
         const finalWrites: PromiseLike<any>[] = [];
 
         for (const po of purchaseOrders || []) {
+            // Skip if the vendor on this PO is already the target vendor (e.g. room-only edit)
+            const currentVendorId =
+                vendorType === 'hotel' ? po.hotel_id :
+                vendorType === 'restaurant' ? po.restaurant_id :
+                vendorType === 'vendor' ? po.activity_vendor_id :
+                vendorType === 'transport_provider' ? po.transport_provider_id :
+                vendorType === 'tour_guide' ? po.guide_id :
+                vendorType === 'driver' ? po.driver_id : null;
+            if (currentVendorId && currentVendorId === newVendorId) {
+                continue;
+            }
+
             const hasPayments = (po.advance_paid && po.advance_paid > 0) || 
                                 (po.advance_payments && po.advance_payments.length > 0);
 
             if (hasPayments) {
-                // Cancel the PO
-                finalWrites.push(
-                    supabaseAdmin
-                        .from('purchase_orders')
-                        .update({
-                            status: 'Cancelled',
-                            internal_notes: `Cancelled due to change of ${vendorType} from ${oldName} to ${newName}. Advance paid: ${po.advance_paid || 0}.`,
-                            updated_at: new Date().toISOString()
-                        })
-                        .eq('id', po.id)
-                );
-                // Unfinalize block so a new PO can be created
-                finalWrites.push(
-                    supabaseAdmin
-                        .from('po_blocks')
-                        .update({
-                            has_finalized: false,
-                            updated_at: new Date().toISOString()
-                        })
-                        .eq('id', po.po_block_id)
+                // ACCOUNTING GUARD: Never silently auto-cancel a paid PO or unfinalize its block.
+                // A paid PO must remain Accepted and be handled via Amend PO (Change Order) or
+                // explicit cancellation with refund/credit note tracking in Finance Controlling.
+                throw new Error(
+                    `Cannot replace ${vendorType} on paid PO ${po.po_number} (${po.vendor_name}). ` +
+                    `Payments are already recorded against this PO. Leave this PO active and use ` +
+                    `"Amend PO (Change Order)" or process a refund/credit note in Finance Controlling.`
                 );
             } else {
                 // Update the PO directly

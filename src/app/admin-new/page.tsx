@@ -167,6 +167,7 @@ import {
   saveTourConciergesAction,
   getItineraryDatesAction,
   createVendorBookingAction,
+  amendHotelPurchaseOrderAction,
   confirmFinalVendorBookingAction,
   cancelVendorBookingAction,
   getVendorBookingsAction,
@@ -236,6 +237,7 @@ import { ItineraryPdfTemplateSimple } from './components/ItineraryPdfTemplateSim
 import { ItineraryPdfTemplateHotelsInvoice } from './components/ItineraryPdfTemplateHotelsInvoice';
 import CancelHotelPoModal from './components/CancelHotelPoModal';
 import HotelCourtesyHoldModal from './components/HotelCourtesyHoldModal';
+import HotelRoomUpgradeModal from './components/HotelRoomUpgradeModal';
 import { HotelGuestExtractModal, HotelStayPreset } from './components/HotelGuestExtractModal';
 import PoVariationModal from './components/PoVariationModal';
 import TouristActivityAndRoutePreferences from './components/TouristActivityAndRoutePreferences';
@@ -800,9 +802,14 @@ function PlannerWizardWorkspace() {
 
   // PO Email Modal State
   const [showPoModal, setShowPoModal] = useState(false);
+  const [amendingPo, setAmendingPo] = useState<any | null>(null);
+  const [poAmendmentReason, setPoAmendmentReason] = useState<string>('');
+  const [poAmendmentCategory, setPoAmendmentCategory] = useState<string>('Early Checkout / Itinerary Date Change');
+  const [poAmendmentWaiverRef, setPoAmendmentWaiverRef] = useState<string>('');
   const [variationTargetPo, setVariationTargetPo] = useState<any | null>(null);
   const [cancelHotelPoContext, setCancelHotelPoContext] = useState<{ hotel: any; stays: any[]; blockId: string; candidatePos: any[]; initialPoId?: string } | null>(null);
   const [courtesyHoldContext, setCourtesyHoldContext] = useState<{ hotel: any; stays: any[]; blockId: string } | null>(null);
+  const [roomUpgradeContext, setRoomUpgradeContext] = useState<{ hotel: any; stays: any[]; blockId: string; candidatePos: any[] } | null>(null);
   const [selectedPoHotel, setSelectedPoHotel] = useState<any>(null);
   const [selectedPoStays, setSelectedPoStays] = useState<any[]>([]);
   const [poEmailTo, setPoEmailTo] = useState('');
@@ -2812,15 +2819,20 @@ function PlannerWizardWorkspace() {
   const handleUnassignActivitiesFromBlocks = async (activityIds: string[]) => {
     if (!tourId || activityIds.length === 0) return;
     const affected = poBlocks.filter((b: any) => (b.daily_activities || []).some((x: any) => activityIds.includes(x.id)));
-    const skipped = affected.filter((b: any) => b.has_finalized === true);
-    const editable = affected.filter((b: any) => b.has_finalized !== true);
-    if (editable.length === 0) {
-      alert(skipped.length > 0
-        ? `The selected activities are only in finalized block(s) (${skipped.map((b: any) => b.name).join(', ')}), which cannot be changed.`
-        : 'None of the selected activities are assigned to a block.');
+    if (affected.length === 0) {
+      alert('None of the selected activities are assigned to a block.');
       return;
     }
-    for (const b of editable) {
+    const finalizedAffected = affected.filter((b: any) => b.has_finalized === true);
+    if (finalizedAffected.length > 0) {
+      const ok = window.confirm(
+        `The following block(s) already have a finalized PO: ${finalizedAffected.map((b: any) => b.name).join(', ')}.\n\n` +
+        `Removing items here will NOT cancel or modify the existing PO. After removing, go to Hotel Selection and click "Amend PO" / "Amend PO (Change Order)" to record the adjustment cleanly.\n\n` +
+        `Proceed with removing the selected item(s)?`
+      );
+      if (!ok) return;
+    }
+    for (const b of affected) {
       const remaining = (b.daily_activities || []).map((x: any) => x.id).filter((id: string) => !activityIds.includes(id));
       const res = await updatePOBlockAction(b.id, b.name, b.block_type, remaining);
       if (!res.success) {
@@ -2831,9 +2843,6 @@ function PlannerWizardWorkspace() {
     const refreshRes = await getPOBlocksAction(tourId);
     if (refreshRes.success && refreshRes.blocks) setPoBlocks(refreshRes.blocks);
     setPoSelectedActivityIds([]);
-    if (skipped.length > 0) {
-      alert(`Finalized block(s) were left unchanged: ${skipped.map((b: any) => b.name).join(', ')}.`);
-    }
   };
 
   const handleRemoveActivity = (id: number) => {
@@ -7035,16 +7044,27 @@ function PlannerWizardWorkspace() {
       if (!newHotelId) return;
 
       const oldHotelId = block.daily_activities?.[0]?.hotel_id;
-      const activePOs = purchaseOrders.filter(po =>
-        po.status !== 'Cancelled' &&
-        (po.hotel_id === oldHotelId || po.po_block_id === block.id)
-      );
-      if (activePOs.length > 0) {
-        const proceed = window.confirm("There are some POs created and finalized against the hotel you are about to change to. Do you want to discard all that and change the hotel?");
-        if (!proceed) return;
+      const isDifferentHotel = Boolean(oldHotelId && oldHotelId !== newHotelId);
+      if (isDifferentHotel) {
+        const activePOs = purchaseOrders.filter(po =>
+          po.status !== 'Cancelled' &&
+          po.po_block_id === block.id
+        );
+        const paidPO = activePOs.find(po =>
+          Number(po.advance_paid || 0) > 0 ||
+          (po.advance_payments || []).length > 0 || (po.invoices || []).some((inv: any) => (inv.payments || []).length > 0)
+        );
+        if (paidPO) {
+          alert(`Cannot replace hotel on paid PO ${paidPO.po_number}. Payments are already recorded against this PO. Move the night to a separate PO block and use "Amend PO (Change Order)" to preserve the accounting trail.`);
+          return;
+        }
+        if (activePOs.length > 0) {
+          const proceed = window.confirm("There is an unpaid finalized PO on this hotel block. Changing to a different hotel will update that PO to the new hotel. Continue?");
+          if (!proceed) return;
+        }
       }
 
-      const res = await changeHotelDatabaseAction(tourId, stayIds, newHotelId, []);
+      const res = await changeHotelDatabaseAction(tourId, stayIds, newHotelId, [], block.id);
       if (res.success) {
         setDbActivities(prev => prev.map(act => {
           if (stayIds.includes(act.id)) {
@@ -7075,13 +7095,23 @@ function PlannerWizardWorkspace() {
     hotel: any,
     stays: any[],
     blockId?: string,
-    vendorType?: 'hotel' | 'vendor' | 'transport_provider' | 'tour_guide' | 'driver' | 'restaurant'
+    vendorType?: 'hotel' | 'vendor' | 'transport_provider' | 'tour_guide' | 'driver' | 'restaurant',
+    amendTargetPo?: any
   ) => {
     const vType = vendorType || 'hotel';
+    setAmendingPo(amendTargetPo || null);
+    setPoAmendmentReason('');
+    setPoAmendmentCategory('Early Checkout / Itinerary Date Change');
+    setPoAmendmentWaiverRef('');
     setPoBlockId(blockId || null);
     setSelectedPoHotel(hotel);
     setSelectedPoStays(stays);
     setPoVendorType(vType);
+    if (amendTargetPo) {
+      setPoDiscount(Number(amendTargetPo.discount || 0));
+      setPoTax(Number(amendTargetPo.tax || 0));
+      setPoVendorNotes(amendTargetPo.vendor_notes || '');
+    }
     setPoEmailTo(hotel?.reservation_email || hotel?.email || '');
     setPoRequireSignature(false);
     setPoSignatureImage('/images/bogus_signature.webp');
@@ -7151,13 +7181,28 @@ function PlannerWizardWorkspace() {
     const checkInDateFormatted = checkInDate ? new Date(checkInDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
     const checkOutDateFormatted = checkOutDate ? new Date(checkOutDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
 
-    const poNumRes = await getNextPoNumberAction(vType);
-    if (!poNumRes.success || !poNumRes.poNumber) {
-      alert("Failed to reserve a PO number: " + ((poNumRes as any).error || "unknown error"));
-      return;
+    let poNumber = amendTargetPo?.po_number || '';
+    if (!poNumber) {
+      const poNumRes = await getNextPoNumberAction(vType);
+      if (!poNumRes.success || !poNumRes.poNumber) {
+        alert("Failed to reserve a PO number: " + ((poNumRes as any).error || "unknown error"));
+        return;
+      }
+      poNumber = poNumRes.poNumber;
     }
-    const poNumber = poNumRes.poNumber;
-    setPoEmailSubject(`Purchase Order ${poNumber} - ${hotel.name}`);
+    const amendTargetHasPayments = Boolean(
+      amendTargetPo && (
+        (amendTargetPo.advance_payments || []).length > 0 ||
+        (amendTargetPo.invoices || []).some((inv: any) => (inv.payments || []).length > 0)
+      )
+    );
+    setPoEmailSubject(
+      amendTargetPo
+        ? amendTargetHasPayments
+          ? `PO AMENDMENT / CHANGE ORDER — ${poNumber} - ${hotel.name}`
+          : `AMENDED Purchase Order ${poNumber} - ${hotel.name}`
+        : `Purchase Order ${poNumber} - ${hotel.name}`
+    );
 
     // Calculate total price
     let calculatedSubtotal = 0;
@@ -7905,9 +7950,31 @@ ${chauffeurHtml}
 
 
     } else {
+      const prevPoTotal = amendTargetPo ? Number(amendTargetPo.total_amount || 0) : 0;
+      const revisedPoTotal = Math.max(0, calculatedSubtotal - Number(amendTargetPo?.discount || 0) + Number(amendTargetPo?.tax || 0));
+      const amendDelta = Number((revisedPoTotal - prevPoTotal).toFixed(2));
+      const deltaSign = amendDelta > 0 ? '+' : amendDelta < 0 ? '-' : '';
+      const amendmentHtmlBlock = amendTargetPo ? `
+<div data-po-amendment="true" style="background-color:#FFFBEB; padding: 14px 16px; border-radius: 8px; margin: 14px 0; border: 1px solid #F59E0B;">
+  <strong style="color:#92400E; font-size:12px; text-transform:uppercase; letter-spacing:0.04em; display:block; margin-bottom:6px;">Purchase Order Amendment / Change Order Notice</strong>
+  <div style="font-size:12px; color:#333; line-height:1.6;">
+    <strong>Original PO Total:</strong> USD ${prevPoTotal.toFixed(2)} &nbsp;|&nbsp;
+    <strong>Revised PO Total:</strong> USD ${revisedPoTotal.toFixed(2)} &nbsp;|&nbsp;
+    <strong>Net Change:</strong> <span style="color:${amendDelta < 0 ? '#B91C1C' : '#166534'}; font-weight:bold;">${deltaSign}USD ${Math.abs(amendDelta).toFixed(2)}</span><br />
+    <strong>Amendment Category:</strong> Early Checkout / Itinerary Date Change<br />
+    <strong>Formal Justification:</strong> <em>[Enter amendment reason on the left panel and click "Sync Justification into Email"]</em><br />
+    ${amendDelta < -0.005
+      ? `<span style="display:block; margin-top:6px; font-size:11px; color:#78350F;"><strong>Cancellation Policy &amp; Settlement Notice:</strong> This Amended Purchase Order reflects the mutually agreed booking modification / waiver and supersedes the previous total. Kindly issue a revised Final Invoice or Credit Note reflecting the amended net total of <strong>USD ${revisedPoTotal.toFixed(2)}</strong> and confirm receipt in writing.</span>`
+      : `<span style="display:block; margin-top:6px; font-size:11px; color:#78350F;">This Amended Purchase Order supersedes the previous booking schedule. Kindly confirm acceptance of the revised terms and updated total of <strong>USD ${revisedPoTotal.toFixed(2)}</strong>.</span>`
+    }
+  </div>
+</div>` : '';
 
       defaultBody = `<p>Dear ${hotel.name} Reservations Team,</p>
-<p>Please find attached the formal Purchase Order <strong>${poNumber}</strong> (Tour ID: <strong>${tourCode || '-'}</strong>) for the guest stays detailed below:</p>
+${amendTargetPo
+  ? `<p>Please find attached the <strong>AMENDED Purchase Order (${poNumber})</strong> (Tour ID: <strong>${tourCode || '-'}</strong>) superseding our previous booking schedule for the guest stays detailed below:</p>${amendmentHtmlBlock}`
+  : `<p>Please find attached the formal Purchase Order <strong>${poNumber}</strong> (Tour ID: <strong>${tourCode || '-'}</strong>) for the guest stays detailed below:</p>`
+}
 <div style="background-color:#F5F3EF; padding: 15px; border-radius: 8px; margin: 15px 0; border: 1px solid #E6E4E0;">
   <strong>Reservation Details:</strong><br />
   ${[
@@ -8151,28 +8218,77 @@ ${chauffeurHtml}
         finalNotes = finalNotes ? `${finalNotes}\n${extraTag}` : extraTag;
       }
 
-      const resDb = await createVendorBookingAction({
-        tour_id: tourId,
-        vendor_type: poVendorType,
-        vendor_id: selectedPoHotel.id,
-        vendor_name: selectedPoHotel.name,
-        agreed_price: calculatedSubtotal,
-        currency: 'USD',
-        daily_activity_ids: selectedPoStays.map(s => s.id),
-        po_number: poNum,
-        discount: poDiscount,
-        tax: poTax,
-        notes: finalNotes,
-        po_block_id: poBlockId || undefined
-      });
+      const amendPrevTotal = amendingPo ? Number(amendingPo.total_amount || 0) : 0;
+      const amendRevisedTotal = Math.max(0, calculatedSubtotal - poDiscount + poTax);
+      const amendDelta = Number((amendRevisedTotal - amendPrevTotal).toFixed(2));
+      const amendHasPayments = Boolean(
+        amendingPo && (
+          (amendingPo.advance_payments || []).length > 0 ||
+          (amendingPo.invoices || []).some((inv: any) => (inv.payments || []).length > 0)
+        )
+      );
 
-      if (!resDb.success || !resDb.booking) {
-        throw new Error(resDb.error || "Failed to create vendor booking in database");
+      if (amendingPo && poVendorType === 'hotel') {
+        if ((amendDelta < -0.005 || amendHasPayments) && !poAmendmentReason.trim()) {
+          alert(
+            amendDelta < -0.005
+              ? 'A formal Amendment Justification / Reason is required whenever reducing a Purchase Order below the previously agreed total (to document cancellation policy / waiver terms).'
+              : 'Please enter a Change Order / Amendment Reason for this paid Purchase Order.'
+          );
+          setIsSendingPo(false);
+          return;
+        }
       }
 
-      const poId = resDb.booking.purchase_order_id;
-      if (!poId) {
-        throw new Error("Parallel PO record was not auto-generated by the database/service");
+      const structuredAmendmentReason = amendingPo
+        ? [
+            poAmendmentCategory ? `[${poAmendmentCategory}]` : '',
+            poAmendmentReason.trim(),
+            poAmendmentWaiverRef.trim() ? `Supplier Waiver/Approval Ref: ${poAmendmentWaiverRef.trim()}` : ''
+          ].filter(Boolean).join(' — ')
+        : '';
+
+      let poId: string | undefined;
+      if (amendingPo && poVendorType === 'hotel') {
+        const amendRes = await amendHotelPurchaseOrderAction({
+          poId: amendingPo.id,
+          tourId,
+          vendorName: selectedPoHotel.name,
+          dailyActivityIds: selectedPoStays.map(s => s.id),
+          discount: poDiscount,
+          tax: poTax,
+          notes: finalNotes,
+          amendmentReason: structuredAmendmentReason || undefined,
+        });
+        if (!amendRes.success || !amendRes.purchaseOrder) {
+          throw new Error(amendRes.error || "Failed to amend Purchase Order in database");
+        }
+        poId = amendRes.purchaseOrder.id;
+        poNum = amendRes.purchaseOrder.po_number;
+      } else {
+        const resDb = await createVendorBookingAction({
+          tour_id: tourId,
+          vendor_type: poVendorType,
+          vendor_id: selectedPoHotel.id,
+          vendor_name: selectedPoHotel.name,
+          agreed_price: calculatedSubtotal,
+          currency: 'USD',
+          daily_activity_ids: selectedPoStays.map(s => s.id),
+          po_number: poNum,
+          discount: poDiscount,
+          tax: poTax,
+          notes: finalNotes,
+          po_block_id: poBlockId || undefined
+        });
+
+        if (!resDb.success || !resDb.booking) {
+          throw new Error(resDb.error || "Failed to create vendor booking in database");
+        }
+
+        poId = resDb.booking.purchase_order_id || undefined;
+        if (!poId) {
+          throw new Error("Parallel PO record was not auto-generated by the database/service");
+        }
       }
 
       // If marked as Extra Charge -> Charge Customer, generate a new Supplementary Customer Invoice
@@ -8206,11 +8322,16 @@ ${chauffeurHtml}
           throw new Error(updRes.error || 'PO was created, but failed to mark it Accepted.');
         }
         alert(
-          supplementaryInvoiceNum
-            ? `Purchase Order ${poNum} created (no email sent) & Supplementary Customer Invoice ${supplementaryInvoiceNum} ($${parsedExtraChargeUsd.toFixed(2)}) generated in Collect Tourist Payment.`
-            : `Purchase Order ${poNum} created and marked Accepted (no email sent). It is now visible in Finance Controlling.`
+          amendingPo
+            ? supplementaryInvoiceNum
+              ? `Purchase Order ${poNum} amended (no email sent) & Supplementary Customer Invoice ${supplementaryInvoiceNum} ($${parsedExtraChargeUsd.toFixed(2)}) generated. Finance Controlling updated.`
+              : `Purchase Order ${poNum} amended (no email sent). Finance Controlling has been updated with the new rates & line items.`
+            : supplementaryInvoiceNum
+              ? `Purchase Order ${poNum} created (no email sent) & Supplementary Customer Invoice ${supplementaryInvoiceNum} ($${parsedExtraChargeUsd.toFixed(2)}) generated in Collect Tourist Payment.`
+              : `Purchase Order ${poNum} created and marked Accepted (no email sent). It is now visible in Finance Controlling.`
         );
         setShowPoModal(false);
+        setAmendingPo(null);
         setPoDiscount(0);
         setPoTax(0);
         setPoVendorNotes('');
@@ -8295,7 +8416,16 @@ ${chauffeurHtml}
               tax: poTax,
               mealProvided: poMealProvided,
               accommodationProvided: poAccommodationProvided,
-              roomNames: buildPoRoomNames(selectedPoStays, selectedPoHotel)
+              roomNames: buildPoRoomNames(selectedPoStays, selectedPoHotel),
+              amendment: amendingPo ? {
+                isAmendment: true,
+                previousTotal: amendPrevTotal,
+                revisedTotal: amendRevisedTotal,
+                delta: amendDelta,
+                category: poAmendmentCategory,
+                reason: poAmendmentReason.trim() || undefined,
+                waiverReference: poAmendmentWaiverRef.trim() || undefined,
+              } : undefined
             }
           );
         }
@@ -8316,11 +8446,16 @@ ${chauffeurHtml}
 
       if (resEmail.success) {
         alert(
-          supplementaryInvoiceNum
-            ? `Purchase Order ${poNum} sent & Supplementary Customer Invoice ${supplementaryInvoiceNum} ($${parsedExtraChargeUsd.toFixed(2)}) generated in Collect Tourist Payment!`
-            : "Purchase Order sent and booking generated successfully!"
+          amendingPo
+            ? supplementaryInvoiceNum
+              ? `Amended Purchase Order ${poNum} sent & Supplementary Customer Invoice ${supplementaryInvoiceNum} ($${parsedExtraChargeUsd.toFixed(2)}) generated! Finance Controlling updated.`
+              : `Amended Purchase Order ${poNum} sent & Finance Controlling updated with the new rates & line items!`
+            : supplementaryInvoiceNum
+              ? `Purchase Order ${poNum} sent & Supplementary Customer Invoice ${supplementaryInvoiceNum} ($${parsedExtraChargeUsd.toFixed(2)}) generated in Collect Tourist Payment!`
+              : "Purchase Order sent and booking generated successfully!"
         );
         setShowPoModal(false);
+        setAmendingPo(null);
         setPoDiscount(0);
         setPoTax(0);
         setPoVendorNotes('');
@@ -12574,6 +12709,22 @@ ${chauffeurHtml}
                                       alert("Please enter a name for the block.");
                                       return;
                                     }
+                                    const oldBlocks = poBlocks.filter((b: any) =>
+                                      (b.daily_activities || []).some((x: any) => poSelectedActivityIds.includes(x.id))
+                                    );
+                                    if (oldBlocks.length > 0) {
+                                      const hasFin = oldBlocks.some((b: any) => b.has_finalized === true);
+                                      const ok = window.confirm(
+                                        `Selected item(s) are currently in: ${oldBlocks.map((b: any) => b.name).join(', ')}.\n` +
+                                        `They will be MOVED (unlinked from the old block so no duplicates exist).` +
+                                        (hasFin ? `\n\nNote: Finalized POs will NOT be cancelled — use "Amend PO / Change Order" afterwards.` : '')
+                                      );
+                                      if (!ok) return;
+                                      for (const ob of oldBlocks) {
+                                        const rem = (ob.daily_activities || []).map((x: any) => x.id).filter((id: string) => !poSelectedActivityIds.includes(id));
+                                        await updatePOBlockAction(ob.id, ob.name, ob.block_type, rem);
+                                      }
+                                    }
                                     const nextNum = poBlocks.length + 1;
                                     const res = await createPOBlockAction(tourId, newBlockName, newBlockType, nextNum, poSelectedActivityIds);
                                     if (res.success && res.block) {
@@ -12591,10 +12742,10 @@ ${chauffeurHtml}
                                 </button>
                               </div>
 
-                              {/* Option B: Add to existing block */}
+                              {/* Option B: Add / Move to existing block */}
                               {poBlocks.length > 0 && (
                                 <div className="space-y-3 p-3 bg-white rounded-xl border border-neutral-200">
-                                  <span className="text-[10px] text-neutral-400 uppercase font-bold tracking-wider block">Option 2: Add to Existing Block</span>
+                                  <span className="text-[10px] text-neutral-400 uppercase font-bold tracking-wider block">Option 2: Add / Move to Existing Block</span>
                                   <div className="flex gap-2">
                                     <select
                                       id="target-po-block-select"
@@ -12610,6 +12761,23 @@ ${chauffeurHtml}
                                         const targetId = selectEl?.value;
                                         const targetBlock = poBlocks.find((b: any) => b.id === targetId);
                                         if (targetBlock) {
+                                          const oldBlocks = poBlocks.filter((b: any) =>
+                                            b.id !== targetBlock.id &&
+                                            (b.daily_activities || []).some((x: any) => poSelectedActivityIds.includes(x.id))
+                                          );
+                                          if (oldBlocks.length > 0) {
+                                            const hasFin = oldBlocks.some((b: any) => b.has_finalized === true);
+                                            const ok = window.confirm(
+                                              `Selected item(s) are currently in: ${oldBlocks.map((b: any) => b.name).join(', ')}.\n` +
+                                              `They will be MOVED to "${targetBlock.name}" (automatically removed from the old block so no duplicates exist).` +
+                                              (hasFin ? `\n\nNote: Existing finalized POs will NOT be cancelled — use "Amend PO / Change Order" in Hotel Selection afterwards.` : '')
+                                            );
+                                            if (!ok) return;
+                                            for (const ob of oldBlocks) {
+                                              const rem = (ob.daily_activities || []).map((x: any) => x.id).filter((id: string) => !poSelectedActivityIds.includes(id));
+                                              await updatePOBlockAction(ob.id, ob.name, ob.block_type, rem);
+                                            }
+                                          }
                                           const existingIds = targetBlock.daily_activities?.map((a: any) => a.id) || [];
                                           const combinedIds = Array.from(new Set([...existingIds, ...poSelectedActivityIds]));
                                           const res = await updatePOBlockAction(targetBlock.id, targetBlock.name, targetBlock.block_type, combinedIds);
@@ -12624,16 +12792,16 @@ ${chauffeurHtml}
                                       }}
                                       className="px-4 py-2 bg-neutral-800 hover:bg-neutral-900 text-white text-xs font-bold rounded-lg transition-all"
                                     >
-                                      Add
+                                      Add / Move
                                     </button>
                                   </div>
                                 </div>
                               )}
 
-                              {/* Option C: Remove from their (non-finalized) blocks */}
+                              {/* Option C: Remove from their blocks */}
                               <div className="space-y-3 p-3 bg-white rounded-xl border border-neutral-200">
                                 <span className="text-[10px] text-neutral-400 uppercase font-bold tracking-wider block">Option 3: Remove Selected From Their Blocks</span>
-                                <p className="text-[10px] text-neutral-400">Finalized blocks are never changed.</p>
+                                <p className="text-[10px] text-neutral-400">Finalized blocks ask for confirmation — POs are never cancelled; use Amend PO / Change Order afterwards.</p>
                                 <button
                                   type="button"
                                   onClick={() => handleUnassignActivitiesFromBlocks(poSelectedActivityIds)}
@@ -12699,10 +12867,10 @@ ${chauffeurHtml}
                                           Unassigned
                                         </span>
                                       )}
-                                      {assignedBlock && assignedBlock.has_finalized !== true && (
+                                      {assignedBlock && (
                                         <button
                                           type="button"
-                                          title="Remove from this block"
+                                          title={assignedBlock.has_finalized === true ? "Remove from this finalized block (existing PO stays active — use Amend PO / Change Order afterwards)" : "Remove from this block"}
                                           onClick={(e) => { e.preventDefault(); e.stopPropagation(); handleUnassignActivitiesFromBlocks([act.id]); }}
                                           className="ml-1 px-1.5 py-0.5 text-[10px] font-bold rounded-full text-rose-600 hover:bg-rose-50 border border-rose-200"
                                         >
@@ -12966,16 +13134,55 @@ ${chauffeurHtml}
                                             <Clock className="w-3.5 h-3.5 text-indigo-600" />
                                             <span>Request Hold</span>
                                           </button>
-                                          <button
-                                            type="button"
-                                            onClick={() => handleOpenPoModal(hotel, blockActivities, block.id, 'hotel')}
-                                            disabled={isLockedByOther}
-                                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-dashed border-amber-600/40 hover:border-amber-600 hover:bg-amber-50/20 text-[9px] font-extrabold text-amber-700 transition-all shadow-sm disabled:opacity-40"
-                                            title="Create PO"
-                                          >
-                                            <FileText className="w-3.5 h-3.5 text-amber-600" />
-                                            <span>Create PO</span>
-                                          </button>
+                                          {(() => {
+                                            const blockRfpIdsForAmend = new Set(
+                                              rfpEmails
+                                                .filter((e: any) => e.po_block_id === block.id && e.purchase_order_id)
+                                                .map((e: any) => e.purchase_order_id)
+                                            );
+                                            const amendableHotelPo = purchaseOrders.find((p: any) => {
+                                              if (p.vendor_type !== 'hotel') return false;
+                                              if (p.status === 'Cancelled' || p.status === 'Completed') return false;
+                                              return p.po_block_id === block.id || blockRfpIdsForAmend.has(p.id);
+                                            });
+                                            if (amendableHotelPo) {
+                                              const hasExistingPayments =
+                                                (amendableHotelPo.advance_payments || []).length > 0 ||
+                                                (amendableHotelPo.invoices || []).some((inv: any) => (inv.payments || []).length > 0);
+                                              return (
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleOpenPoModal(hotel, blockActivities, block.id, 'hotel', amendableHotelPo)}
+                                                  disabled={isLockedByOther}
+                                                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-[9px] font-extrabold transition-all shadow-sm disabled:opacity-40 cursor-pointer ${
+                                                    hasExistingPayments
+                                                      ? 'border-indigo-500 bg-indigo-50 hover:bg-indigo-100 text-indigo-800'
+                                                      : 'border-amber-500 bg-amber-50 hover:bg-amber-100 text-amber-800'
+                                                  }`}
+                                                  title={
+                                                    hasExistingPayments
+                                                      ? `Amend ${amendableHotelPo.po_number} via Audit-Safe Change Order (payments already recorded — original lines stay frozen and a +/- delta line is appended)`
+                                                      : `Amend ${amendableHotelPo.po_number} with current hotel-selection rooms & rates (no payment made yet)`
+                                                  }
+                                                >
+                                                  <Pencil className={`w-3.5 h-3.5 ${hasExistingPayments ? 'text-indigo-700' : 'text-amber-700'}`} />
+                                                  <span>{hasExistingPayments ? 'Amend PO (Change Order)' : 'Amend PO'}</span>
+                                                </button>
+                                              );
+                                            }
+                                            return (
+                                              <button
+                                                type="button"
+                                                onClick={() => handleOpenPoModal(hotel, blockActivities, block.id, 'hotel')}
+                                                disabled={isLockedByOther}
+                                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-dashed border-amber-600/40 hover:border-amber-600 hover:bg-amber-50/20 text-[9px] font-extrabold text-amber-700 transition-all shadow-sm disabled:opacity-40"
+                                                title="Create PO"
+                                              >
+                                                <FileText className="w-3.5 h-3.5 text-amber-600" />
+                                                <span>Create PO</span>
+                                              </button>
+                                            );
+                                          })()}
                                           {(() => {
                                             const blockRfpPoIds = new Set(
                                               rfpEmails
@@ -12990,24 +13197,43 @@ ${chauffeurHtml}
                                             );
                                             if (activeBlockHotelPos.length === 0) return null;
                                             return (
-                                              <button
-                                                type="button"
-                                                onClick={() =>
-                                                  setCancelHotelPoContext({
-                                                    hotel,
-                                                    stays: blockActivities,
-                                                    blockId: block.id,
-                                                    candidatePos: activeBlockHotelPos,
-                                                    initialPoId: activeBlockHotelPos[0]?.id,
-                                                  })
-                                                }
-                                                disabled={isLockedByOther}
-                                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-dashed border-rose-500/50 hover:border-rose-600 hover:bg-rose-50 text-[9px] font-extrabold text-rose-700 transition-all shadow-sm disabled:opacity-40"
-                                                title="Cancel Purchase Order & Send Cancellation Email"
-                                              >
-                                                <X className="w-3.5 h-3.5 text-rose-600" />
-                                                <span>Cancel PO</span>
-                                              </button>
+                                              <>
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    setRoomUpgradeContext({
+                                                      hotel,
+                                                      stays: blockActivities,
+                                                      blockId: block.id,
+                                                      candidatePos: activeBlockHotelPos,
+                                                    })
+                                                  }
+                                                  disabled={isLockedByOther}
+                                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-dashed border-violet-500/50 hover:border-violet-600 hover:bg-violet-50 text-[9px] font-extrabold text-violet-700 transition-all shadow-sm disabled:opacity-40 cursor-pointer"
+                                                  title="Send Room Upgrade Request Email for Finalized PO"
+                                                >
+                                                  <Sparkles className="w-3.5 h-3.5 text-violet-600" />
+                                                  <span>Room Upgrade</span>
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    setCancelHotelPoContext({
+                                                      hotel,
+                                                      stays: blockActivities,
+                                                      blockId: block.id,
+                                                      candidatePos: activeBlockHotelPos,
+                                                      initialPoId: activeBlockHotelPos[0]?.id,
+                                                    })
+                                                  }
+                                                  disabled={isLockedByOther}
+                                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-dashed border-rose-500/50 hover:border-rose-600 hover:bg-rose-50 text-[9px] font-extrabold text-rose-700 transition-all shadow-sm disabled:opacity-40"
+                                                  title="Cancel Purchase Order & Send Cancellation Email"
+                                                >
+                                                  <X className="w-3.5 h-3.5 text-rose-600" />
+                                                  <span>Cancel PO</span>
+                                                </button>
+                                              </>
                                             );
                                           })()}
                                           <button
@@ -13603,13 +13829,15 @@ ${chauffeurHtml}
                                           <div key={emailId} className="border border-neutral-200 rounded-xl p-3 bg-neutral-50/50 shadow-sm space-y-2">
                                             <div className="flex items-center justify-between gap-2 flex-wrap">
                                               <div className="flex items-center gap-1.5 flex-wrap">
-                                                <span className={`px-2 py-0.5 text-[8px] font-bold rounded-full ${(emailLog.subject || '').toLowerCase().includes('guest details') || (emailLog.subject || '').toLowerCase().includes('rooming list')
-                                                  ? 'bg-sky-50 text-sky-800 border border-sky-200'
-                                                  : emailLog.logType === 'RFQ'
-                                                    ? 'bg-emerald-50 text-emerald-800 border border-emerald-100'
-                                                    : 'bg-amber-50 text-amber-800 border border-amber-100'
+                                                <span className={`px-2 py-0.5 text-[8px] font-bold rounded-full ${(emailLog.subject || '').toLowerCase().includes('room upgrade')
+                                                  ? 'bg-violet-50 text-violet-800 border border-violet-200'
+                                                  : (emailLog.subject || '').toLowerCase().includes('guest details') || (emailLog.subject || '').toLowerCase().includes('rooming list')
+                                                    ? 'bg-sky-50 text-sky-800 border border-sky-200'
+                                                    : emailLog.logType === 'RFQ'
+                                                      ? 'bg-emerald-50 text-emerald-800 border border-emerald-100'
+                                                      : 'bg-amber-50 text-amber-800 border border-amber-100'
                                                   }`}>
-                                                  {(emailLog.subject || '').toLowerCase().includes('guest details') || (emailLog.subject || '').toLowerCase().includes('rooming list') ? 'GUEST DETAILS' : emailLog.logType === 'RFQ' ? 'RFQ' : 'RFP / PO'}
+                                                  {(emailLog.subject || '').toLowerCase().includes('room upgrade') ? 'ROOM UPGRADE' : (emailLog.subject || '').toLowerCase().includes('guest details') || (emailLog.subject || '').toLowerCase().includes('rooming list') ? 'GUEST DETAILS' : emailLog.logType === 'RFQ' ? 'RFQ' : 'RFP / PO'}
                                                 </span>
                                                 <span className="text-[9px] font-mono text-neutral-400">
                                                   Sent: {new Date(emailLog.sent_at).toLocaleString()}
@@ -18248,9 +18476,11 @@ ${chauffeurHtml}
                                     <span className="text-sm font-bold text-neutral-700 font-mono">LKR {totalPaidLkr.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                                   </div>
                                   <div>
-                                    <span className="text-[10px] font-bold text-neutral-400 uppercase block">Balance Payable</span>
-                                    <span className={`text-sm font-bold font-mono ${balancePayableLkr <= 0 ? 'text-green-600' : 'text-amber-600'}`}>
-                                      LKR {balancePayableLkr.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                    <span className="text-[10px] font-bold text-neutral-400 uppercase block">
+                                      {balancePayableLkr < -0.01 ? 'Supplier Credit / Refund Due' : 'Balance Payable'}
+                                    </span>
+                                    <span className={`text-sm font-bold font-mono ${balancePayableLkr < -0.01 ? 'text-indigo-700' : balancePayableLkr <= 0 ? 'text-green-600' : 'text-amber-600'}`}>
+                                      LKR {Math.abs(balancePayableLkr).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                     </span>
                                   </div>
                                 </div>
@@ -22933,18 +23163,32 @@ ${chauffeurHtml}
                                                               // Sync to DB — show loading indicator while it runs
                                                               const oldHotelId = currentStay?.hotel_id;
                                                               const blockId = currentStay?.po_block_id || activeAssignment.blockId;
-                                                              const activePOs = purchaseOrders.filter(po =>
-                                                                po.status !== 'Cancelled' &&
-                                                                (po.hotel_id === oldHotelId || (blockId && po.po_block_id === blockId))
-                                                              );
-                                                              if (activePOs.length > 0) {
-                                                                const proceed = window.confirm("There are some POs created and finalized against the hotel you are about to change to. Do you want to discard all that and change the hotel?");
-                                                                if (!proceed) return;
+                                                              const isDifferentHotel = Boolean(oldHotelId && oldHotelId !== h.id);
+                                                              if (isDifferentHotel) {
+                                                                const activePOs = purchaseOrders.filter(po =>
+                                                                  po.status !== 'Cancelled' &&
+                                                                  (blockId ? po.po_block_id === blockId : po.hotel_id === oldHotelId)
+                                                                );
+                                                                const paidPO = activePOs.find(po =>
+                                                                  Number(po.advance_paid || 0) > 0 ||
+                                                                  (po.advance_payments || []).length > 0 || (po.invoices || []).some((inv: any) => (inv.payments || []).length > 0)
+                                                                );
+                                                                if (paidPO) {
+                                                                  alert(`Cannot replace hotel on paid PO ${paidPO.po_number}. Payments are already recorded against this PO. Move the night to a separate PO block and use "Amend PO (Change Order)" instead.`);
+                                                                  return;
+                                                                }
+                                                                if (activePOs.length > 0) {
+                                                                  const proceed = window.confirm("There is an unpaid finalized PO on this hotel block. Changing to a different hotel will update that PO to the new hotel. Continue?");
+                                                                  if (!proceed) return;
+                                                                }
                                                               }
 
                                                               setIsHotelChanging(true);
-                                                              changeHotelDatabaseAction(tourId, [activeAssignment.blockId], h.id, newSelected)
+                                                              changeHotelDatabaseAction(tourId, [activeAssignment.blockId], h.id, newSelected, currentStay?.po_block_id || undefined)
                                                                 .then(async (res) => {
+                                                                  if (!res.success) {
+                                                                    alert(res.error || "Failed to update hotel details.");
+                                                                  }
                                                                   if (res.success) {
                                                                     const [blocksRes, posRes] = await Promise.all([
                                                                       getPOBlocksAction(tourId),
@@ -24243,18 +24487,32 @@ ${chauffeurHtml}
 
                                                           // Sync to Database — show loading indicator while it runs
                                                           const blockId = changeHotelDrawerAct?.po_block_id;
-                                                          const activePOs = purchaseOrders.filter(po =>
-                                                            po.status !== 'Cancelled' &&
-                                                            (po.hotel_id === oldHotelId || (blockId && po.po_block_id === blockId))
-                                                          );
-                                                          if (activePOs.length > 0) {
-                                                            const proceed = window.confirm("There are some POs created and finalized against the hotel you are about to change to. Do you want to discard all that and change the hotel?");
-                                                            if (!proceed) return;
+                                                          const isDifferentHotel = Boolean(oldHotelId && oldHotelId !== h.id);
+                                                          if (isDifferentHotel) {
+                                                            const activePOs = purchaseOrders.filter(po =>
+                                                              po.status !== 'Cancelled' &&
+                                                              (blockId ? po.po_block_id === blockId : po.hotel_id === oldHotelId)
+                                                            );
+                                                            const paidPO = activePOs.find(po =>
+                                                              Number(po.advance_paid || 0) > 0 ||
+                                                              (po.advance_payments || []).length > 0 || (po.invoices || []).some((inv: any) => (inv.payments || []).length > 0)
+                                                            );
+                                                            if (paidPO) {
+                                                              alert(`Cannot replace hotel on paid PO ${paidPO.po_number}. Payments are already recorded against this PO. Move the night to a separate PO block and use "Amend PO (Change Order)" instead.`);
+                                                              return;
+                                                            }
+                                                            if (activePOs.length > 0) {
+                                                              const proceed = window.confirm("There is an unpaid finalized PO on this hotel block. Changing to a different hotel will update that PO to the new hotel. Continue?");
+                                                              if (!proceed) return;
+                                                            }
                                                           }
 
                                                           setIsHotelChanging(true);
-                                                          changeHotelDatabaseAction(tourId, stayIds, h.id, newSelected)
+                                                          changeHotelDatabaseAction(tourId, stayIds, h.id, newSelected, blockId || undefined)
                                                             .then(async (res) => {
+                                                              if (!res.success) {
+                                                                alert(res.error || "Failed to update hotel details.");
+                                                              }
                                                               if (res.success) {
                                                                 const [blocksRes, posRes] = await Promise.all([
                                                                   getPOBlocksAction(tourId),
@@ -25164,7 +25422,7 @@ ${chauffeurHtml}
               <div className="p-6 border-b border-neutral-100 flex items-center justify-between bg-neutral-50/50">
                 <div className="space-y-1">
                   <h3 className="text-lg font-serif font-bold text-neutral-800">
-                    Generate Purchase Order (PO)
+                    {amendingPo ? `Amend Purchase Order (${amendingPo.po_number})` : 'Generate Purchase Order (PO)'}
                   </h3>
                   <p className="text-[11px] font-bold text-neutral-400 uppercase tracking-wider">
                     {(() => {
@@ -25186,6 +25444,135 @@ ${chauffeurHtml}
 
                 {/* Left Column: Form Controls */}
                 <div className="lg:col-span-5 space-y-4">
+                  {amendingPo && (() => {
+                    const hasPaidOnPo =
+                      (amendingPo.advance_payments || []).length > 0 ||
+                      (amendingPo.invoices || []).some((inv: any) => (inv.payments || []).length > 0);
+                    const liveSubtotal = selectedPoStays.reduce((sum: number, act: any) => {
+                      const q = Number(act.quantity || 1);
+                      const u = Number(act.contracted_price || 0);
+                      const t = Number(act.contracted_total_price || (u * q));
+                      return sum + t;
+                    }, 0);
+                    const prevTot = Number(amendingPo.total_amount || 0);
+                    const revTot = Math.max(0, liveSubtotal - poDiscount + poTax);
+                    const netDelta = Number((revTot - prevTot).toFixed(2));
+                    const isDownward = netDelta < -0.005;
+                    const deltaSign = netDelta > 0 ? '+' : netDelta < 0 ? '-' : '';
+
+                    const syncAmendmentIntoEmail = () => {
+                      const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                      const waiverHtml = poAmendmentWaiverRef.trim()
+                        ? `<strong>Supplier Confirmation / Waiver Ref:</strong> ${esc(poAmendmentWaiverRef.trim())}<br />`
+                        : '';
+                      const reasonHtml = poAmendmentReason.trim()
+                        ? esc(poAmendmentReason.trim())
+                        : '<em>[Specify formal justification]</em>';
+                      const blockHtml = `<div data-po-amendment="true" style="background-color:#FFFBEB; padding: 14px 16px; border-radius: 8px; margin: 14px 0; border: 1px solid #F59E0B;">
+  <strong style="color:#92400E; font-size:12px; text-transform:uppercase; letter-spacing:0.04em; display:block; margin-bottom:6px;">Purchase Order Amendment / Change Order Notice</strong>
+  <div style="font-size:12px; color:#333; line-height:1.6;">
+    <strong>Original PO Total:</strong> USD ${prevTot.toFixed(2)} &nbsp;|&nbsp;
+    <strong>Revised PO Total:</strong> USD ${revTot.toFixed(2)} &nbsp;|&nbsp;
+    <strong>Net Change:</strong> <span style="color:${isDownward ? '#B91C1C' : '#166534'}; font-weight:bold;">${deltaSign}USD ${Math.abs(netDelta).toFixed(2)}</span><br />
+    <strong>Amendment Category:</strong> ${esc(poAmendmentCategory)}<br />
+    <strong>Formal Justification:</strong> ${reasonHtml}<br />
+    ${waiverHtml}${isDownward
+      ? `<span style="display:block; margin-top:6px; font-size:11px; color:#78350F;"><strong>Cancellation Policy &amp; Settlement Notice:</strong> This Amended Purchase Order reflects the mutually agreed booking modification / waiver and supersedes the previous total. Kindly issue a revised Final Invoice or Credit Note reflecting the amended net total of <strong>USD ${revTot.toFixed(2)}</strong> and confirm receipt in writing.</span>`
+      : `<span style="display:block; margin-top:6px; font-size:11px; color:#78350F;">This Amended Purchase Order supersedes the previous booking schedule. Kindly confirm acceptance of the revised terms and updated total of <strong>USD ${revTot.toFixed(2)}</strong>.</span>`
+    }
+  </div>
+</div>`;
+                      const currentHtml = poEditorRef.current ? poEditorRef.current.innerHTML : poEmailBody;
+                      const wrapper = document.createElement('div');
+                      wrapper.innerHTML = currentHtml;
+                      const existingBlock = wrapper.querySelector('[data-po-amendment="true"]');
+                      if (existingBlock) {
+                        existingBlock.outerHTML = blockHtml;
+                      } else {
+                        wrapper.innerHTML = blockHtml + wrapper.innerHTML;
+                      }
+                      const updatedHtml = wrapper.innerHTML;
+                      setPoEmailBody(updatedHtml);
+                      if (poEditorRef.current) poEditorRef.current.innerHTML = updatedHtml;
+                    };
+
+                    return (
+                      <div className="p-3.5 rounded-2xl bg-indigo-50/80 border border-indigo-200 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div className="flex items-center gap-2">
+                            <span className="px-2 py-0.5 rounded-full bg-indigo-700 text-white text-[9px] font-bold uppercase tracking-wider">
+                              {hasPaidOnPo ? 'Audit-Safe Change Order' : 'PO Amendment'}
+                            </span>
+                            <span className="text-[11px] font-bold text-indigo-950">
+                              {hasPaidOnPo ? 'Payment Already Recorded' : 'Formal Revision Notice'}
+                            </span>
+                          </div>
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold ${isDownward ? 'bg-rose-100 text-rose-800 border border-rose-200' : 'bg-emerald-100 text-emerald-800 border border-emerald-200'}`}>
+                            ${prevTot.toFixed(2)} → ${revTot.toFixed(2)} ({deltaSign}${Math.abs(netDelta).toFixed(2)})
+                          </span>
+                        </div>
+                        {hasPaidOnPo && (
+                          <p className="text-[10px] text-indigo-900/80 leading-relaxed">
+                            Original paid lines on <strong>{amendingPo.po_number}</strong> stay frozen; saving appends a <strong>+/- Change Order delta line</strong> and updates Finance Controlling.
+                          </p>
+                        )}
+                        {isDownward && (
+                          <div className="p-2 rounded-xl bg-amber-50 border border-amber-300 text-[10px] text-amber-950 leading-relaxed">
+                            <strong>Downward Revision Notice:</strong> Because the revised total is lower than the agreed PO, a formal justification is <strong>required</strong> and will be printed on the Amended PO PDF &amp; email to document cancellation policy / waiver terms.
+                          </div>
+                        )}
+                        <div>
+                          <label className="text-[10px] font-bold text-indigo-900 uppercase tracking-wider block mb-1">
+                            Amendment Category
+                          </label>
+                          <select
+                            value={poAmendmentCategory}
+                            onChange={(e) => setPoAmendmentCategory(e.target.value)}
+                            className="w-full px-3 py-2 text-xs bg-white border border-indigo-300 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500/20"
+                          >
+                            <option value="Early Checkout / Itinerary Date Change">Early Checkout / Itinerary Date Change</option>
+                            <option value="Service Recovery / Guest Complaint Waiver (Mutually Agreed)">Service Recovery / Guest Complaint Waiver (Mutually Agreed)</option>
+                            <option value="Room Category / Occupancy Modification">Room Category / Occupancy Modification</option>
+                            <option value="Meal Plan Adjustment">Meal Plan Adjustment</option>
+                            <option value="Rate / FX Correction">Rate / FX Correction</option>
+                            <option value="Other">Other</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="text-[10px] font-bold text-indigo-900 uppercase tracking-wider block mb-1">
+                            Formal Amendment Justification {(isDownward || hasPaidOnPo) ? <span className="text-rose-600">*</span> : '(Optional)'}
+                          </label>
+                          <textarea
+                            rows={2}
+                            value={poAmendmentReason}
+                            onChange={(e) => setPoAmendmentReason(e.target.value)}
+                            placeholder="e.g. Guest checking out 1 night early (19 Dec) following service recovery discussion; mutually agreed to reduce stay from 4 to 3 nights."
+                            className="w-full px-3 py-2 text-xs bg-white border border-indigo-300 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500/20 resize-y"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[10px] font-bold text-indigo-900 uppercase tracking-wider block mb-1">
+                            Supplier Approval / Cancellation Waiver Ref (Optional)
+                          </label>
+                          <input
+                            type="text"
+                            value={poAmendmentWaiverRef}
+                            onChange={(e) => setPoAmendmentWaiverRef(e.target.value)}
+                            placeholder="e.g. Waiver agreed with Reservations Manager (Mubarak) on 17 Dec"
+                            className="w-full px-3 py-2 text-xs bg-white border border-indigo-300 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500/20"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={syncAmendmentIntoEmail}
+                          className="w-full py-1.5 px-3 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-[11px] font-bold transition-all shadow-sm"
+                        >
+                          Sync Justification into Email Preview
+                        </button>
+                      </div>
+                    );
+                  })()}
+
                   {/* Extra / Supplementary Charge section */}
                   <div className="space-y-3 pb-3 border-b border-neutral-100">
                     <span className="text-[10px] font-black text-amber-700 uppercase tracking-wider block mb-1">
@@ -25587,7 +25974,7 @@ ${chauffeurHtml}
                     ) : (
                       <>
                         <FileText className="w-4 h-4 text-emerald-800" />
-                        <span>Create PO Only (No Email)</span>
+                        <span>{amendingPo ? 'Amend PO Only (No Email)' : 'Create PO Only (No Email)'}</span>
                       </>
                     )}
                   </button>
@@ -25605,7 +25992,7 @@ ${chauffeurHtml}
                     ) : (
                       <>
                         <Send className="w-4 h-4 text-white" />
-                        <span>Send Purchase Order</span>
+                        <span>{amendingPo ? 'Send Amended Purchase Order' : 'Send Purchase Order'}</span>
                       </>
                     )}
                   </button>
@@ -25658,6 +26045,23 @@ ${chauffeurHtml}
             defaultAdults={tripData?.profile?.adults ?? 0}
             defaultChildren={tripData?.profile?.children ?? 0}
             defaultInfants={tripData?.profile?.infants ?? 0}
+            agentName="Nilathra Collection Reservations"
+            onSent={() => loadProcurementData(tourId)}
+          />
+        )}
+
+        {/* Hotel Room Upgrade Request Modal (for finalized POs) */}
+        {roomUpgradeContext && (
+          <HotelRoomUpgradeModal
+            isOpen={!!roomUpgradeContext}
+            onClose={() => setRoomUpgradeContext(null)}
+            tourId={tourId}
+            tourCode={tourCode || undefined}
+            guestName={(touristData?.profile ? `${touristData.profile.first_name || ''} ${touristData.profile.last_name || ''}`.trim() : '') || tripData?.clientName || undefined}
+            blockId={roomUpgradeContext.blockId}
+            hotel={roomUpgradeContext.hotel}
+            stays={roomUpgradeContext.stays}
+            candidatePos={roomUpgradeContext.candidatePos}
             agentName="Nilathra Collection Reservations"
             onSent={() => loadProcurementData(tourId)}
           />

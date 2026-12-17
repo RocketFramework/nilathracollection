@@ -2644,6 +2644,26 @@ export async function createVendorBookingAction(dto: CreateVendorBookingDTO) {
     }
 }
 
+export async function amendHotelPurchaseOrderAction(params: {
+    poId: string;
+    tourId: string;
+    vendorName: string;
+    dailyActivityIds: string[];
+    discount?: number;
+    tax?: number;
+    notes?: string;
+    amendmentReason?: string;
+}) {
+    try {
+        const purchaseOrder = await VendorBookingService.amendHotelPurchaseOrder(params);
+        revalidatePath("/admin-new");
+        return { success: true, purchaseOrder };
+    } catch (error: any) {
+        console.error("Error in amendHotelPurchaseOrderAction:", error);
+        return { success: false, error: error.message || "Failed to amend Purchase Order." };
+    }
+}
+
 export async function getNextPoNumberAction(vendorType?: string) {
     try {
         const poNumber = await PoNumberService.getNextPoNumber(vendorType);
@@ -3464,10 +3484,11 @@ export async function changeHotelDatabaseAction(
     tourId: string,
     stayIds: string[],
     newHotelId: string,
-    selectedRooms: any[]
+    selectedRooms: any[],
+    targetPoBlockId?: string
 ) {
     try {
-        await TourService.updateChangedHotel(tourId, stayIds, newHotelId, selectedRooms);
+        await TourService.updateChangedHotel(tourId, stayIds, newHotelId, selectedRooms, targetPoBlockId);
         revalidatePath(`/admin-new`);
         return { success: true };
     } catch (error: any) {

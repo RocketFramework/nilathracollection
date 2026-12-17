@@ -53,7 +53,7 @@ export default function AccreditationSection() {
               />
             </div>
 
-            <div className="space-y-4 text-center sm:text-left flex-1">
+            <div className="space-y-4 text-center sm:text-left flex-1 min-w-0">
               <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-brand-gold/10 border border-brand-gold/30 text-brand-gold text-[11px] font-bold uppercase tracking-wider">
                 <Award size={14} />
                 <span>{acc.sltda_badge || "SLTDA Registered Agency"}</span>
@@ -64,6 +64,15 @@ export default function AccreditationSection() {
               <p className="text-brand-charcoal/70 text-xs md:text-sm font-light leading-relaxed">
                 {acc.sltda_desc || "Officially licensed Inbound Tour Operator registered under the Sri Lanka Tourism Development Authority (SLTDA)."}
               </p>
+
+              <div className="inline-flex flex-col items-center sm:items-start gap-0.5 px-3 py-1.5 rounded-lg bg-[#FAF9F6] border border-brand-gold/30 max-w-full">
+                <span className="text-[9px] font-bold uppercase tracking-wider text-brand-charcoal/60">
+                  {acc.sltda_license_label || "SLTDA License No."}
+                </span>
+                <span className="font-mono text-[11px] font-bold text-brand-green tracking-tight break-all">
+                  SLTDA/SQA/PRO/TA/01274
+                </span>
+              </div>
 
               <ul className="space-y-2 pt-2 border-t border-neutral-100 text-xs text-brand-charcoal/80">
                 <li className="flex items-center gap-2 justify-center sm:justify-start">

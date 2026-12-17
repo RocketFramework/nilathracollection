@@ -785,4 +785,285 @@ export class VendorBookingService {
 
         return true;
     }
+
+    /**
+     * Amends an existing Hotel Purchase Order from the current daily_activities in Hotel Selection.
+     * - If ZERO supplier payments exist: replaces purchase_order_items cleanly (Full Replace mode).
+     * - If ANY advance or invoice payment exists: preserves all original paid lines untouched and
+     *   appends a positive or negative Change Order (Delta) line so the accounting audit trail
+     *   remains 100% intact, then updates PO totals and Finance Controlling reconciliation.
+     */
+    static async amendHotelPurchaseOrder(params: {
+        poId: string;
+        tourId: string;
+        vendorName: string;
+        dailyActivityIds: string[];
+        discount?: number;
+        tax?: number;
+        notes?: string;
+        amendmentReason?: string;
+    }): Promise<{
+        id: string;
+        po_number: string;
+        subtotal: number;
+        total_amount: number;
+        mode: 'full_replace' | 'change_order';
+        delta: number;
+    }> {
+        const supabase = createAdminClient();
+
+        // 1. Fetch existing PO
+        const { data: existingPo, error: poErr } = await supabase
+            .from('purchase_orders')
+            .select('id, po_number, status, vendor_type, vendor_name, currency, subtotal, discount, tax, total_amount, internal_notes, vendor_notes')
+            .eq('id', params.poId)
+            .single();
+
+        if (poErr || !existingPo) {
+            throw new Error('Purchase Order not found.');
+        }
+        if (existingPo.status === 'Cancelled' || existingPo.status === 'Completed') {
+            throw new Error(`Cannot amend PO ${existingPo.po_number} because its status is ${existingPo.status}.`);
+        }
+
+        // 2. Detect whether any supplier payments (advance or invoice payments) already exist
+        const { data: directPayments } = await supabase
+            .from('supplier_payments')
+            .select('id, amount, currency, exchange_rate')
+            .eq('purchase_order_id', params.poId);
+
+        const { data: existingInvoices } = await supabase
+            .from('supplier_invoices')
+            .select('id, amount, currency, exchange_rate')
+            .eq('purchase_order_id', params.poId);
+
+        const invIds = (existingInvoices || []).map((i: any) => i.id);
+        let invPayments: any[] = [];
+        if (invIds.length > 0) {
+            const { data: ip } = await supabase
+                .from('supplier_payments')
+                .select('id, amount, currency, exchange_rate')
+                .in('invoice_id', invIds);
+            invPayments = ip || [];
+        }
+
+        const hasPayments = (directPayments?.length || 0) + invPayments.length > 0;
+
+        // 3. Load current hotel daily_activities from Hotel Selection
+        if (!params.dailyActivityIds || params.dailyActivityIds.length === 0) {
+            throw new Error('No hotel stay rows provided to amend the Purchase Order.');
+        }
+
+        const { data: activities, error: actErr } = await supabase
+            .from('daily_activities')
+            .select('*, tour_itineraries(date, day_number)')
+            .in('id', params.dailyActivityIds);
+
+        if (actErr) throw actErr;
+        if (!activities || activities.length === 0) {
+            throw new Error('Could not find the selected hotel stay rows in the database.');
+        }
+
+        // Sort by day_number / date
+        const sortedActivities = [...activities].sort((a: any, b: any) => {
+            const dA = Number(a.tour_itineraries?.day_number || a.day_number || 0);
+            const dB = Number(b.tour_itineraries?.day_number || b.day_number || 0);
+            return dA - dB;
+        });
+
+        let calculatedSubtotal = 0;
+        const newPoItems: any[] = [];
+        let firstFxRate: number | null = null;
+
+        for (const act of sortedActivities) {
+            const itin = (act as any).tour_itineraries;
+            const checkInDate = itin?.date || act.service_date || act.created_at
+                ? new Date(itin?.date || act.service_date || act.created_at).toISOString().split('T')[0]
+                : null;
+            const dayNum = itin?.day_number || act.day_number || null;
+
+            let checkOutDate: string | null = null;
+            if (checkInDate) {
+                const checkOut = new Date(checkInDate);
+                checkOut.setDate(checkOut.getDate() + 1);
+                checkOutDate = checkOut.toISOString().split('T')[0];
+            }
+
+            if (
+                act.quantity === null || act.quantity === undefined ||
+                act.contracted_price === null || act.contracted_price === undefined ||
+                act.contracted_total_price === null || act.contracted_total_price === undefined
+            ) {
+                throw new Error(
+                    `Missing negotiated contracted rate/quantity for "${act.title || 'Hotel Stay'}". Please set the contracted price before amending the PO.`
+                );
+            }
+
+            const qty = Number(act.quantity);
+            const unitPrice = Number(act.contracted_price);
+            const lineTotal = Number(act.contracted_total_price);
+            calculatedSubtotal += lineTotal;
+            if (firstFxRate === null && act.contracted_fx_rate != null && Number(act.contracted_fx_rate) > 0) {
+                firstFxRate = Number(act.contracted_fx_rate);
+            }
+
+            const service_details: Record<string, any> = {
+                check_in_date: checkInDate || undefined,
+                check_out_date: checkOutDate || undefined,
+                room_type: act.room_type || 'Accommodation',
+                meal_plan: act.meal_plan || undefined,
+                number_of_nights: 1,
+            };
+
+            // Note: omit generated column `total_price` on purchase_order_items insert
+            newPoItems.push({
+                purchase_order_id: params.poId,
+                daily_activity_id: act.id,
+                description: `${params.vendorName} - ${act.title || 'Accommodation'}`,
+                service_date: checkInDate,
+                quantity: qty,
+                unit_price: unitPrice,
+                fx_rate: act.contracted_fx_rate ?? null,
+                unit_price_lkr: act.contracted_unit_price_lkr ?? null,
+                total_price_lkr: act.contracted_total_price_lkr ?? null,
+                day_number: dayNum,
+                special_notes: act.isCustomPO ? 'Custom PO Service item' : null,
+                service_details,
+            });
+        }
+
+        const discount = Number(params.discount || 0);
+        const tax = Number(params.tax || 0);
+        const prevTotal = Number(existingPo.total_amount || 0);
+        const totalAmount = Math.round((calculatedSubtotal + tax - discount) * 100) / 100;
+        const delta = Math.round((totalAmount - prevTotal) * 100) / 100;
+        const todayStr = new Date().toISOString().split('T')[0];
+
+        let mode: 'full_replace' | 'change_order' = 'full_replace';
+        let nextSubtotal = Math.round(calculatedSubtotal * 100) / 100;
+
+        if (!hasPayments) {
+            // 4A. Zero payments -> Full Replace Mode
+            const { error: delItemsErr } = await supabase
+                .from('purchase_order_items')
+                .delete()
+                .eq('purchase_order_id', params.poId);
+            if (delItemsErr) throw delItemsErr;
+
+            const { error: insItemsErr } = await supabase
+                .from('purchase_order_items')
+                .insert(newPoItems);
+            if (insItemsErr) throw insItemsErr;
+        } else {
+            // 4B. Payment(s) already recorded -> Audit-Safe Change Order (Delta) Mode
+            // Original paid purchase_order_items remain untouched; append a single +/- Change Order line
+            mode = 'change_order';
+            if (Math.abs(delta) < 0.01 && !params.amendmentReason?.trim()) {
+                throw new Error(
+                    `No price difference detected between Hotel Selection (${existingPo.currency || 'USD'} ${totalAmount.toFixed(2)}) and PO ${existingPo.po_number} (${existingPo.currency || 'USD'} ${prevTotal.toFixed(2)}). Update the hotel room/rate in Hotel Selection first or enter a Change Order note.`
+                );
+            }
+
+            if (Math.abs(delta) >= 0.01) {
+                const reasonText =
+                    params.amendmentReason?.trim() ||
+                    (delta > 0 ? 'Room upgrade / rate increase' : 'Stay reduction / supplier credit');
+                const deltaLkr =
+                    firstFxRate != null ? Math.round(delta * firstFxRate * 100) / 100 : null;
+
+                const { error: insDeltaErr } = await supabase
+                    .from('purchase_order_items')
+                    .insert({
+                        purchase_order_id: params.poId,
+                        daily_activity_id: null,
+                        description: `PO Change Order (${todayStr}): ${reasonText}`,
+                        service_date: todayStr,
+                        quantity: 1,
+                        unit_price: delta,
+                        fx_rate: firstFxRate,
+                        unit_price_lkr: deltaLkr,
+                        total_price_lkr: deltaLkr,
+                        special_notes:
+                            delta > 0
+                                ? 'Post-Payment PO Change Order (Increase)'
+                                : 'Post-Payment PO Change Order (Credit / Reduction)',
+                        service_details: {
+                            change_order: true,
+                            previous_po_total: prevTotal,
+                            new_po_total: totalAmount,
+                            delta_amount: delta,
+                            reason: reasonText,
+                        },
+                    });
+                if (insDeltaErr) throw insDeltaErr;
+            }
+
+            nextSubtotal = Math.round((Number(existingPo.subtotal || 0) + delta) * 100) / 100;
+        }
+
+        // 5. Update purchase_orders totals & audit trail note
+        const sign = delta >= 0 ? '+' : '';
+        const amendAudit =
+            mode === 'change_order'
+                ? `[Change Order on ${todayStr}: ${sign}${existingPo.currency || 'USD'} ${delta.toFixed(2)} | Prev ${prevTotal.toFixed(2)} -> New ${totalAmount.toFixed(2)}${params.amendmentReason?.trim() ? ` | Reason: ${params.amendmentReason.trim()}` : ''}]`
+                : `[Amended on ${todayStr}: Prev ${existingPo.currency || 'USD'} ${prevTotal.toFixed(2)} -> New ${existingPo.currency || 'USD'} ${totalAmount.toFixed(2)}]`;
+        const nextInternalNotes = existingPo.internal_notes
+            ? `${existingPo.internal_notes}\n${amendAudit}`
+            : amendAudit;
+
+        const { error: updPoErr } = await supabase
+            .from('purchase_orders')
+            .update({
+                subtotal: nextSubtotal,
+                discount,
+                tax,
+                total_amount: totalAmount,
+                vendor_notes: params.notes !== undefined ? params.notes : existingPo.vendor_notes,
+                internal_notes: nextInternalNotes,
+                updated_at: new Date().toISOString(),
+            })
+            .eq('id', params.poId);
+        if (updPoErr) throw updPoErr;
+
+        // 6. Sync linked vendor_bookings agreed_price
+        await supabase
+            .from('vendor_bookings')
+            .update({
+                agreed_price: totalAmount,
+                notes: params.notes !== undefined ? params.notes : undefined,
+                updated_at: new Date().toISOString(),
+            })
+            .eq('purchase_order_id', params.poId);
+
+        // 7. Re-check any existing supplier_invoices so Finance Controlling tally stays accurate
+        for (const inv of existingInvoices || []) {
+            const invAmt = Number(inv.amount || 0);
+            const rate = Number(inv.exchange_rate || 1);
+            const invCurrency = inv.currency || 'USD';
+            const poCurrency = existingPo.currency || 'USD';
+            const discrepancy =
+                invCurrency === poCurrency
+                    ? invAmt - totalAmount
+                    : (invCurrency === 'LKR' ? invAmt : invAmt * rate) -
+                      (poCurrency === 'LKR' ? totalAmount : totalAmount * rate);
+            const isTallied = Math.abs(discrepancy) < 0.01;
+            await supabase
+                .from('supplier_invoices')
+                .update({
+                    discrepancy_amount: Math.round(discrepancy * 100) / 100,
+                    is_tallied: isTallied,
+                    status: isTallied ? 'Confirmed' : 'Pending',
+                })
+                .eq('id', inv.id);
+        }
+
+        return {
+            id: existingPo.id,
+            po_number: existingPo.po_number,
+            subtotal: nextSubtotal,
+            total_amount: totalAmount,
+            mode,
+            delta,
+        };
+    }
 }
