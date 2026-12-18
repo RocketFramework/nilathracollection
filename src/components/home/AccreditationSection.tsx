@@ -10,8 +10,8 @@ export default function AccreditationSection() {
   const acc = dict?.home?.accreditation || {};
 
   return (
-    <section 
-      id="accreditation-section" 
+    <section
+      id="accreditation-section"
       className="py-20 px-6 md:px-12 bg-gradient-to-b from-white via-[#FAF9F6] to-white relative overflow-hidden border-t border-brand-charcoal/5"
     >
       {/* Subtle background luxury glow */}

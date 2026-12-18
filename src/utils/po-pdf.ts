@@ -91,6 +91,7 @@ export const generateHotelPoPdf = async (
         mealProvided?: boolean;
         accommodationProvided?: boolean;
         roomNames?: Record<string, string>;
+        confirmationNumber?: string;
         amendment?: {
             isAmendment: boolean;
             previousTotal: number;
@@ -99,6 +100,7 @@ export const generateHotelPoPdf = async (
             category?: string;
             reason?: string;
             waiverReference?: string;
+            confirmationNumber?: string;
         };
     }
 ): Promise<any> => {
@@ -349,9 +351,12 @@ export const generateHotelPoPdf = async (
     // Global Standard PO Amendment / Change Order Justification Box
     if (options.amendment?.isAmendment) {
         const am = options.amendment;
+        const confNo = am.confirmationNumber || options.confirmationNumber || '';
         const deltaSign = am.delta > 0 ? '+' : am.delta < 0 ? '-' : '';
         const financialLine = `Original PO Total: USD ${am.previousTotal.toFixed(2)}   |   Revised PO Total: USD ${am.revisedTotal.toFixed(2)}   |   Net Change: ${deltaSign}USD ${Math.abs(am.delta).toFixed(2)}`;
-        const detailLines: string[] = [financialLine];
+        const detailLines: string[] = [];
+        if (confNo) detailLines.push(`Hotel Confirmation / Booking Ref No: ${confNo}`);
+        detailLines.push(financialLine);
         if (am.category) detailLines.push(`Amendment Category: ${am.category}`);
         if (am.reason) detailLines.push(`Justification / Reason: ${am.reason}`);
         if (am.waiverReference) detailLines.push(`Supplier Confirmation / Cancellation Waiver Ref: ${am.waiverReference}`);

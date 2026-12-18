@@ -1763,6 +1763,18 @@ export async function updateSupplierInvoiceTypeAction(id: string, invoiceType: '
         return { success: false, error: error.message || "Failed to update supplier invoice type." };
     }
 }
+
+export async function updateSupplierInvoiceStatusAction(id: string, status: 'Superseded' | 'Confirmed') {
+    try {
+        await FinanceService.updateSupplierInvoiceStatus(id, status);
+        revalidatePath("/admin-new");
+        revalidatePath("/admin/reports/financial");
+        return { success: true };
+    } catch (error: any) {
+        console.error("Error updating supplier invoice status:", error);
+        return { success: false, error: error.message || "Failed to update supplier invoice status." };
+    }
+}
 export async function getExchangeRateAction() {
     try {
         const rate = await CurrencyService.getSriLankaBankBuyingRate();
@@ -3725,6 +3737,28 @@ export async function createSupplementaryCustomerInvoiceAction(params: {
     } catch (error: any) {
         console.error("Error in createSupplementaryCustomerInvoiceAction:", error);
         return { success: false, error: error.message || "Failed to create supplementary customer invoice." };
+    }
+}
+
+export async function createCustomerAdjustmentInvoiceAction(params: {
+    tourId: string;
+    lines: Array<{
+        description: string;
+        amount: number;
+        poNumber?: string;
+    }>;
+    notes?: string;
+    replaceUnpaidInvoiceId?: string;
+}) {
+    try {
+        const invoice = await CustomerInvoiceService.createAdjustmentSettlementInvoice(params);
+        revalidatePath("/admin-new");
+        revalidatePath("/admin/payment-receive");
+        revalidatePath("/admin/reports/financial");
+        return { success: true, invoice };
+    } catch (error: any) {
+        console.error("Error in createCustomerAdjustmentInvoiceAction:", error);
+        return { success: false, error: error.message || "Failed to create customer adjustment statement." };
     }
 }
 

@@ -780,4 +780,141 @@ export class CustomerInvoiceService {
 
         return invoice;
     }
+
+    /**
+     * Creates an itemized Customer Adjustment / Settlement Statement (INV-YYYY-XXXX-ADJ)
+     * supporting both positive charges (extra nights, upgrades, agreed rate-loss shares) and
+     * negative credits (early checkout credits, courtesy rounding), each optionally linked to a PO number.
+     * Original paid invoices are never modified. Optionally voids/deletes an unpaid superseded supplementary invoice.
+     */
+    static async createAdjustmentSettlementInvoice(params: {
+        tourId: string;
+        lines: Array<{
+            description: string;
+            amount: number;
+            poNumber?: string;
+        }>;
+        notes?: string;
+        replaceUnpaidInvoiceId?: string;
+    }): Promise<any> {
+        const supabaseAdmin = createAdminClient();
+        const cleanedLines = (params.lines || [])
+            .map(l => ({
+                description: String(l.description || '').trim(),
+                amount: Number(l.amount),
+                poNumber: l.poNumber ? String(l.poNumber).trim() : '',
+            }))
+            .filter(l => l.description.length > 0 && Number.isFinite(l.amount) && Math.abs(l.amount) >= 0.005);
+
+        if (cleanedLines.length === 0) {
+            throw new Error('At least one adjustment line item with a description and non-zero amount is required.');
+        }
+
+        const netAmount = Number(cleanedLines.reduce((sum, l) => sum + l.amount, 0).toFixed(2));
+        const isZeroSettled = Math.abs(netAmount) < 0.01;
+
+        const { data: tour, error: tourErr } = await supabaseAdmin
+            .from('tours')
+            .select('id, tourist_id, planner_data')
+            .eq('id', params.tourId)
+            .single();
+
+        if (tourErr || !tour) {
+            throw new Error('Tour not found for adjustment statement.');
+        }
+
+        if (params.replaceUnpaidInvoiceId) {
+            const { data: oldInv } = await supabaseAdmin
+                .from('customer_invoices')
+                .select('id, status, invoice_number')
+                .eq('id', params.replaceUnpaidInvoiceId)
+                .eq('tour_id', params.tourId)
+                .maybeSingle();
+
+            if (oldInv) {
+                if (oldInv.status === 'Paid') {
+                    throw new Error(`Cannot replace paid invoice ${oldInv.invoice_number}. Paid invoices must remain immutable.`);
+                }
+                await supabaseAdmin.from('customer_invoice_items').delete().eq('invoice_id', oldInv.id);
+                await supabaseAdmin.from('customer_invoices').delete().eq('id', oldInv.id);
+            }
+        }
+
+        const { data: latestInv } = await supabaseAdmin
+            .from('customer_invoices')
+            .select('billing_details, currency')
+            .eq('tour_id', params.tourId)
+            .order('created_at', { ascending: false })
+            .limit(1)
+            .maybeSingle();
+
+        const currentYear = new Date().getFullYear();
+        const prefix = `INV-${currentYear}-`;
+        const { count } = await supabaseAdmin
+            .from('customer_invoices')
+            .select('*', { count: 'exact', head: true })
+            .ilike('invoice_number', `${prefix}%`);
+
+        const seq = (count || 0) + 1;
+        const invoiceNumber = `${prefix}${String(seq).padStart(4, '0')}-ADJ`;
+
+        const headerLabel = isZeroSettled
+            ? 'Final Settlement & Adjustment Statement (Zero Balance Due)'
+            : netAmount < 0
+                ? 'Customer Credit / Refund Adjustment Statement'
+                : 'Supplementary Adjustment & Settlement Invoice';
+
+        const agencyNote = [
+            headerLabel,
+            params.notes?.trim() || null,
+        ]
+            .filter(Boolean)
+            .join(' — ');
+
+        const { data: invoice, error: invErr } = await supabaseAdmin
+            .from('customer_invoices')
+            .insert({
+                tour_id: params.tourId,
+                tourist_id: tour.tourist_id,
+                amount: isZeroSettled ? 0 : netAmount,
+                currency: latestInv?.currency || tour.planner_data?.profile?.currency || 'USD',
+                status: isZeroSettled ? 'Paid' : 'Pending',
+                due_date: new Date().toISOString().split('T')[0],
+                invoice_number: invoiceNumber,
+                billing_details: latestInv?.billing_details || null,
+                agency_note: agencyNote,
+                discount_amount: 0,
+                tax_amount: 0,
+                service_fee_percentage: 0,
+            })
+            .select('*')
+            .single();
+
+        if (invErr || !invoice) {
+            throw new Error(invErr?.message || 'Failed to create customer adjustment statement.');
+        }
+
+        const itemRows = cleanedLines.map(l => ({
+            invoice_id: invoice.id,
+            description: l.description,
+            amount: l.amount,
+        }));
+
+        const { error: itemsErr } = await supabaseAdmin
+            .from('customer_invoice_items')
+            .insert(itemRows);
+
+        if (itemsErr) {
+            throw new Error(itemsErr.message);
+        }
+
+        return {
+            id: invoice.id,
+            invoiceNumber: invoice.invoice_number,
+            amount: isZeroSettled ? 0 : netAmount,
+            currency: invoice.currency,
+            status: invoice.status,
+            lineCount: itemRows.length,
+        };
+    }
 }

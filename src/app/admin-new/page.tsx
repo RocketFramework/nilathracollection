@@ -160,6 +160,7 @@ import {
   deleteSupplierPaymentAction,
   deleteSupplierInvoiceAction,
   updateSupplierInvoiceTypeAction,
+  updateSupplierInvoiceStatusAction,
   getExchangeRateAction,
   lockTourUsdBuyingRateAction,
   getSeamlessConciergeCostItemsAction,
@@ -207,7 +208,8 @@ import {
   deleteTourExpenseAction,
   getUserRoleAction,
   splitHotelStayRoomsAction,
-  createSupplementaryCustomerInvoiceAction
+  createSupplementaryCustomerInvoiceAction,
+  createCustomerAdjustmentInvoiceAction
 } from '@/actions/admin.actions';
 import { SaveTourConciergeItemDTO } from '@/dtos/tour-concierge.dto';
 import { MasterDataService, SeamlessConciergeCostItem } from '@/services/master-data.service';
@@ -240,6 +242,7 @@ import HotelCourtesyHoldModal from './components/HotelCourtesyHoldModal';
 import HotelRoomUpgradeModal from './components/HotelRoomUpgradeModal';
 import { HotelGuestExtractModal, HotelStayPreset } from './components/HotelGuestExtractModal';
 import PoVariationModal from './components/PoVariationModal';
+import CustomerAdjustmentModal from './components/CustomerAdjustmentModal';
 import TouristActivityAndRoutePreferences from './components/TouristActivityAndRoutePreferences';
 import ProposedHotelsStep from './components/ProposedHotelsStep';
 import { getTourPlanningScheduleAction, listAllHotelsForProposalAction, saveTourActivitySelectionsAction } from '../../actions/tour-planning.actions';
@@ -806,6 +809,7 @@ function PlannerWizardWorkspace() {
   const [poAmendmentReason, setPoAmendmentReason] = useState<string>('');
   const [poAmendmentCategory, setPoAmendmentCategory] = useState<string>('Early Checkout / Itinerary Date Change');
   const [poAmendmentWaiverRef, setPoAmendmentWaiverRef] = useState<string>('');
+  const [poAmendmentConfirmationNumber, setPoAmendmentConfirmationNumber] = useState<string>('');
   const [variationTargetPo, setVariationTargetPo] = useState<any | null>(null);
   const [cancelHotelPoContext, setCancelHotelPoContext] = useState<{ hotel: any; stays: any[]; blockId: string; candidatePos: any[]; initialPoId?: string } | null>(null);
   const [courtesyHoldContext, setCourtesyHoldContext] = useState<{ hotel: any; stays: any[]; blockId: string } | null>(null);
@@ -833,7 +837,8 @@ function PlannerWizardWorkspace() {
   const [poVendorType, setPoVendorType] = useState<'hotel' | 'vendor' | 'transport_provider' | 'tour_guide' | 'driver' | 'restaurant'>('hotel');
   // Extra / Supplementary Charge toggle inside standard PO Modal
   const [poIsExtraCharge, setPoIsExtraCharge] = useState<boolean>(false);
-  const [poExtraChargeMode, setPoExtraChargeMode] = useState<'charge_customer' | 'absorb'>('charge_customer');
+  const [poExtraChargeMode, setPoExtraChargeMode] = useState<'charge_customer' | 'credit_customer' | 'absorb'>('charge_customer');
+  const [showCustomerAdjustmentModal, setShowCustomerAdjustmentModal] = useState<boolean>(false);
   const [poExtraCustomerAmount, setPoExtraCustomerAmount] = useState<string>('');
   const [poExtraDescription, setPoExtraDescription] = useState<string>('');
 
@@ -869,6 +874,7 @@ function PlannerWizardWorkspace() {
 
   // PO Outcome panel state (shown when RFP email is Declined / Selected / Confirmed)
   const [poOutcomePaymentTerms, setPoOutcomePaymentTerms] = useState('');
+  const [poOutcomeConfirmationNumber, setPoOutcomeConfirmationNumber] = useState('');
   const [poOutcomeStatus, setPoOutcomeStatus] = useState<POStatus>('Accepted');
   const [poOutcomeInternalNotes, setPoOutcomeInternalNotes] = useState('');
   const [poOutcomeVendorNotes, setPoOutcomeVendorNotes] = useState('');
@@ -5904,7 +5910,11 @@ function PlannerWizardWorkspace() {
     setRfqDriverAcc(hasDriverAcc);
     setRfqParking(hasParking);
     setRfqGuideRoomDiscount(guideRoomDiscVal && guideRoomDiscVal !== 'None' ? guideRoomDiscVal : null);
-    setRfqEmailTo(hotel?.email || hotel?.reservation_email || hotel?.contact_email || '');
+    const rawRfqEmail = (hotel?.email || hotel?.reservation_email || hotel?.contact_email || '').trim();
+    const defaultRfqTo = rawRfqEmail
+      ? (rawRfqEmail.toLowerCase().includes('concierge@nilathra.com') ? rawRfqEmail : `${rawRfqEmail}, concierge@nilathra.com`)
+      : 'concierge@nilathra.com';
+    setRfqEmailTo(defaultRfqTo);
     setRfqEmailSubject('');
     setRfqEmailBody('');
     setRfqEmailBodyOriginal('');
@@ -7091,6 +7101,68 @@ function PlannerWizardWorkspace() {
     }
   };
 
+  /**
+   * Single source of truth for Amend PO reconciliation:
+   * - originalPoTotal: live PO total from Finance Controlling (purchaseOrders[].total_amount)
+   * - revisedPoTotal: live contracted cost from Hotel Selection (contracted_total_price / contracted_price * qty, never charged_unit_price) - discount + tax
+   * - netChange: revisedPoTotal - originalPoTotal
+   */
+  const computeHotelPoAmendmentFigures = (
+    po: any,
+    stays: any[],
+    discountVal: number,
+    taxVal: number
+  ) => {
+    const liveFinancePo = (po && purchaseOrders.find((p: any) => p.id === po.id)) || po;
+
+    const freshStays = (stays || []).map((st: any) => {
+      const liveAct = dbActivities.find((a: any) => a.id === st.id);
+      return liveAct ? { ...st, ...liveAct } : st;
+    });
+
+    // Determine effective USD/LKR FX rate for converting LKR supplier invoices to USD
+    const stayFx = freshStays.find((st: any) => Number(st.contracted_fx_rate) > 1)?.contracted_fx_rate;
+    const poItemsArr: any[] = liveFinancePo?.items || [];
+    const poItemsLkrSum = poItemsArr.reduce((sum: number, it: any) => sum + Number(it.total_price_lkr || 0), 0);
+    const poItemsUsdSum = poItemsArr.reduce((sum: number, it: any) => sum + Number(it.total_price || 0), 0);
+    const impliedPoFx = poItemsLkrSum > 0 && poItemsUsdSum > 0 ? poItemsLkrSum / poItemsUsdSum : 0;
+    const fxRate = Number(stayFx) > 1 ? Number(stayFx) : (impliedPoFx > 1 ? impliedPoFx : (Number(plRate) > 1 ? Number(plRate) : 1));
+
+    // Take the Finance Controlling invoiced value as the Original PO baseline when supplier invoice(s) exist;
+    // otherwise use the PO's saved total_amount in Finance Controlling.
+    const poInvoices: any[] = (liveFinancePo?.invoices || []).filter((inv: any) => inv.status !== 'Superseded');
+    const hasInvoicedVal = poInvoices.length > 0 && poInvoices.some((inv: any) => Number(inv.amount || 0) > 0);
+    const invoicedUsdTotal = hasInvoicedVal
+      ? Number(poInvoices.reduce((sum: number, inv: any) => {
+          const amt = Number(inv.amount || 0);
+          if (amt <= 0) return sum;
+          const curr = (inv.currency || 'USD').toUpperCase();
+          if (curr === 'LKR') {
+            return sum + (fxRate > 1 ? amt / fxRate : amt);
+          }
+          return sum + amt;
+        }, 0).toFixed(2))
+      : 0;
+
+    const originalPoTotal = hasInvoicedVal
+      ? invoicedUsdTotal
+      : (liveFinancePo ? Number(liveFinancePo.total_amount || 0) : 0);
+
+    const hotelSelectionSubtotal = freshStays.reduce((sum: number, act: any) => {
+      if (act.contracted_total_price !== undefined && act.contracted_total_price !== null) {
+        return sum + Number(act.contracted_total_price || 0);
+      }
+      if (act.contracted_price !== undefined && act.contracted_price !== null) {
+        return sum + (Number(act.contracted_price || 0) * Number(act.quantity || 1));
+      }
+      return sum;
+    }, 0);
+
+    const revisedPoTotal = Math.max(0, Number((hotelSelectionSubtotal - (Number(discountVal) || 0) + (Number(taxVal) || 0)).toFixed(2)));
+    const netChange = Number((revisedPoTotal - originalPoTotal).toFixed(2));
+    return { originalPoTotal, hotelSelectionSubtotal, revisedPoTotal, netChange, freshStays };
+  };
+
   const handleOpenPoModal = async (
     hotel: any,
     stays: any[],
@@ -7103,6 +7175,7 @@ function PlannerWizardWorkspace() {
     setPoAmendmentReason('');
     setPoAmendmentCategory('Early Checkout / Itinerary Date Change');
     setPoAmendmentWaiverRef('');
+    setPoAmendmentConfirmationNumber(amendTargetPo?.confirmation_number || '');
     setPoBlockId(blockId || null);
     setSelectedPoHotel(hotel);
     setSelectedPoStays(stays);
@@ -7112,7 +7185,11 @@ function PlannerWizardWorkspace() {
       setPoTax(Number(amendTargetPo.tax || 0));
       setPoVendorNotes(amendTargetPo.vendor_notes || '');
     }
-    setPoEmailTo(hotel?.reservation_email || hotel?.email || '');
+    const rawPoEmail = (hotel?.reservation_email || hotel?.email || '').trim();
+    const defaultPoTo = rawPoEmail
+      ? (rawPoEmail.toLowerCase().includes('concierge@nilathra.com') ? rawPoEmail : `${rawPoEmail}, concierge@nilathra.com`)
+      : 'concierge@nilathra.com';
+    setPoEmailTo(defaultPoTo);
     setPoRequireSignature(false);
     setPoSignatureImage('/images/bogus_signature.webp');
     setUploadedSignatureName('');
@@ -7236,11 +7313,15 @@ function PlannerWizardWorkspace() {
         reqStr += ` (${act.description})`;
       }
 
-      const unitCost = Number(act.contracted_price ?? act.charged_unit_price ?? 0);
-      const totalCost = Number(act.contracted_total_price ?? (totalQty * unitCost));
+      const unitCost = Number(act.contracted_price ?? 0);
+      const totalCost = act.contracted_total_price !== undefined && act.contracted_total_price !== null
+        ? Number(act.contracted_total_price)
+        : (totalQty * unitCost);
       calculatedSubtotal += totalCost;
 
-      return `• Day ${dayNum}: ${reqStr} (${act.meal_plan || 'BB'}) - Qty: ${totalQty} @ $${unitCost.toFixed(2)} (Total: $${totalCost.toFixed(2)})`;
+      const stayDateVal = act.service_date || act.tour_itineraries?.date || '';
+      const stayDateLabel = stayDateVal ? formatDate(stayDateVal) : `Day ${dayNum}`;
+      return `• ${stayDateLabel}: ${reqStr} (${act.meal_plan || 'BB'}) - Qty: ${totalQty} @ $${unitCost.toFixed(2)} (Total: $${totalCost.toFixed(2)})`;
     }).join('<br />');
 
     let customServicesText = '';
@@ -7252,7 +7333,7 @@ function PlannerWizardWorkspace() {
         const title = act.title || act.name || 'Additional Service';
         const desc = act.description ? ` (${act.description})` : '';
         const qty = act.quantity || 1;
-        const unitPrice = Number(act.contracted_price ?? act.charged_unit_price ?? 0);
+        const unitPrice = Number(act.contracted_price ?? 0);
         const totalCost = Number(act.contracted_total_price ?? (qty * unitPrice));
         calculatedSubtotal += totalCost;
 
@@ -7950,19 +8031,33 @@ ${chauffeurHtml}
 
 
     } else {
-      const prevPoTotal = amendTargetPo ? Number(amendTargetPo.total_amount || 0) : 0;
-      const revisedPoTotal = Math.max(0, calculatedSubtotal - Number(amendTargetPo?.discount || 0) + Number(amendTargetPo?.tax || 0));
-      const amendDelta = Number((revisedPoTotal - prevPoTotal).toFixed(2));
+      const amendFigs = amendTargetPo
+        ? computeHotelPoAmendmentFigures(amendTargetPo, sortedStays, Number(amendTargetPo?.discount || 0), Number(amendTargetPo?.tax || 0))
+        : null;
+      const prevPoTotal = amendFigs ? amendFigs.originalPoTotal : 0;
+      const revisedPoTotal = amendFigs ? amendFigs.revisedPoTotal : calculatedSubtotal;
+      const amendDelta = amendFigs ? amendFigs.netChange : 0;
       const deltaSign = amendDelta > 0 ? '+' : amendDelta < 0 ? '-' : '';
+      const poAdults = Number(touristData?.preferences?.adults ?? sortedStays[0]?.adults ?? 2);
+      const poChildren = Number(touristData?.preferences?.children ?? sortedStays[0]?.children ?? 0);
+      const poInfants = Number(touristData?.preferences?.infants ?? sortedStays[0]?.infants ?? 0);
+      const poTotalPax = poAdults + poChildren + poInfants;
+      const poPaxBreakdown = [
+        `${poAdults} ${poAdults === 1 ? 'Adult' : 'Adults'}`,
+        poChildren > 0 ? `${poChildren} ${poChildren === 1 ? 'Child' : 'Children'}` : '',
+        poInfants > 0 ? `${poInfants} ${poInfants === 1 ? 'Infant' : 'Infants'}` : ''
+      ].filter(Boolean).join(', ');
+      const poPaxLine = `PAX Count: ${poTotalPax} ${poTotalPax === 1 ? 'Guest' : 'Guests'} (${poPaxBreakdown})`;
       const amendmentHtmlBlock = amendTargetPo ? `
 <div data-po-amendment="true" style="background-color:#FFFBEB; padding: 14px 16px; border-radius: 8px; margin: 14px 0; border: 1px solid #F59E0B;">
   <strong style="color:#92400E; font-size:12px; text-transform:uppercase; letter-spacing:0.04em; display:block; margin-bottom:6px;">Purchase Order Amendment / Change Order Notice</strong>
   <div style="font-size:12px; color:#333; line-height:1.6;">
+    ${amendTargetPo?.confirmation_number ? `<strong>Hotel Confirmation No:</strong> ${amendTargetPo.confirmation_number}<br />` : ''}
     <strong>Original PO Total:</strong> USD ${prevPoTotal.toFixed(2)} &nbsp;|&nbsp;
     <strong>Revised PO Total:</strong> USD ${revisedPoTotal.toFixed(2)} &nbsp;|&nbsp;
     <strong>Net Change:</strong> <span style="color:${amendDelta < 0 ? '#B91C1C' : '#166534'}; font-weight:bold;">${deltaSign}USD ${Math.abs(amendDelta).toFixed(2)}</span><br />
     <strong>Amendment Category:</strong> Early Checkout / Itinerary Date Change<br />
-    <strong>Formal Justification:</strong> <em>[Enter amendment reason on the left panel and click "Sync Justification into Email"]</em><br />
+    <strong>Formal Justification:</strong> <em>[Type amendment justification on the left — updates here automatically]</em><br />
     ${amendDelta < -0.005
       ? `<span style="display:block; margin-top:6px; font-size:11px; color:#78350F;"><strong>Cancellation Policy &amp; Settlement Notice:</strong> This Amended Purchase Order reflects the mutually agreed booking modification / waiver and supersedes the previous total. Kindly issue a revised Final Invoice or Credit Note reflecting the amended net total of <strong>USD ${revisedPoTotal.toFixed(2)}</strong> and confirm receipt in writing.</span>`
       : `<span style="display:block; margin-top:6px; font-size:11px; color:#78350F;">This Amended Purchase Order supersedes the previous booking schedule. Kindly confirm acceptance of the revised terms and updated total of <strong>USD ${revisedPoTotal.toFixed(2)}</strong>.</span>`
@@ -7982,6 +8077,7 @@ ${amendTargetPo
           touristData?.profile?.passport_number ? `Passport Number: ${touristData.profile.passport_number}<br />` : '',
           touristData?.profile?.email ? `Guest Email: ${touristData.profile.email}<br />` : ''
         ].join('')}
+  ${poPaxLine}<br />
   Check-in: ${checkInDateFormatted}<br />
   Check-out: ${checkOutDateFormatted}<br />
   Nights: ${nightsCount}<br /><br />
@@ -8055,7 +8151,7 @@ ${amendTargetPo
       }
 
       const poNumMatch = poEmailSubject.match(/PO-[A-Z]+-\d+(?:-\d+)?/);
-      let poNum = poNumMatch ? poNumMatch[0] : '';
+      let poNum = amendingPo?.po_number || (poNumMatch ? poNumMatch[0] : '');
       if (!poNum) {
         const poNumRes = await getNextPoNumberAction(poVendorType);
         if (!poNumRes.success || !poNumRes.poNumber) throw new Error((poNumRes as any).error || "Failed to reserve a PO number");
@@ -8124,7 +8220,20 @@ ${amendTargetPo
             tax: poTax,
             mealProvided: poMealProvided,
             accommodationProvided: poAccommodationProvided,
-            roomNames: buildPoRoomNames(stays, hotel)
+            roomNames: buildPoRoomNames(stays, hotel),
+            amendment: amendingPo ? (() => {
+              const figs = computeHotelPoAmendmentFigures(amendingPo, stays, poDiscount, poTax);
+              return {
+                isAmendment: true,
+                previousTotal: figs.originalPoTotal,
+                revisedTotal: figs.revisedPoTotal,
+                delta: figs.netChange,
+                category: poAmendmentCategory,
+                reason: poAmendmentReason.trim() || undefined,
+                waiverReference: poAmendmentWaiverRef.trim() || undefined,
+                confirmationNumber: (poAmendmentConfirmationNumber.trim() || amendingPo?.confirmation_number || '').trim() || undefined,
+              };
+            })() : undefined
           }
         );
       }
@@ -8144,7 +8253,7 @@ ${amendTargetPo
       return;
     }
     const parsedExtraChargeUsd = Number(poExtraCustomerAmount);
-    if (poIsExtraCharge && poExtraChargeMode === 'charge_customer' && (!Number.isFinite(parsedExtraChargeUsd) || parsedExtraChargeUsd <= 0)) {
+    if (poIsExtraCharge && (poExtraChargeMode === 'charge_customer' || poExtraChargeMode === 'credit_customer') && (!Number.isFinite(parsedExtraChargeUsd) || parsedExtraChargeUsd <= 0)) {
       alert("Please enter a valid positive USD amount to bill the customer on the supplementary invoice.");
       return;
     }
@@ -8190,13 +8299,17 @@ ${amendTargetPo
               totalQty = activeRooms.reduce((acc, r) => acc + r.count, 0);
             }
           }
-          const unitCost = Number(act.contracted_price ?? act.charged_unit_price ?? 0);
-          calculatedSubtotal += (totalQty * unitCost);
+          if (act.contracted_total_price !== undefined && act.contracted_total_price !== null) {
+            calculatedSubtotal += Number(act.contracted_total_price || 0);
+          } else {
+            const unitCost = Number(act.contracted_price ?? 0);
+            calculatedSubtotal += (totalQty * unitCost);
+          }
         });
       }
 
       const poNumMatch = poEmailSubject.match(/PO-[A-Z]+-\d+(?:-\d+)?/);
-      let poNum = poNumMatch ? poNumMatch[0] : '';
+      let poNum = amendingPo?.po_number || (poNumMatch ? poNumMatch[0] : '');
       if (!poNum) {
         const poNumRes = await getNextPoNumberAction(poVendorType);
         if (!poNumRes.success || !poNumRes.poNumber) throw new Error((poNumRes as any).error || "Failed to reserve a PO number");
@@ -8213,14 +8326,19 @@ ${amendTargetPo
       }
       if (poIsExtraCharge) {
         const extraTag = poExtraChargeMode === 'charge_customer'
-          ? `[Extra Charge — Billed to Customer via Supplementary Invoice: $${parsedExtraChargeUsd.toFixed(2)} USD]`
-          : `[Extra Charge — Absorbed by Nilathra (No Customer Charge)]`;
+          ? `[Customer Billing Impact — Billed to Customer via Supplementary Invoice: +$${parsedExtraChargeUsd.toFixed(2)} USD]`
+          : poExtraChargeMode === 'credit_customer'
+            ? `[Customer Billing Impact — Credited to Customer via Adjustment Statement: -$${parsedExtraChargeUsd.toFixed(2)} USD]`
+            : `[Customer Billing Impact — Absorbed by Nilathra (No Customer Charge)]`;
         finalNotes = finalNotes ? `${finalNotes}\n${extraTag}` : extraTag;
       }
 
-      const amendPrevTotal = amendingPo ? Number(amendingPo.total_amount || 0) : 0;
-      const amendRevisedTotal = Math.max(0, calculatedSubtotal - poDiscount + poTax);
-      const amendDelta = Number((amendRevisedTotal - amendPrevTotal).toFixed(2));
+      const sendAmendFigs = amendingPo
+        ? computeHotelPoAmendmentFigures(amendingPo, selectedPoStays, poDiscount, poTax)
+        : null;
+      const amendPrevTotal = sendAmendFigs ? sendAmendFigs.originalPoTotal : 0;
+      const amendRevisedTotal = sendAmendFigs ? sendAmendFigs.revisedPoTotal : Math.max(0, calculatedSubtotal - poDiscount + poTax);
+      const amendDelta = sendAmendFigs ? sendAmendFigs.netChange : 0;
       const amendHasPayments = Boolean(
         amendingPo && (
           (amendingPo.advance_payments || []).length > 0 ||
@@ -8265,6 +8383,10 @@ ${amendTargetPo
         }
         poId = amendRes.purchaseOrder.id;
         poNum = amendRes.purchaseOrder.po_number;
+        const trimmedConf = poAmendmentConfirmationNumber.trim();
+        if (trimmedConf && trimmedConf !== (amendingPo.confirmation_number || '').trim()) {
+          await updatePurchaseOrderAction(poId, { confirmation_number: trimmedConf });
+        }
       } else {
         const resDb = await createVendorBookingAction({
           tour_id: tourId,
@@ -8307,6 +8429,18 @@ ${amendTargetPo
           throw new Error(supRes.error || 'PO was created, but failed to create the supplementary customer invoice.');
         }
         supplementaryInvoiceNum = supRes.invoice?.invoiceNumber || 'Supplementary Invoice';
+        reloadCustomerInvoices();
+      } else if (poIsExtraCharge && poExtraChargeMode === 'credit_customer') {
+        const desc = poExtraDescription.trim() || `Customer Credit / Early Checkout Adjustment — ${selectedPoHotel?.name || poNum}`;
+        const adjRes = await createCustomerAdjustmentInvoiceAction({
+          tourId,
+          lines: [{ description: desc, amount: -Math.abs(parsedExtraChargeUsd), poNumber: poNum }],
+          notes: finalNotes || undefined,
+        });
+        if (!adjRes.success) {
+          throw new Error(adjRes.error || 'PO was saved, but failed to create the customer credit adjustment statement.');
+        }
+        supplementaryInvoiceNum = adjRes.invoice?.invoiceNumber || 'Credit Adjustment Statement';
         reloadCustomerInvoices();
       }
 
@@ -8425,6 +8559,7 @@ ${amendTargetPo
                 category: poAmendmentCategory,
                 reason: poAmendmentReason.trim() || undefined,
                 waiverReference: poAmendmentWaiverRef.trim() || undefined,
+                confirmationNumber: (poAmendmentConfirmationNumber.trim() || amendingPo?.confirmation_number || '').trim() || undefined,
               } : undefined
             }
           );
@@ -8608,6 +8743,19 @@ ${amendTargetPo
   };
 
   const handleSaveInlineRfq = async (emailLog: any) => {
+    const isSelectingPo = emailLog?.logType === 'RFP' && Boolean(emailLog?.purchase_order_id) && (
+      editRfqSelected ||
+      editRfqStatus === VENDOR_EMAIL_STATUSES.SELECTED ||
+      editRfqStatus === VENDOR_EMAIL_STATUSES.CONFIRMED
+    );
+    if (isSelectingPo) {
+      const linkedPo = purchaseOrders.find((p: any) => p.id === emailLog.purchase_order_id);
+      const effectiveConf = (poOutcomeConfirmationNumber || linkedPo?.confirmation_number || '').trim();
+      if (!effectiveConf) {
+        alert('Booking Confirmation / Reference Number is mandatory when selecting a PO. Please enter it in the "Update Purchase Order Record" panel below and click "Save PO Outcome".');
+        return;
+      }
+    }
     setIsSavingEditRfq(true);
     try {
       // For restaurant (meal) RFQ emails, pack the structured response fields into the notes
@@ -8655,6 +8803,7 @@ ${amendTargetPo
         });
         // Reset local outcome state
         setPoOutcomePaymentTerms('');
+        setPoOutcomeConfirmationNumber('');
         setPoOutcomeInternalNotes('');
         setPoOutcomeVendorNotes('');
         setPoOutcomeInformedByName('');
@@ -8698,11 +8847,21 @@ ${amendTargetPo
   const handleSavePoOutcome = async (emailLog: any) => {
     const poId = emailLog?.purchase_order_id;
     if (!poId) return;
+    const isAcceptingOrSelecting =
+      poOutcomeStatus === 'Accepted' ||
+      editRfqSelected ||
+      editRfqStatus === VENDOR_EMAIL_STATUSES.SELECTED ||
+      editRfqStatus === VENDOR_EMAIL_STATUSES.CONFIRMED;
+    if (isAcceptingOrSelecting && !poOutcomeConfirmationNumber.trim()) {
+      alert('Booking Confirmation / Reference Number is mandatory when selecting or accepting a PO.');
+      return;
+    }
     setIsSavingPoOutcome(true);
     try {
       // 1. Update purchase_orders with outcome fields
       const poUpdates: any = {
         status: poOutcomeStatus,
+        confirmation_number: poOutcomeConfirmationNumber.trim() || null,
         payment_terms: poOutcomePaymentTerms || null,
         internal_notes: poOutcomeInternalNotes || null,
         vendor_notes: poOutcomeVendorNotes || null,
@@ -9497,6 +9656,28 @@ ${amendTargetPo
       }
     } catch (err: any) {
       alert("Error: " + err.message);
+    }
+  };
+
+  const handleToggleSupplierInvoiceSuperseded = async (inv: any) => {
+    const isCurrentlySuperseded = inv.status === 'Superseded';
+    const nextStatus = isCurrentlySuperseded ? 'Confirmed' : 'Superseded';
+    const msg = isCurrentlySuperseded
+      ? `Restore invoice #${inv.invoice_number} so it counts toward Total Invoiced again?`
+      : `Mark invoice #${inv.invoice_number} as Superseded?\n\nIts PDF and any recorded payments remain preserved for your audit trail, while its amount is excluded from Total Invoiced so it won't double-count against the amended/final invoice.`;
+    if (!window.confirm(msg)) return;
+    setConvertingInvoiceId(inv.id);
+    try {
+      const res = await updateSupplierInvoiceStatusAction(inv.id, nextStatus);
+      if (res.success) {
+        loadProcurementData(tourId);
+      } else {
+        alert("Failed to update invoice status: " + res.error);
+      }
+    } catch (err: any) {
+      alert("Error updating invoice status: " + err.message);
+    } finally {
+      setConvertingInvoiceId(null);
     }
   };
 
@@ -13957,6 +14138,7 @@ ${amendTargetPo
                                                         if (linkedPo) {
                                                           setPoOutcomeStatus(linkedPo.status as POStatus);
                                                           setPoOutcomePaymentTerms(linkedPo.payment_terms || '');
+                                                          setPoOutcomeConfirmationNumber(linkedPo.confirmation_number || '');
                                                           setPoOutcomeInternalNotes(linkedPo.internal_notes || '');
                                                           setPoOutcomeVendorNotes(linkedPo.vendor_notes || '');
                                                           setPoOutcomeInformedByName(linkedPo.informed_by_name || '');
@@ -14110,6 +14292,19 @@ ${amendTargetPo
                                                         <div>
                                                           <label className="text-[9px] font-bold text-neutral-400 uppercase tracking-wider block mb-1">Payment Terms</label>
                                                           <input type="text" value={poOutcomePaymentTerms} onChange={e => setPoOutcomePaymentTerms(e.target.value)} className="w-full text-xs border border-neutral-200 rounded-lg px-2.5 py-1.5 bg-white text-neutral-800 focus:outline-none focus:ring-2 focus:ring-amber-500 transition-all font-medium" placeholder="e.g. 30% advance, balance on arrival" />
+                                                        </div>
+                                                        <div className="col-span-1 sm:col-span-2">
+                                                          <label className="text-[9px] font-bold text-amber-800 uppercase tracking-wider block mb-1">
+                                                            Booking Confirmation / Reference No. {(poOutcomeStatus === 'Accepted' || editRfqSelected || editRfqStatus === VENDOR_EMAIL_STATUSES.SELECTED || editRfqStatus === VENDOR_EMAIL_STATUSES.CONFIRMED) && <span className="text-rose-600">*</span>}
+                                                          </label>
+                                                          <input
+                                                            type="text"
+                                                            required={poOutcomeStatus === 'Accepted' || editRfqSelected || editRfqStatus === VENDOR_EMAIL_STATUSES.SELECTED || editRfqStatus === VENDOR_EMAIL_STATUSES.CONFIRMED}
+                                                            value={poOutcomeConfirmationNumber}
+                                                            onChange={e => setPoOutcomeConfirmationNumber(e.target.value)}
+                                                            className="w-full text-xs border border-amber-300 rounded-lg px-2.5 py-1.5 bg-white text-neutral-900 font-mono focus:outline-none focus:ring-2 focus:ring-amber-500 transition-all font-semibold"
+                                                            placeholder="e.g. HTL-CONF-2026-88412 (Required when Selected / Accepted)"
+                                                          />
                                                         </div>
                                                         <div>
                                                           <label className="text-[9px] font-bold text-neutral-400 uppercase tracking-wider block mb-1">Informed By (Name)</label>
@@ -14558,6 +14753,7 @@ ${amendTargetPo
                                                     if (linkedPo) {
                                                       setPoOutcomeStatus(linkedPo.status as POStatus);
                                                       setPoOutcomePaymentTerms(linkedPo.payment_terms || '');
+                                                          setPoOutcomeConfirmationNumber(linkedPo.confirmation_number || '');
                                                       setPoOutcomeInternalNotes(linkedPo.internal_notes || '');
                                                       setPoOutcomeVendorNotes(linkedPo.vendor_notes || '');
                                                       setPoOutcomeInformedByName(linkedPo.informed_by_name || '');
@@ -14662,6 +14858,19 @@ ${amendTargetPo
                                                         <label className="text-[9px] font-bold text-neutral-400 uppercase tracking-wider block mb-1">Payment Terms</label>
                                                         <input type="text" value={poOutcomePaymentTerms} onChange={e => setPoOutcomePaymentTerms(e.target.value)} className="w-full text-xs border border-neutral-200 rounded-lg px-2.5 py-1.5 bg-white text-neutral-800 focus:outline-none focus:ring-2 focus:ring-amber-500 transition-all font-medium" placeholder="e.g. 30% advance, balance on arrival" />
                                                       </div>
+                                                        <div className="col-span-1 sm:col-span-2">
+                                                          <label className="text-[9px] font-bold text-amber-800 uppercase tracking-wider block mb-1">
+                                                            Booking Confirmation / Reference No. {(poOutcomeStatus === 'Accepted' || editRfqSelected || editRfqStatus === VENDOR_EMAIL_STATUSES.SELECTED || editRfqStatus === VENDOR_EMAIL_STATUSES.CONFIRMED) && <span className="text-rose-600">*</span>}
+                                                          </label>
+                                                          <input
+                                                            type="text"
+                                                            required={poOutcomeStatus === 'Accepted' || editRfqSelected || editRfqStatus === VENDOR_EMAIL_STATUSES.SELECTED || editRfqStatus === VENDOR_EMAIL_STATUSES.CONFIRMED}
+                                                            value={poOutcomeConfirmationNumber}
+                                                            onChange={e => setPoOutcomeConfirmationNumber(e.target.value)}
+                                                            className="w-full text-xs border border-amber-300 rounded-lg px-2.5 py-1.5 bg-white text-neutral-900 font-mono focus:outline-none focus:ring-2 focus:ring-amber-500 transition-all font-semibold"
+                                                            placeholder="e.g. HTL-CONF-2026-88412 (Required when Selected / Accepted)"
+                                                          />
+                                                        </div>
                                                       <div>
                                                         <label className="text-[9px] font-bold text-neutral-400 uppercase tracking-wider block mb-1">Informed By (Name)</label>
                                                         <input type="text" value={poOutcomeInformedByName} onChange={e => setPoOutcomeInformedByName(e.target.value)} className="w-full text-xs border border-neutral-200 rounded-lg px-2.5 py-1.5 bg-white text-neutral-800 focus:outline-none focus:ring-2 focus:ring-amber-500 transition-all font-medium" placeholder="Contact person name" />
@@ -15116,6 +15325,7 @@ ${amendTargetPo
                                                     if (linkedPo) {
                                                       setPoOutcomeStatus(linkedPo.status as POStatus);
                                                       setPoOutcomePaymentTerms(linkedPo.payment_terms || '');
+                                                          setPoOutcomeConfirmationNumber(linkedPo.confirmation_number || '');
                                                       setPoOutcomeInternalNotes(linkedPo.internal_notes || '');
                                                       setPoOutcomeVendorNotes(linkedPo.vendor_notes || '');
                                                       setPoOutcomeInformedByName(linkedPo.informed_by_name || '');
@@ -15195,6 +15405,19 @@ ${amendTargetPo
                                                         <label className="text-[9px] font-bold text-neutral-400 uppercase tracking-wider block mb-1">Payment Terms</label>
                                                         <input type="text" value={poOutcomePaymentTerms} onChange={e => setPoOutcomePaymentTerms(e.target.value)} className="w-full text-xs border border-neutral-200 rounded-lg px-2.5 py-1.5 bg-white text-neutral-800 focus:outline-none focus:ring-2 focus:ring-amber-500 transition-all font-medium" placeholder="e.g. 30% advance, balance on arrival" />
                                                       </div>
+                                                        <div className="col-span-1 sm:col-span-2">
+                                                          <label className="text-[9px] font-bold text-amber-800 uppercase tracking-wider block mb-1">
+                                                            Booking Confirmation / Reference No. {(poOutcomeStatus === 'Accepted' || editRfqSelected || editRfqStatus === VENDOR_EMAIL_STATUSES.SELECTED || editRfqStatus === VENDOR_EMAIL_STATUSES.CONFIRMED) && <span className="text-rose-600">*</span>}
+                                                          </label>
+                                                          <input
+                                                            type="text"
+                                                            required={poOutcomeStatus === 'Accepted' || editRfqSelected || editRfqStatus === VENDOR_EMAIL_STATUSES.SELECTED || editRfqStatus === VENDOR_EMAIL_STATUSES.CONFIRMED}
+                                                            value={poOutcomeConfirmationNumber}
+                                                            onChange={e => setPoOutcomeConfirmationNumber(e.target.value)}
+                                                            className="w-full text-xs border border-amber-300 rounded-lg px-2.5 py-1.5 bg-white text-neutral-900 font-mono focus:outline-none focus:ring-2 focus:ring-amber-500 transition-all font-semibold"
+                                                            placeholder="e.g. HTL-CONF-2026-88412 (Required when Selected / Accepted)"
+                                                          />
+                                                        </div>
                                                       <div>
                                                         <label className="text-[9px] font-bold text-neutral-400 uppercase tracking-wider block mb-1">Informed By (Name)</label>
                                                         <input type="text" value={poOutcomeInformedByName} onChange={e => setPoOutcomeInformedByName(e.target.value)} className="w-full text-xs border border-neutral-200 rounded-lg px-2.5 py-1.5 bg-white text-neutral-800 focus:outline-none focus:ring-2 focus:ring-amber-500 transition-all font-medium" placeholder="Contact person name" />
@@ -16251,6 +16474,7 @@ ${amendTargetPo
                                                     if (linkedPo) {
                                                       setPoOutcomeStatus(linkedPo.status as POStatus);
                                                       setPoOutcomePaymentTerms(linkedPo.payment_terms || '');
+                                                          setPoOutcomeConfirmationNumber(linkedPo.confirmation_number || '');
                                                       setPoOutcomeInternalNotes(linkedPo.internal_notes || '');
                                                       setPoOutcomeVendorNotes(linkedPo.vendor_notes || '');
                                                       setPoOutcomeInformedByName(linkedPo.informed_by_name || '');
@@ -16330,6 +16554,19 @@ ${amendTargetPo
                                                         <label className="text-[9px] font-bold text-neutral-400 uppercase tracking-wider block mb-1">Payment Terms</label>
                                                         <input type="text" value={poOutcomePaymentTerms} onChange={e => setPoOutcomePaymentTerms(e.target.value)} className="w-full text-xs border border-neutral-200 rounded-lg px-2.5 py-1.5 bg-white text-neutral-800 focus:outline-none focus:ring-2 focus:ring-amber-500 transition-all font-medium" placeholder="e.g. 30% advance, balance on arrival" />
                                                       </div>
+                                                        <div className="col-span-1 sm:col-span-2">
+                                                          <label className="text-[9px] font-bold text-amber-800 uppercase tracking-wider block mb-1">
+                                                            Booking Confirmation / Reference No. {(poOutcomeStatus === 'Accepted' || editRfqSelected || editRfqStatus === VENDOR_EMAIL_STATUSES.SELECTED || editRfqStatus === VENDOR_EMAIL_STATUSES.CONFIRMED) && <span className="text-rose-600">*</span>}
+                                                          </label>
+                                                          <input
+                                                            type="text"
+                                                            required={poOutcomeStatus === 'Accepted' || editRfqSelected || editRfqStatus === VENDOR_EMAIL_STATUSES.SELECTED || editRfqStatus === VENDOR_EMAIL_STATUSES.CONFIRMED}
+                                                            value={poOutcomeConfirmationNumber}
+                                                            onChange={e => setPoOutcomeConfirmationNumber(e.target.value)}
+                                                            className="w-full text-xs border border-amber-300 rounded-lg px-2.5 py-1.5 bg-white text-neutral-900 font-mono focus:outline-none focus:ring-2 focus:ring-amber-500 transition-all font-semibold"
+                                                            placeholder="e.g. HTL-CONF-2026-88412 (Required when Selected / Accepted)"
+                                                          />
+                                                        </div>
                                                       <div>
                                                         <label className="text-[9px] font-bold text-neutral-400 uppercase tracking-wider block mb-1">Informed By (Name)</label>
                                                         <input type="text" value={poOutcomeInformedByName} onChange={e => setPoOutcomeInformedByName(e.target.value)} className="w-full text-xs border border-neutral-200 rounded-lg px-2.5 py-1.5 bg-white text-neutral-800 focus:outline-none focus:ring-2 focus:ring-amber-500 transition-all font-medium" placeholder="Contact person name" />
@@ -16922,6 +17159,7 @@ ${amendTargetPo
                                                       if (linkedPo) {
                                                         setPoOutcomeStatus(linkedPo.status as POStatus);
                                                         setPoOutcomePaymentTerms(linkedPo.payment_terms || '');
+                                                          setPoOutcomeConfirmationNumber(linkedPo.confirmation_number || '');
                                                         setPoOutcomeInternalNotes(linkedPo.internal_notes || '');
                                                         setPoOutcomeVendorNotes(linkedPo.vendor_notes || '');
                                                         setPoOutcomeInformedByName(linkedPo.informed_by_name || '');
@@ -17074,6 +17312,19 @@ ${amendTargetPo
                                                         <div>
                                                           <label className="text-[9px] font-bold text-neutral-400 uppercase tracking-wider block mb-1">Payment Terms</label>
                                                           <input type="text" value={poOutcomePaymentTerms} onChange={e => setPoOutcomePaymentTerms(e.target.value)} className="w-full text-xs border border-neutral-200 rounded-lg px-2.5 py-1.5 bg-white text-neutral-800 focus:outline-none focus:ring-2 focus:ring-amber-500 transition-all font-medium" placeholder="e.g. 30% advance, balance on arrival" />
+                                                        </div>
+                                                        <div className="col-span-1 sm:col-span-2">
+                                                          <label className="text-[9px] font-bold text-amber-800 uppercase tracking-wider block mb-1">
+                                                            Booking Confirmation / Reference No. {(poOutcomeStatus === 'Accepted' || editRfqSelected || editRfqStatus === VENDOR_EMAIL_STATUSES.SELECTED || editRfqStatus === VENDOR_EMAIL_STATUSES.CONFIRMED) && <span className="text-rose-600">*</span>}
+                                                          </label>
+                                                          <input
+                                                            type="text"
+                                                            required={poOutcomeStatus === 'Accepted' || editRfqSelected || editRfqStatus === VENDOR_EMAIL_STATUSES.SELECTED || editRfqStatus === VENDOR_EMAIL_STATUSES.CONFIRMED}
+                                                            value={poOutcomeConfirmationNumber}
+                                                            onChange={e => setPoOutcomeConfirmationNumber(e.target.value)}
+                                                            className="w-full text-xs border border-amber-300 rounded-lg px-2.5 py-1.5 bg-white text-neutral-900 font-mono focus:outline-none focus:ring-2 focus:ring-amber-500 transition-all font-semibold"
+                                                            placeholder="e.g. HTL-CONF-2026-88412 (Required when Selected / Accepted)"
+                                                          />
                                                         </div>
                                                         <div>
                                                           <label className="text-[9px] font-bold text-neutral-400 uppercase tracking-wider block mb-1">Informed By (Name)</label>
@@ -17702,6 +17953,7 @@ ${amendTargetPo
                                                       if (linkedPo) {
                                                         setPoOutcomeStatus(linkedPo.status as POStatus);
                                                         setPoOutcomePaymentTerms(linkedPo.payment_terms || '');
+                                                          setPoOutcomeConfirmationNumber(linkedPo.confirmation_number || '');
                                                         setPoOutcomeInternalNotes(linkedPo.internal_notes || '');
                                                         setPoOutcomeVendorNotes(linkedPo.vendor_notes || '');
                                                         setPoOutcomeInformedByName(linkedPo.informed_by_name || '');
@@ -17854,6 +18106,19 @@ ${amendTargetPo
                                                         <div>
                                                           <label className="text-[9px] font-bold text-neutral-400 uppercase tracking-wider block mb-1">Payment Terms</label>
                                                           <input type="text" value={poOutcomePaymentTerms} onChange={e => setPoOutcomePaymentTerms(e.target.value)} className="w-full text-xs border border-neutral-200 rounded-lg px-2.5 py-1.5 bg-white text-neutral-800 focus:outline-none focus:ring-2 focus:ring-amber-500 transition-all font-medium" placeholder="e.g. 30% advance, balance on arrival" />
+                                                        </div>
+                                                        <div className="col-span-1 sm:col-span-2">
+                                                          <label className="text-[9px] font-bold text-amber-800 uppercase tracking-wider block mb-1">
+                                                            Booking Confirmation / Reference No. {(poOutcomeStatus === 'Accepted' || editRfqSelected || editRfqStatus === VENDOR_EMAIL_STATUSES.SELECTED || editRfqStatus === VENDOR_EMAIL_STATUSES.CONFIRMED) && <span className="text-rose-600">*</span>}
+                                                          </label>
+                                                          <input
+                                                            type="text"
+                                                            required={poOutcomeStatus === 'Accepted' || editRfqSelected || editRfqStatus === VENDOR_EMAIL_STATUSES.SELECTED || editRfqStatus === VENDOR_EMAIL_STATUSES.CONFIRMED}
+                                                            value={poOutcomeConfirmationNumber}
+                                                            onChange={e => setPoOutcomeConfirmationNumber(e.target.value)}
+                                                            className="w-full text-xs border border-amber-300 rounded-lg px-2.5 py-1.5 bg-white text-neutral-900 font-mono focus:outline-none focus:ring-2 focus:ring-amber-500 transition-all font-semibold"
+                                                            placeholder="e.g. HTL-CONF-2026-88412 (Required when Selected / Accepted)"
+                                                          />
                                                         </div>
                                                         <div>
                                                           <label className="text-[9px] font-bold text-neutral-400 uppercase tracking-wider block mb-1">Informed By (Name)</label>
@@ -18296,7 +18561,8 @@ ${amendTargetPo
                             const poCurrency = po.currency || 'USD';
 
                             // Invoiced total in document currency and LKR
-                            const totalInvoicedVal = invoices.reduce((sum: number, inv: any) => sum + Number(inv.amount), 0);
+                            const activeInvoices = invoices.filter((inv: any) => inv.status !== 'Superseded');
+                            const totalInvoicedVal = activeInvoices.reduce((sum: number, inv: any) => sum + Number(inv.amount), 0);
 
                             // Payments total
                             const totalPaidLkr = allPayments.reduce((sum: number, p: any) => sum + (Number(p.amount) * Number(p.exchange_rate || 1.0)), 0);
@@ -18328,7 +18594,7 @@ ${amendTargetPo
                             const poValLkr = poCurrency === 'LKR' ? totalPoVal : (agreedLkrTotal !== null ? agreedLkrTotal : totalPoVal * activeRate);
                             const balancePayableLkr = poValLkr - totalPaidLkr;
                             // Invoiced total in LKR (each invoice converted with its own saved rate; LKR invoices are 1:1)
-                            const totalInvoicedLkr = invoices.reduce((sum: number, inv: any) => sum + Number(inv.amount) * (inv.currency === 'LKR' ? 1 : Number(inv.exchange_rate || 1.0)), 0);
+                            const totalInvoicedLkr = activeInvoices.reduce((sum: number, inv: any) => sum + Number(inv.amount) * (inv.currency === 'LKR' ? 1 : Number(inv.exchange_rate || 1.0)), 0);
 
                             return (
                               <div key={po.id} className="border-2 border-neutral-300 border-l-8 border-l-emerald-800 rounded-3xl p-6 bg-white space-y-6 shadow-lg hover:shadow-xl transition-all">
@@ -18337,6 +18603,11 @@ ${amendTargetPo
                                   <div>
                                     <div className="flex items-center gap-2">
                                       <span className="text-sm font-bold text-neutral-855 font-mono">{po.po_number}</span>
+                                      {po.confirmation_number && (
+                                        <span className="px-2 py-0.5 rounded-full bg-white/90 border border-emerald-400 text-[10px] font-mono font-bold text-emerald-900" title="Supplier Booking Confirmation Number">
+                                          Conf: {po.confirmation_number}
+                                        </span>
+                                      )}
                                       <span className="text-sm font-semibold text-neutral-600">({po.vendor_name})</span>
                                       <span className="px-2 py-0.5 text-[9px] font-bold rounded-full bg-emerald-800 text-white uppercase tracking-wider">{({ hotel: 'Hotel', transport: 'Transport', driver: 'Driver', vendor: 'Activity', restaurant: 'Restaurant', guide: 'Guide' } as Record<string, string>)[po.vendor_type] || po.vendor_type}</span>
                                       <span className={`px-2 py-0.5 text-[9px] font-bold rounded-full ${po.status === 'Completed' ? 'bg-green-105 text-green-800' :
@@ -19533,17 +19804,20 @@ ${amendTargetPo
                                         }, 0);
 
                                         const remainingInvBalance = Math.max(0, inv.amount - totalAdvApplied - totalPaidInv);
-                                        const calculatedStatus = remainingInvBalance <= 0.01
-                                          ? 'Paid'
-                                          : ((totalPaidInv + totalAdvApplied) > 0.01 ? 'Partial Paid' : (inv.status || 'Confirmed'));
+                                        const isSuperseded = inv.status === 'Superseded';
+                                        const calculatedStatus = isSuperseded
+                                          ? 'Superseded'
+                                          : (remainingInvBalance <= 0.01
+                                            ? 'Paid'
+                                            : ((totalPaidInv + totalAdvApplied) > 0.01 ? 'Partial Paid' : (inv.status || 'Confirmed')));
 
                                         return (
-                                          <div key={inv.id} className="bg-white border border-neutral-200 rounded-2xl p-5 shadow-sm space-y-4">
+                                          <div key={inv.id} className={`rounded-2xl p-5 shadow-sm space-y-4 ${isSuperseded ? 'bg-neutral-50/90 border border-dashed border-neutral-300 opacity-75' : 'bg-white border border-neutral-200'}`}>
                                             {/* Invoice header info */}
                                             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-neutral-100 pb-3">
                                               <div>
                                                 <div className="flex flex-wrap items-center gap-2">
-                                                  <span className="text-xs font-bold text-neutral-805">#{inv.invoice_number}</span>
+                                                  <span className={`text-xs font-bold ${isSuperseded ? 'line-through text-neutral-400' : 'text-neutral-805'}`}>#{inv.invoice_number}</span>
                                                   <span className={`px-2 py-0.5 text-[9px] font-bold rounded-full border ${inv.invoice_type === 'Pro Forma'
                                                       ? 'bg-violet-50 border-violet-200 text-violet-800'
                                                       : inv.invoice_type === 'Signed Voucher'
@@ -19552,7 +19826,7 @@ ${amendTargetPo
                                                     }`}>
                                                     {inv.invoice_type === 'Pro Forma' ? 'Pro Forma' : inv.invoice_type === 'Signed Voucher' ? 'Signed Voucher' : 'Final'}
                                                   </span>
-                                                  {inv.invoice_type === 'Pro Forma' && (
+                                                  {!isSuperseded && inv.invoice_type === 'Pro Forma' && (
                                                     <button
                                                       type="button"
                                                       disabled={convertingInvoiceId === inv.id}
@@ -19564,6 +19838,18 @@ ${amendTargetPo
                                                       {convertingInvoiceId === inv.id ? 'Updating...' : 'Make Final Invoice'}
                                                     </button>
                                                   )}
+                                                  <button
+                                                    type="button"
+                                                    disabled={convertingInvoiceId === inv.id}
+                                                    onClick={() => handleToggleSupplierInvoiceSuperseded(inv)}
+                                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border transition-all text-[9px] font-bold cursor-pointer focus:outline-none disabled:opacity-50 ${isSuperseded
+                                                      ? 'bg-white hover:bg-emerald-50 text-emerald-700 border-emerald-300'
+                                                      : 'bg-neutral-100 hover:bg-amber-50 text-neutral-600 hover:text-amber-800 border-neutral-200'
+                                                    }`}
+                                                    title={isSuperseded ? 'Restore this invoice so it counts toward Total Invoiced' : 'Mark superseded (keeps PDF & payment audit trail, excludes from Total Invoiced)'}
+                                                  >
+                                                    {isSuperseded ? 'Restore Invoice' : 'Mark Superseded'}
+                                                  </button>
                                                   {inv.attachment_url && (
                                                     <button
                                                       type="button"
@@ -19585,11 +19871,12 @@ ${amendTargetPo
                                                       {inv.invoice_type === 'Signed Voucher' ? 'View Signed Voucher' : 'View Invoice'}
                                                     </button>
                                                   )}
-                                                  <span className={`px-2 py-0.5 text-[9px] font-bold rounded-full ${calculatedStatus === 'Paid' ? 'bg-emerald-100 border border-emerald-200 text-emerald-800' :
+                                                  <span className={`px-2 py-0.5 text-[9px] font-bold rounded-full ${calculatedStatus === 'Superseded' ? 'bg-neutral-200 border border-neutral-300 text-neutral-600' :
+                                                    calculatedStatus === 'Paid' ? 'bg-emerald-100 border border-emerald-200 text-emerald-800' :
                                                     calculatedStatus === 'Partial Paid' ? 'bg-amber-100 border border-amber-200 text-amber-800' :
                                                       'bg-blue-100 border border-blue-200 text-blue-800'
                                                     }`}>
-                                                    {calculatedStatus}
+                                                    {calculatedStatus === 'Superseded' ? 'Superseded (Excluded from Totals)' : calculatedStatus}
                                                   </span>
                                                   <button
                                                     type="button"
@@ -19706,11 +19993,11 @@ ${amendTargetPo
                                                   <span className="text-[10px] font-bold text-neutral-400 uppercase tracking-widest">
                                                     {inv.invoice_type === 'Signed Voucher' ? 'Voucher Disbursements' : 'Invoice Disbursements'}
                                                   </span>
-                                                  <span className={`px-2.5 py-0.5 text-[9px] font-extrabold rounded-full ${remainingInvBalance <= 0.01 ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-800 border border-amber-200'}`}>
-                                                    {remainingInvBalance <= 0.01 ? 'Fully Paid ($0.00 Due)' : `Balance Due: ${inv.currency || 'USD'} ${remainingInvBalance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                                                  <span className={`px-2.5 py-0.5 text-[9px] font-extrabold rounded-full ${isSuperseded ? 'bg-neutral-200 text-neutral-600 border border-neutral-300' : remainingInvBalance <= 0.01 ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-800 border border-amber-200'}`}>
+                                                    {isSuperseded ? 'Superseded — New Payments Disabled' : remainingInvBalance <= 0.01 ? 'Fully Paid ($0.00 Due)' : `Balance Due: ${inv.currency || 'USD'} ${remainingInvBalance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                                                   </span>
                                                 </div>
-                                                {remainingInvBalance > 0.01 && payingInvoiceId !== inv.id && (
+                                                {!isSuperseded && remainingInvBalance > 0.01 && payingInvoiceId !== inv.id && (
                                                   <button
                                                     onClick={() => {
                                                       setPayingInvoiceId(inv.id);
@@ -19729,7 +20016,7 @@ ${amendTargetPo
                                                 )}
                                               </div>
 
-                                              {payingInvoiceId === inv.id && (
+                                              {!isSuperseded && payingInvoiceId === inv.id && (
                                                 <div className="p-4 bg-neutral-50 border border-neutral-200 rounded-xl space-y-4 animate-in slide-in-from-top-2 duration-200">
                                                   <h5 className="text-xs font-bold text-neutral-700">
                                                     {inv.invoice_type === 'Signed Voucher' ? 'Record Payment Against Signed Voucher' : 'Record Payment Against Invoice'}
@@ -20397,6 +20684,15 @@ ${amendTargetPo
                         </p>
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setShowCustomerAdjustmentModal(true)}
+                          className="flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-indigo-800 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-xl transition-all shadow-sm cursor-pointer"
+                          title="Create an itemized multi-line Settlement / Credit Adjustment Statement linked to POs (leaves paid invoices untouched)"
+                        >
+                          <Plus className="w-4 h-4" />
+                          Settlement / Adjustment Statement
+                        </button>
                         <button
                           onClick={handleOpenCreateInvoice}
                           className="flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-emerald-800 hover:bg-emerald-900 rounded-xl transition-all shadow-md cursor-pointer"
@@ -25448,33 +25744,29 @@ ${amendTargetPo
                     const hasPaidOnPo =
                       (amendingPo.advance_payments || []).length > 0 ||
                       (amendingPo.invoices || []).some((inv: any) => (inv.payments || []).length > 0);
-                    const liveSubtotal = selectedPoStays.reduce((sum: number, act: any) => {
-                      const q = Number(act.quantity || 1);
-                      const u = Number(act.contracted_price || 0);
-                      const t = Number(act.contracted_total_price || (u * q));
-                      return sum + t;
-                    }, 0);
-                    const prevTot = Number(amendingPo.total_amount || 0);
-                    const revTot = Math.max(0, liveSubtotal - poDiscount + poTax);
-                    const netDelta = Number((revTot - prevTot).toFixed(2));
+                    const { originalPoTotal: prevTot, revisedPoTotal: revTot, netChange: netDelta } =
+                      computeHotelPoAmendmentFigures(amendingPo, selectedPoStays, poDiscount, poTax);
                     const isDownward = netDelta < -0.005;
                     const deltaSign = netDelta > 0 ? '+' : netDelta < 0 ? '-' : '';
 
-                    const syncAmendmentIntoEmail = () => {
+                    const syncAmendmentIntoEmail = (nextCat: string, nextReason: string, nextWaiver: string, nextConf: string) => {
                       const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-                      const waiverHtml = poAmendmentWaiverRef.trim()
-                        ? `<strong>Supplier Confirmation / Waiver Ref:</strong> ${esc(poAmendmentWaiverRef.trim())}<br />`
+                      const confHtml = nextConf.trim()
+                        ? `<strong>Hotel Confirmation No:</strong> ${esc(nextConf.trim())}<br />`
                         : '';
-                      const reasonHtml = poAmendmentReason.trim()
-                        ? esc(poAmendmentReason.trim())
+                      const waiverHtml = nextWaiver.trim()
+                        ? `<strong>Supplier Confirmation / Waiver Ref:</strong> ${esc(nextWaiver.trim())}<br />`
+                        : '';
+                      const reasonHtml = nextReason.trim()
+                        ? esc(nextReason.trim())
                         : '<em>[Specify formal justification]</em>';
                       const blockHtml = `<div data-po-amendment="true" style="background-color:#FFFBEB; padding: 14px 16px; border-radius: 8px; margin: 14px 0; border: 1px solid #F59E0B;">
   <strong style="color:#92400E; font-size:12px; text-transform:uppercase; letter-spacing:0.04em; display:block; margin-bottom:6px;">Purchase Order Amendment / Change Order Notice</strong>
   <div style="font-size:12px; color:#333; line-height:1.6;">
-    <strong>Original PO Total:</strong> USD ${prevTot.toFixed(2)} &nbsp;|&nbsp;
+    ${confHtml}<strong>Original PO Total:</strong> USD ${prevTot.toFixed(2)} &nbsp;|&nbsp;
     <strong>Revised PO Total:</strong> USD ${revTot.toFixed(2)} &nbsp;|&nbsp;
     <strong>Net Change:</strong> <span style="color:${isDownward ? '#B91C1C' : '#166534'}; font-weight:bold;">${deltaSign}USD ${Math.abs(netDelta).toFixed(2)}</span><br />
-    <strong>Amendment Category:</strong> ${esc(poAmendmentCategory)}<br />
+    <strong>Amendment Category:</strong> ${esc(nextCat)}<br />
     <strong>Formal Justification:</strong> ${reasonHtml}<br />
     ${waiverHtml}${isDownward
       ? `<span style="display:block; margin-top:6px; font-size:11px; color:#78350F;"><strong>Cancellation Policy &amp; Settlement Notice:</strong> This Amended Purchase Order reflects the mutually agreed booking modification / waiver and supersedes the previous total. Kindly issue a revised Final Invoice or Credit Note reflecting the amended net total of <strong>USD ${revTot.toFixed(2)}</strong> and confirm receipt in writing.</span>`
@@ -25498,36 +25790,41 @@ ${amendTargetPo
 
                     return (
                       <div className="p-3.5 rounded-2xl bg-indigo-50/80 border border-indigo-200 space-y-2.5">
-                        <div className="flex items-center justify-between gap-2 flex-wrap">
-                          <div className="flex items-center gap-2">
-                            <span className="px-2 py-0.5 rounded-full bg-indigo-700 text-white text-[9px] font-bold uppercase tracking-wider">
-                              {hasPaidOnPo ? 'Audit-Safe Change Order' : 'PO Amendment'}
-                            </span>
-                            <span className="text-[11px] font-bold text-indigo-950">
-                              {hasPaidOnPo ? 'Payment Already Recorded' : 'Formal Revision Notice'}
-                            </span>
-                          </div>
-                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold ${isDownward ? 'bg-rose-100 text-rose-800 border border-rose-200' : 'bg-emerald-100 text-emerald-800 border border-emerald-200'}`}>
-                            ${prevTot.toFixed(2)} → ${revTot.toFixed(2)} ({deltaSign}${Math.abs(netDelta).toFixed(2)})
+                        <div className="flex items-center gap-2">
+                          <span className="px-2 py-0.5 rounded-full bg-indigo-700 text-white text-[9px] font-bold uppercase tracking-wider">
+                            {hasPaidOnPo ? 'Audit-Safe Change Order' : 'PO Amendment'}
+                          </span>
+                          <span className="text-[11px] font-bold text-indigo-950">
+                            {hasPaidOnPo ? 'Payment Already Recorded' : 'Amendment Justification'}
                           </span>
                         </div>
-                        {hasPaidOnPo && (
-                          <p className="text-[10px] text-indigo-900/80 leading-relaxed">
-                            Original paid lines on <strong>{amendingPo.po_number}</strong> stay frozen; saving appends a <strong>+/- Change Order delta line</strong> and updates Finance Controlling.
-                          </p>
-                        )}
-                        {isDownward && (
-                          <div className="p-2 rounded-xl bg-amber-50 border border-amber-300 text-[10px] text-amber-950 leading-relaxed">
-                            <strong>Downward Revision Notice:</strong> Because the revised total is lower than the agreed PO, a formal justification is <strong>required</strong> and will be printed on the Amended PO PDF &amp; email to document cancellation policy / waiver terms.
-                          </div>
-                        )}
+                        <div>
+                          <label className="text-[10px] font-bold text-indigo-900 uppercase tracking-wider block mb-1">
+                            Hotel Confirmation / Booking Ref No.
+                          </label>
+                          <input
+                            type="text"
+                            value={poAmendmentConfirmationNumber}
+                            onChange={(e) => {
+                              const v = e.target.value;
+                              setPoAmendmentConfirmationNumber(v);
+                              syncAmendmentIntoEmail(poAmendmentCategory, poAmendmentReason, poAmendmentWaiverRef, v);
+                            }}
+                            placeholder="e.g. HTL-CONF-2026-88412"
+                            className="w-full px-3 py-2 text-xs font-mono bg-white border border-indigo-300 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500/20"
+                          />
+                        </div>
                         <div>
                           <label className="text-[10px] font-bold text-indigo-900 uppercase tracking-wider block mb-1">
                             Amendment Category
                           </label>
                           <select
                             value={poAmendmentCategory}
-                            onChange={(e) => setPoAmendmentCategory(e.target.value)}
+                            onChange={(e) => {
+                              const v = e.target.value;
+                              setPoAmendmentCategory(v);
+                              syncAmendmentIntoEmail(v, poAmendmentReason, poAmendmentWaiverRef, poAmendmentConfirmationNumber);
+                            }}
                             className="w-full px-3 py-2 text-xs bg-white border border-indigo-300 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500/20"
                           >
                             <option value="Early Checkout / Itinerary Date Change">Early Checkout / Itinerary Date Change</option>
@@ -25545,7 +25842,11 @@ ${amendTargetPo
                           <textarea
                             rows={2}
                             value={poAmendmentReason}
-                            onChange={(e) => setPoAmendmentReason(e.target.value)}
+                            onChange={(e) => {
+                              const v = e.target.value;
+                              setPoAmendmentReason(v);
+                              syncAmendmentIntoEmail(poAmendmentCategory, v, poAmendmentWaiverRef, poAmendmentConfirmationNumber);
+                            }}
                             placeholder="e.g. Guest checking out 1 night early (19 Dec) following service recovery discussion; mutually agreed to reduce stay from 4 to 3 nights."
                             className="w-full px-3 py-2 text-xs bg-white border border-indigo-300 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500/20 resize-y"
                           />
@@ -25557,18 +25858,15 @@ ${amendTargetPo
                           <input
                             type="text"
                             value={poAmendmentWaiverRef}
-                            onChange={(e) => setPoAmendmentWaiverRef(e.target.value)}
-                            placeholder="e.g. Waiver agreed with Reservations Manager (Mubarak) on 17 Dec"
+                            onChange={(e) => {
+                              const v = e.target.value;
+                              setPoAmendmentWaiverRef(v);
+                              syncAmendmentIntoEmail(poAmendmentCategory, poAmendmentReason, v, poAmendmentConfirmationNumber);
+                            }}
+                            placeholder="e.g. Waiver agreed with Reservations Manager on 17 Dec"
                             className="w-full px-3 py-2 text-xs bg-white border border-indigo-300 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500/20"
                           />
                         </div>
-                        <button
-                          type="button"
-                          onClick={syncAmendmentIntoEmail}
-                          className="w-full py-1.5 px-3 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-[11px] font-bold transition-all shadow-sm"
-                        >
-                          Sync Justification into Email Preview
-                        </button>
                       </div>
                     );
                   })()}
@@ -25601,32 +25899,43 @@ ${amendTargetPo
 
                     {poIsExtraCharge && (
                       <div className="bg-amber-50/40 border border-amber-200 rounded-2xl p-3.5 space-y-3">
-                        <div className="grid grid-cols-2 gap-2">
+                        <div className="grid grid-cols-3 gap-1.5">
                           <button
                             type="button"
                             onClick={() => setPoExtraChargeMode('charge_customer')}
-                            className={`px-2.5 py-2 rounded-xl text-[11px] font-bold border transition-all ${
+                            className={`px-2 py-2 rounded-xl text-[10px] font-bold border transition-all ${
                               poExtraChargeMode === 'charge_customer'
                                 ? 'bg-amber-700 text-white border-amber-700 shadow-sm'
                                 : 'bg-white text-neutral-700 border-neutral-200 hover:bg-neutral-50'
                             }`}
                           >
-                            Charge Customer
+                            Charge (+)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPoExtraChargeMode('credit_customer')}
+                            className={`px-2 py-2 rounded-xl text-[10px] font-bold border transition-all ${
+                              poExtraChargeMode === 'credit_customer'
+                                ? 'bg-indigo-700 text-white border-indigo-700 shadow-sm'
+                                : 'bg-white text-neutral-700 border-neutral-200 hover:bg-neutral-50'
+                            }`}
+                          >
+                            Credit (-)
                           </button>
                           <button
                             type="button"
                             onClick={() => setPoExtraChargeMode('absorb')}
-                            className={`px-2.5 py-2 rounded-xl text-[11px] font-bold border transition-all ${
+                            className={`px-2 py-2 rounded-xl text-[10px] font-bold border transition-all ${
                               poExtraChargeMode === 'absorb'
                                 ? 'bg-neutral-800 text-white border-neutral-800 shadow-sm'
                                 : 'bg-white text-neutral-700 border-neutral-200 hover:bg-neutral-50'
                             }`}
                           >
-                            Absorb by Nilathra
+                            Absorb
                           </button>
                         </div>
 
-                        {poExtraChargeMode === 'charge_customer' ? (
+                        {(poExtraChargeMode === 'charge_customer' || poExtraChargeMode === 'credit_customer') ? (
                           <div className="space-y-2.5">
                             <div>
                               <label className="text-[10px] font-bold text-amber-900 uppercase tracking-wider block mb-1">
@@ -26004,7 +26313,15 @@ ${amendTargetPo
         )}
 
         {/* Post-Tour Extra / PO Variation Modal */}
-        <PoVariationModal
+        <CustomerAdjustmentModal
+        isOpen={showCustomerAdjustmentModal}
+        onClose={() => setShowCustomerAdjustmentModal(false)}
+        tourId={tourId || ''}
+        purchaseOrders={purchaseOrders}
+        unpaidInvoices={(customerInvoices || []).filter((inv: any) => inv.status !== 'Paid')}
+        onCreated={() => reloadCustomerInvoices()}
+      />
+      <PoVariationModal
           po={variationTargetPo}
           defaultFxRate={defaultUsdLkrRate || 300}
           onClose={() => setVariationTargetPo(null)}

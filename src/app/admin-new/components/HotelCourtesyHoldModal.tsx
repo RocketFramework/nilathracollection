@@ -22,17 +22,29 @@ export interface HotelCourtesyHoldModalProps {
     onSent: () => void;
 }
 
+function resolveRoomNameForHold(hotel: any, roomId?: string | null): string {
+    if (!roomId || !Array.isArray(hotel?.hotel_rooms)) return '';
+    const hr = hotel.hotel_rooms.find((r: any) => r.id === roomId);
+    if (!hr) return '';
+    const raw = String(hr.room_name || hr.name || hr.room_type || '').trim();
+    if (!raw) return '';
+    // Clean up any scraped prefix if present
+    const cleaned = raw.includes('Select a Villa') ? raw.split('Select a Villa').pop()!.trim() : raw;
+    return cleaned || raw;
+}
+
 function computeStaySummary(
     stays: any[],
+    hotel: any,
     defaultAdults = 0,
     defaultChildren = 0,
     defaultInfants = 0
 ) {
-    const standardStays = (stays || []).filter((s: any) => !s?.is_custom_hotel_item);
+    const standardStays = (stays || []).filter((s: any) => !s?.is_custom_hotel_item && (s?.activity_type === 'sleep' || !s?.activity_type));
     const list = standardStays.length > 0 ? standardStays : stays || [];
 
     const dates = list
-        .map((s: any) => s?.activity_date || s?.tour_itineraries?.date)
+        .map((s: any) => s?.service_date || s?.activity_date || s?.tour_itineraries?.date)
         .filter(Boolean)
         .map((d: string) => String(d).slice(0, 10))
         .sort();
@@ -64,13 +76,37 @@ function computeStaySummary(
     const mealPlans = new Set<string>();
     const perDateRooms: Record<string, Record<string, number>> = {};
 
+    const roomTypes = [
+        { key: 'single_room', label: 'Single' },
+        { key: 'double_room', label: 'Double' },
+        { key: 'twin_room', label: 'Twin' },
+        { key: 'triple_room', label: 'Triple' },
+        { key: 'family_room', label: 'Family' },
+    ];
+
     list.forEach((s: any) => {
-        const dKey = String(s?.activity_date || s?.tour_itineraries?.date || 'day').slice(0, 10);
-        const roomLabel = s?.room_type || s?.room_category || s?.title || 'Room';
-        const qty = Number(s?.quantity || 1);
+        const dKey = String(s?.service_date || s?.activity_date || s?.tour_itineraries?.date || 'day').slice(0, 10);
         if (!perDateRooms[dKey]) perDateRooms[dKey] = {};
-        perDateRooms[dKey][roomLabel] = (perDateRooms[dKey][roomLabel] || 0) + qty;
         if (s?.meal_plan) mealPlans.add(s.meal_plan);
+
+        let matchedTypedRoom = false;
+        for (const rt of roomTypes) {
+            const count = Number(s?.[`${rt.key}_count`] || 0);
+            if (count > 0) {
+                matchedTypedRoom = true;
+                const roomName = resolveRoomNameForHold(hotel, s?.[`${rt.key}_id`] || s?.hotel_room_id);
+                const label = roomName ? `${roomName} (${rt.label})` : `${rt.label} Room`;
+                perDateRooms[dKey][label] = (perDateRooms[dKey][label] || 0) + count;
+            }
+        }
+
+        if (!matchedTypedRoom) {
+            const roomName = resolveRoomNameForHold(hotel, s?.hotel_room_id);
+            const fallbackLabel = s?.room_name || s?.room_type || s?.room_category || '';
+            const roomLabel = roomName || fallbackLabel || (s?.title && s.title !== 'Overnight Stay' ? s.title : 'Room');
+            const qty = Number(s?.quantity || 1);
+            perDateRooms[dKey][roomLabel] = (perDateRooms[dKey][roomLabel] || 0) + qty;
+        }
     });
 
     Object.values(perDateRooms).forEach((dayMap) => {
@@ -132,7 +168,7 @@ function buildHoldBody(params: {
         `- Property: ${params.hotelName}`,
         `- Check-in: ${params.checkIn}`,
         `- Check-out: ${params.checkOut} (${params.nights} night${params.nights === 1 ? '' : 's'})`,
-        `- Rooms: ${params.roomSummary}`,
+        `- Room Type & Quantity: ${params.roomSummary}`,
         `- Meal Plan: ${params.mealPlan}`,
         `- Guests: ${params.paxSummary}`,
         ...(params.holdUntil ? [`- Requested Hold Until: ${params.holdUntil}`] : []),
@@ -172,8 +208,8 @@ export default function HotelCourtesyHoldModal({
     const [error, setError] = useState('');
 
     const staySummary = useMemo(
-        () => computeStaySummary(stays, defaultAdults, defaultChildren, defaultInfants),
-        [stays, defaultAdults, defaultChildren, defaultInfants]
+        () => computeStaySummary(stays, hotel, defaultAdults, defaultChildren, defaultInfants),
+        [stays, hotel, defaultAdults, defaultChildren, defaultInfants]
     );
 
     useEffect(() => {

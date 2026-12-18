@@ -321,6 +321,25 @@ export class FinanceService {
     }
 
     /**
+     * Marks a supplier invoice as 'Superseded' (preserving PDF & payment audit trail while
+     * excluding its amount from Total Invoiced) or restores it to 'Confirmed'.
+     */
+    static async updateSupplierInvoiceStatus(id: string, status: 'Superseded' | 'Confirmed'): Promise<boolean> {
+        const supabase = createAdminClient();
+        const { error } = await supabase
+            .from('supplier_invoices')
+            .update({ status, updated_at: new Date().toISOString() })
+            .eq('id', id);
+        if (error) {
+            if (error.code === '23514' && status === 'Superseded') {
+                throw new Error("Database constraint rejected 'Superseded'. Please run data/migrations/add_superseded_to_supplier_invoices_status.sql in Supabase SQL Editor.");
+            }
+            throw error;
+        }
+        return true;
+    }
+
+    /**
      * Deletes a supplier invoice, its items, and associated payments.
      */
     static async deleteSupplierInvoice(id: string): Promise<boolean> {
