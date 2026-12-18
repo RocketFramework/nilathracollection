@@ -95,24 +95,24 @@ export class CustomerInvoiceService {
         const children = touristProfile?.children || tour?.planner_data?.profile?.children || 0;
         const pax = adults + children;
         const travelStyle = tour?.travel_style || touristProfile?.travel_style || touristProfile?.preferences?.travel_style || tour?.planner_data?.profile?.travelStyle || 'Luxury';
-        
+
         const plannerItinerary = tour?.planner_data?.itinerary || [];
 
         // Same rule as the PDF template: max(date span, saved duration, last itinerary day, 1)
         const profileArr = touristProfile?.arrival_date ? new Date(touristProfile.arrival_date) : null;
         const profileDep = touristProfile?.departure_date ? new Date(touristProfile.departure_date) : null;
         const calculatedDateDays = (profileArr && profileDep && !isNaN(profileArr.getTime()) && !isNaN(profileDep.getTime()) && profileDep >= profileArr)
-          ? Math.ceil(Math.abs(profileDep.getTime() - profileArr.getTime()) / (1000 * 60 * 60 * 24)) + 1
-          : 0;
+            ? Math.ceil(Math.abs(profileDep.getTime() - profileArr.getTime()) / (1000 * 60 * 60 * 24)) + 1
+            : 0;
         const durationDays = Math.max(
-          calculatedDateDays,
-          touristProfile?.duration_days || 0,
-          plannerItinerary.reduce((max: number, b: any) => Math.max(max, b.dayNumber || 0), 0),
-          1
+            calculatedDateDays,
+            touristProfile?.duration_days || 0,
+            plannerItinerary.reduce((max: number, b: any) => Math.max(max, b.dayNumber || 0), 0),
+            1
         );
 
         // 6.5 Fetch tour daily drivers, vehicles, and concierges
-        const [ { data: driverRows }, { data: vehicleRows }, { data: conciergeRows } ] = await Promise.all([
+        const [{ data: driverRows }, { data: vehicleRows }, { data: conciergeRows }] = await Promise.all([
             supabaseAdmin
                 .from('tour_itinerary_drivers')
                 .select('*, tour_itineraries!inner(day_number)')
@@ -148,30 +148,30 @@ export class CustomerInvoiceService {
         // 7. Map daily activities / planner itinerary to InvoiceCalculationService format
         let simplifiedItinerary: any[] = [];
         if (plannerItinerary.length > 0) {
-          simplifiedItinerary = plannerItinerary.map((b: any) => ({
-            id: b.id,
-            type: b.type || '',
-            agreedPrice: b.agreedPrice,
-            hotelId: b.hotelId,
-            quantity: b.quantity || b.headCount || b.transportQuantity || b.restaurantQuantity || pax || 1,
-            dayNumber: b.dayNumber
-          }));
+            simplifiedItinerary = plannerItinerary.map((b: any) => ({
+                id: b.id,
+                type: b.type || '',
+                agreedPrice: b.agreedPrice,
+                hotelId: b.hotelId,
+                quantity: b.quantity || b.headCount || b.transportQuantity || b.restaurantQuantity || pax || 1,
+                dayNumber: b.dayNumber
+            }));
         } else {
-          simplifiedItinerary = (activities || []).map(act => {
-            const qty = act.quantity || 1;
-            const unitPrice = (act.charged_unit_price !== undefined && act.charged_unit_price !== null)
-                ? Number(act.charged_unit_price)
-                : (act.charged_total_price ? Number(act.charged_total_price) / qty : Number(act.agreedPrice || 0));
+            simplifiedItinerary = (activities || []).map(act => {
+                const qty = act.quantity || 1;
+                const unitPrice = (act.charged_unit_price !== undefined && act.charged_unit_price !== null)
+                    ? Number(act.charged_unit_price)
+                    : (act.charged_total_price ? Number(act.charged_total_price) / qty : Number(act.agreedPrice || 0));
 
-            return {
-                id: act.id,
-                type: act.activity_type || '',
-                agreedPrice: unitPrice,
-                hotelId: act.hotel_id || undefined,
-                quantity: qty,
-                dayNumber: act.tour_itineraries?.day_number || 1
-            };
-          });
+                return {
+                    id: act.id,
+                    type: act.activity_type || '',
+                    agreedPrice: unitPrice,
+                    hotelId: act.hotel_id || undefined,
+                    quantity: qty,
+                    dayNumber: act.tour_itineraries?.day_number || 1
+                };
+            });
         }
 
         // 7.5 Concierge total: same formula as computeConciergeDisplayTotal (admin-new concierge-config footer / customer PDF)
@@ -242,7 +242,7 @@ export class CustomerInvoiceService {
         // 4. Generate sequential invoice number (e.g. INV-2026-0001)
         const currentYear = new Date().getFullYear();
         const prefix = `INV-${currentYear}-`;
-        
+
         const { count, error: countErr } = await supabaseAdmin
             .from('customer_invoices')
             .select('*', { count: 'exact', head: true })
@@ -273,9 +273,9 @@ export class CustomerInvoiceService {
         const travelStyle = tour?.travel_style || touristProfile?.travel_style || tour?.planner_data?.profile?.travelStyle || 'Luxury';
         const styleKey = travelStyle.toLowerCase().replace(' ', '_').replace('-', '_');
         const serviceFeeKey = `${styleKey}_service_fee`;
-        const serviceFeePercent = appSettings && appSettings[serviceFeeKey] !== undefined 
-          ? Number(appSettings[serviceFeeKey]) 
-          : 10;
+        const serviceFeePercent = appSettings && appSettings[serviceFeeKey] !== undefined
+            ? Number(appSettings[serviceFeeKey])
+            : 10;
 
         // 4.6 Fetch unassigned advance payments for this tour to credit against invoice
         const { data: advancePayments } = await supabaseAdmin
@@ -294,8 +294,8 @@ export class CustomerInvoiceService {
         // Check tour start date from tours table and cap due date if necessary
         let finalDueDate = dto.dueDate || null;
         if (tour.start_date && finalDueDate) {
-            const tourStartStr = typeof tour.start_date === 'string' 
-                ? tour.start_date.split('T')[0] 
+            const tourStartStr = typeof tour.start_date === 'string'
+                ? tour.start_date.split('T')[0]
                 : new Date(tour.start_date).toISOString().split('T')[0];
             if (finalDueDate > tourStartStr) {
                 finalDueDate = tourStartStr;
@@ -627,7 +627,7 @@ export class CustomerInvoiceService {
         if (invoiceId) {
             const { data: invoice } = await supabaseAdmin.from('customer_invoices').select('amount').eq('id', invoiceId).single();
             const { data: payments } = await supabaseAdmin.from('customer_payments').select('amount, currency, exchange_rate').eq('invoice_id', invoiceId);
-            
+
             const totalPaidUSD = (payments || []).reduce((sum: number, p: any) => {
                 const amt = Number(p.amount) || 0;
                 const rate = Number(p.exchange_rate) || 1.0;
@@ -667,7 +667,7 @@ export class CustomerInvoiceService {
             const invoiceId = currentPayment.invoice_id;
             const { data: invoice } = await supabaseAdmin.from('customer_invoices').select('amount').eq('id', invoiceId).single();
             const { data: payments } = await supabaseAdmin.from('customer_payments').select('amount, currency, exchange_rate').eq('invoice_id', invoiceId);
-            
+
             const totalPaidUSD = (payments || []).reduce((sum: number, p: any) => {
                 const amt = Number(p.amount) || 0;
                 const rate = Number(p.exchange_rate) || 1.0;
