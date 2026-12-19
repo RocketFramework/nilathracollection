@@ -420,7 +420,11 @@ export class CustomerInvoiceService {
                     return sum + this.getCustomerPaymentUSD(p, 300);
                 }, 0);
 
-                if (totalPaidUSD >= (inv.amount || 0) && inv.status !== 'Paid') {
+                const invAmt = Number(inv.amount || 0);
+                const isSettled = invAmt < 0
+                    ? totalPaidUSD <= invAmt + 0.01
+                    : (invAmt > 0 && totalPaidUSD >= invAmt - 0.01);
+                if (isSettled && inv.status !== 'Paid') {
                     inv.status = 'Paid';
                     await supabaseAdmin
                         .from('customer_invoices')
@@ -466,6 +470,11 @@ export class CustomerInvoiceService {
     static async registerCustomerPayment(dto: CustomerPaymentDTO) {
         const supabaseAdmin = createAdminClient();
 
+        // Accounting compliance guard: Cash refunds to customers MUST have a signed Cash Refund Voucher attached
+        if (Number(dto.amount) < 0 && dto.payment_method === 'Cash' && !dto.attachment_url) {
+            throw new Error('A customer-signed Cash Refund Voucher upload is mandatory when recording a Cash refund.');
+        }
+
         // If invoice_id is not set, try to find the latest invoice for this tour
         if (!dto.invoice_id && dto.tour_id) {
             const { data: latestInvoice } = await supabaseAdmin
@@ -504,8 +513,14 @@ export class CustomerInvoiceService {
                 return sum + this.getCustomerPaymentUSD(p, 300);
             }, 0);
 
-            if (invoice && totalPaidUSD >= invoice.amount) {
-                await supabaseAdmin.from('customer_invoices').update({ status: 'Paid' }).eq('id', dto.invoice_id);
+            if (invoice) {
+                const invAmt = Number(invoice.amount || 0);
+                const isSettled = invAmt < 0
+                    ? totalPaidUSD <= invAmt + 0.01
+                    : totalPaidUSD >= invAmt - 0.01;
+                if (isSettled) {
+                    await supabaseAdmin.from('customer_invoices').update({ status: 'Paid' }).eq('id', dto.invoice_id);
+                }
             }
         }
 

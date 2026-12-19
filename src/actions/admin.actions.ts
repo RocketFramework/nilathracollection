@@ -1268,6 +1268,8 @@ export async function getItineraryDatesAction(tourId: string) {
 export async function finalizeActivityPricesAction(
     updates: {
         id: string;
+        tour_id?: string | null;
+        day_number?: number | null;
         price_finalized?: boolean;
         contracted_price?: number | null;
         contracted_total_price?: number | null;
@@ -1349,16 +1351,28 @@ export async function finalizeActivityPricesAction(
             if (error) throw error;
 
             if (!updatedActs || updatedActs.length === 0) {
-                const { data: trRow } = await adminSupabase
-                    .from('tour_itinerary_transports')
-                    .select('tour_itinerary_id')
-                    .eq('id', update.id)
-                    .maybeSingle();
-                const itinId = trRow?.tour_itinerary_id || (await adminSupabase
-                    .from('tour_itinerary_vehicles')
-                    .select('tour_itinerary_id')
-                    .eq('id', update.id)
-                    .maybeSingle()).data?.tour_itinerary_id;
+                let itinId: string | null = null;
+                if (update.tour_id && update.day_number) {
+                    const { data: itinByDay } = await adminSupabase
+                        .from('tour_itineraries')
+                        .select('id')
+                        .eq('tour_id', update.tour_id)
+                        .eq('day_number', Number(update.day_number))
+                        .maybeSingle();
+                    itinId = itinByDay?.id || null;
+                }
+                if (!itinId) {
+                    const { data: trRow } = await adminSupabase
+                        .from('tour_itinerary_transports')
+                        .select('tour_itinerary_id')
+                        .eq('id', update.id)
+                        .maybeSingle();
+                    itinId = trRow?.tour_itinerary_id || (await adminSupabase
+                        .from('tour_itinerary_vehicles')
+                        .select('tour_itinerary_id')
+                        .eq('id', update.id)
+                        .maybeSingle()).data?.tour_itinerary_id || null;
+                }
 
                 if (itinId) {
                     const { data: dayTravelLegs } = await adminSupabase
@@ -1387,6 +1401,38 @@ export async function finalizeActivityPricesAction(
                                 .from('daily_activities')
                                 .update(extraFields)
                                 .in('id', extraLegIds);
+                        }
+                    } else {
+                        // Rest / standby day (e.g. "Driver and Vehicle Stays") has a vehicle/transport assignment
+                        // but no travel row in daily_activities yet — create one so contracted_fx_rate & LKR totals persist.
+                        const { data: itinRow } = await adminSupabase
+                            .from('tour_itineraries')
+                            .select('tour_id, date')
+                            .eq('id', itinId)
+                            .maybeSingle();
+                        if (itinRow?.tour_id) {
+                            const { data: insertedLeg, error: insertLegErr } = await adminSupabase
+                                .from('daily_activities')
+                                .insert({
+                                    tour_id: itinRow.tour_id,
+                                    itinerary_id: itinId,
+                                    activity_type: 'travel',
+                                    title: 'Driver and Vehicle Stays',
+                                    description: 'We will keep the vehicle for any travel for this date',
+                                    location_name: '',
+                                    time_start: '12:00:00',
+                                    time_end: '12:00:00',
+                                    service_date: itinRow.date || null,
+                                    quantity: 1,
+                                    ...dbFields,
+                                })
+                                .select('id')
+                                .maybeSingle();
+                            if (insertLegErr) {
+                                console.error('Failed to insert standby travel daily_activity:', insertLegErr);
+                            } else if (insertedLeg?.id) {
+                                targetActivityId = insertedLeg.id;
+                            }
                         }
                     }
                 }
@@ -1430,10 +1476,10 @@ export async function finalizeActivityPricesAction(
                         });
                     }
 
-                    // Also sync transport PO items matching day_number for this tour
+                    // Also sync transport PO items matching day_number for this tour — ONLY when saving a travel activity!
                     const dayNum = (savedAct as any)?.tour_itineraries?.day_number;
                     const tourIdForTra = savedAct?.tour_id || (savedAct as any)?.tour_itineraries?.tour_id;
-                    if (dayNum && tourIdForTra) {
+                    if (savedAct?.activity_type === 'travel' && dayNum && tourIdForTra) {
                         const { data: transportPos } = await adminSupabase
                             .from('purchase_orders')
                             .select('id')

@@ -243,6 +243,8 @@ import HotelRoomUpgradeModal from './components/HotelRoomUpgradeModal';
 import { HotelGuestExtractModal, HotelStayPreset } from './components/HotelGuestExtractModal';
 import PoVariationModal from './components/PoVariationModal';
 import CustomerAdjustmentModal from './components/CustomerAdjustmentModal';
+import CustomerRefundModal from './components/CustomerRefundModal';
+import { generateCustomerRefundVoucherPdf } from '@/utils/customer-refund-voucher-pdf';
 import TouristActivityAndRoutePreferences from './components/TouristActivityAndRoutePreferences';
 import ProposedHotelsStep from './components/ProposedHotelsStep';
 import { getTourPlanningScheduleAction, listAllHotelsForProposalAction, saveTourActivitySelectionsAction } from '../../actions/tour-planning.actions';
@@ -839,6 +841,7 @@ function PlannerWizardWorkspace() {
   const [poIsExtraCharge, setPoIsExtraCharge] = useState<boolean>(false);
   const [poExtraChargeMode, setPoExtraChargeMode] = useState<'charge_customer' | 'credit_customer' | 'absorb'>('charge_customer');
   const [showCustomerAdjustmentModal, setShowCustomerAdjustmentModal] = useState<boolean>(false);
+  const [refundTargetInvoice, setRefundTargetInvoice] = useState<any>(null);
   const [poExtraCustomerAmount, setPoExtraCustomerAmount] = useState<string>('');
   const [poExtraDescription, setPoExtraDescription] = useState<string>('');
 
@@ -2423,10 +2426,13 @@ function PlannerWizardWorkspace() {
 
     setEditingCustomRateAct(null);
 
-    // Persist to DB — update each leg with its share of the total
+    const overrideDayNum = Number(editingCustomRateAct.tour_itineraries?.day_number || editingCustomRateAct.day_number || 0) || null;
+    // Persist to DB — update each leg with its share of the total (include tour_id + day_number so standby days never race with vehicle saves)
     finalizeActivityPricesAction(
       allLegIds.map((id, legIdx) => ({
         id,
+        tour_id: tourId || null,
+        day_number: overrideDayNum,
         contracted_price: unitPrice,
         contracted_total_price: legIdx === 0 ? firstLegTotal : perLegTotal,
         contracted_fx_rate: fxRate,
@@ -21116,17 +21122,25 @@ ${amendTargetPo
                       <div className="space-y-6">
                         {customerInvoices.length > 1 && (() => {
                           const activeInvs = customerInvoices.filter((i) => i.status !== 'Cancelled');
-                          const combinedBilled = activeInvs.reduce((s, i) => s + Number(i.amount || 0), 0);
-                          const combinedPaid = activeInvs.reduce(
+                          const combinedBilled = Number(activeInvs.reduce((s, i) => s + Number(i.amount || 0), 0).toFixed(2));
+                          const invoicePaid = activeInvs.reduce(
                             (s, i) => s + (i.payments || []).reduce((ps: number, p: any) => ps + getPaymentAmountInUSD(p), 0),
                             0
                           );
-                          const combinedBalance = Math.max(0, combinedBilled - combinedPaid);
+                          const advPaid = (customerAdvancePayments || []).reduce(
+                            (s: number, p: any) => s + getPaymentAmountInUSD(p),
+                            0
+                          );
+                          const combinedPaid = Number((invoicePaid + advPaid).toFixed(2));
+                          const rawCombinedBalance = Number((combinedBilled - combinedPaid).toFixed(2));
+                          const isRefundDue = rawCombinedBalance < -0.005;
+                          const isSettled = Math.abs(rawCombinedBalance) <= 0.005;
+                          const hasRefundsDisbursed = activeInvs.some((i) => (i.payments || []).some((p: any) => Number(p.amount || 0) < 0));
                           return (
                             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-4 rounded-2xl bg-[#FAF8F4] border border-[#E5E0D8]">
                               <div>
                                 <span className="text-[10px] font-bold uppercase tracking-wider text-neutral-500 block">
-                                  Combined Total Billed ({activeInvs.length} Invoices)
+                                  Net Total Billed ({activeInvs.length} Statements)
                                 </span>
                                 <span className="text-base font-mono font-extrabold text-neutral-900">
                                   USD {combinedBilled.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
@@ -21134,18 +21148,19 @@ ${amendTargetPo
                               </div>
                               <div>
                                 <span className="text-[10px] font-bold uppercase tracking-wider text-neutral-500 block">
-                                  Total Collected
+                                  {hasRefundsDisbursed ? 'Net Collected (After Refunds)' : 'Total Collected'}
                                 </span>
                                 <span className="text-base font-mono font-extrabold text-emerald-700">
                                   USD {combinedPaid.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                 </span>
                               </div>
                               <div>
-                                <span className="text-[10px] font-bold uppercase tracking-wider text-neutral-500 block">
-                                  Total Remaining Balance
+                                <span className={`text-[10px] font-bold uppercase tracking-wider block ${isRefundDue ? 'text-indigo-700' : 'text-neutral-500'}`}>
+                                  {isRefundDue ? 'Customer Refund Due' : 'Total Remaining Balance'}
                                 </span>
-                                <span className={`text-base font-mono font-extrabold ${combinedBalance > 0 ? 'text-amber-700' : 'text-emerald-700'}`}>
-                                  USD {combinedBalance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                <span className={`text-base font-mono font-extrabold ${isRefundDue ? 'text-indigo-700' : rawCombinedBalance > 0.005 ? 'text-amber-700' : 'text-emerald-700'}`}>
+                                  USD {Math.abs(rawCombinedBalance).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                  {isSettled ? ' (Settled)' : ''}
                                 </span>
                               </div>
                             </div>
@@ -21154,10 +21169,14 @@ ${amendTargetPo
                         {customerInvoices.map((inv) => {
                           const isExpanded = expandedInvoiceId === inv.id;
                           const isSupplementary = String(inv.invoice_number || '').endsWith('-SUP') || String(inv.agency_note || '').toLowerCase().includes('supplementary');
+                          const isAdjustment = String(inv.invoice_number || '').endsWith('-ADJ');
+                          const isCreditRefund = Number(inv.amount || 0) < -0.005;
                           const totalPaid = (inv.payments || []).reduce((sum: number, p: any) => {
                             return sum + getPaymentAmountInUSD(p);
                           }, 0);
-                          const remainingBalance = Math.max(0, inv.amount - totalPaid);
+                          const remainingBalance = isCreditRefund
+                            ? Math.max(0, Math.abs(inv.amount) - Math.abs(totalPaid))
+                            : Math.max(0, inv.amount - totalPaid);
 
                           return (
                             <div key={inv.id} className="border border-neutral-200 rounded-2xl bg-white shadow-sm overflow-hidden transition-all hover:shadow-md">
@@ -21174,6 +21193,11 @@ ${amendTargetPo
                                       {isSupplementary && (
                                         <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200 text-[10px] font-bold uppercase tracking-wider">
                                           Post-Tour Extra
+                                        </span>
+                                      )}
+                                      {isAdjustment && (
+                                        <span className={`px-2 py-0.5 rounded-full border text-[10px] font-bold uppercase tracking-wider ${isCreditRefund ? 'bg-indigo-100 text-indigo-900 border-indigo-200' : 'bg-emerald-100 text-emerald-900 border-emerald-200'}`}>
+                                          {isCreditRefund ? 'Credit / Refund Due' : 'Settlement Statement'}
                                         </span>
                                       )}
                                     </div>
@@ -21197,6 +21221,38 @@ ${amendTargetPo
                                       <Download className="w-3.5 h-3.5 text-emerald-800" />
                                       Download PDF
                                     </button>
+                                    {isCreditRefund && (
+                                      <button
+                                        type="button"
+                                        onClick={async () => {
+                                          const origMain = (customerInvoices || []).find((ci: any) => Number(ci.amount || 0) > 0 && !String(ci.invoice_number || '').endsWith('-SUP') && !String(ci.invoice_number || '').endsWith('-ADJ'));
+                                          const doc = await generateCustomerRefundVoucherPdf({
+                                            invoice: inv,
+                                            tourCode,
+                                            touristData,
+                                            appSettings,
+                                            originalInvoiceNumber: origMain?.invoice_number,
+                                          });
+                                          if (doc) doc.save(`Cash-Refund-Voucher-${inv.invoice_number}.pdf`);
+                                        }}
+                                        className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-amber-900 bg-amber-50 hover:bg-amber-100 rounded-xl transition-all shadow-sm cursor-pointer border border-amber-200"
+                                        title="Download Customer Cash Refund Acknowledgement Voucher PDF for signature"
+                                      >
+                                        <Download className="w-3.5 h-3.5 text-amber-700" />
+                                        Refund Voucher PDF
+                                      </button>
+                                    )}
+                                    {isCreditRefund && remainingBalance > 0.01 && (
+                                      <button
+                                        type="button"
+                                        onClick={() => setRefundTargetInvoice(inv)}
+                                        className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-indigo-700 hover:bg-indigo-800 rounded-xl transition-all shadow-sm cursor-pointer"
+                                        title="Record Cash / Bank Refund Disbursement (signed Cash Refund Voucher required for cash)"
+                                      >
+                                        <CircleDollarSign className="w-3.5 h-3.5" />
+                                        Record Refund
+                                      </button>
+                                    )}
                                     <button
                                       onClick={() => handleOpenShareInvoiceModal(inv)}
                                       className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-emerald-800 hover:bg-emerald-900 rounded-xl transition-all shadow-sm cursor-pointer"
@@ -26320,6 +26376,23 @@ ${amendTargetPo
         purchaseOrders={purchaseOrders}
         unpaidInvoices={(customerInvoices || []).filter((inv: any) => inv.status !== 'Paid')}
         onCreated={() => reloadCustomerInvoices()}
+      />
+      <CustomerRefundModal
+        isOpen={Boolean(refundTargetInvoice)}
+        onClose={() => setRefundTargetInvoice(null)}
+        invoice={refundTargetInvoice}
+        tourId={tourId || ''}
+        tourCode={tourCode}
+        touristData={touristData}
+        appSettings={appSettings}
+        originalInvoiceNumber={(customerInvoices || []).find((ci: any) => Number(ci.amount || 0) > 0 && !String(ci.invoice_number || '').endsWith('-SUP') && !String(ci.invoice_number || '').endsWith('-ADJ'))?.invoice_number}
+        remainingRefundUsd={
+          refundTargetInvoice
+            ? Math.max(0, Math.abs(Number(refundTargetInvoice.amount || 0)) - Math.abs((refundTargetInvoice.payments || []).reduce((sum: number, pm: any) => sum + getPaymentAmountInUSD(pm), 0)))
+            : 0
+        }
+        defaultFxRate={plRate}
+        onRefundRecorded={() => reloadCustomerInvoices()}
       />
       <PoVariationModal
           po={variationTargetPo}
