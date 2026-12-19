@@ -4800,32 +4800,49 @@ function PlannerWizardWorkspace() {
     return effectiveRate > 0 ? amt / effectiveRate : amt;
   };
 
-  // Alert flag for Collect Tourist Payment when tour has already started and customer still has an unpaid balance
+  // Alert flag for Collect Tourist Payment:
+  // 1) Customer payment due before tour start (amber) or overdue after tour start (red)
+  // 2) Customer refund due before the final date of the tour (indigo/red)
   const postStartPaymentAlert = useMemo(() => {
+    const activeInvs = (customerInvoices || []).filter((i: any) => i.status !== 'Cancelled');
+    if (activeInvs.length === 0) return null;
+
+    const toYmd = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const todayStr = toYmd(new Date());
+
     const rawStart =
       guideRfqDetails?.tour?.start_date ||
       touristData?.preferences?.arrival_date ||
       tripData?.profile?.arrivalDate ||
       dbActivities?.[0]?.service_date ||
       '';
-    if (!rawStart) return null;
+    let startDateStr = '';
+    if (rawStart) {
+      const parsedStart = new Date(rawStart);
+      if (!Number.isNaN(parsedStart.getTime())) {
+        startDateStr = /^\d{4}-\d{2}-\d{2}/.test(String(rawStart))
+          ? String(rawStart).slice(0, 10)
+          : toYmd(parsedStart);
+      }
+    }
 
-    const parsedStart = new Date(rawStart);
-    if (Number.isNaN(parsedStart.getTime())) return null;
+    // Derive final date of the tour from latest activity date or arrival_date + duration_days - 1
+    const activityDates = (dbActivities || [])
+      .map((a: any) => String(a.service_date || a.tour_itineraries?.date || '').slice(0, 10))
+      .filter((d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d))
+      .sort();
+    let endDateStr = activityDates.length > 0 ? activityDates[activityDates.length - 1] : '';
+    if (!endDateStr && startDateStr) {
+      const dur = Number(touristData?.preferences?.duration_days || 0);
+      if (dur > 0) {
+        const endD = new Date(`${startDateStr}T00:00:00`);
+        endD.setDate(endD.getDate() + dur - 1);
+        endDateStr = toYmd(endD);
+      }
+    }
 
-    const toYmd = (d: Date) =>
-      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    const startDateStr = /^\d{4}-\d{2}-\d{2}/.test(String(rawStart))
-      ? String(rawStart).slice(0, 10)
-      : toYmd(parsedStart);
-    const todayStr = toYmd(new Date());
-
-    if (todayStr < startDateStr) return null;
-
-    const activeInvs = (customerInvoices || []).filter((i: any) => i.status !== 'Cancelled');
-    if (activeInvs.length === 0) return null;
-
-    const combinedBilled = activeInvs.reduce((s: number, i: any) => s + Number(i.amount || 0), 0);
+    const combinedBilled = Number(activeInvs.reduce((s: number, i: any) => s + Number(i.amount || 0), 0).toFixed(2));
     const invoicePaid = activeInvs.reduce(
       (s: number, i: any) => s + (i.payments || []).reduce((ps: number, pay: any) => ps + getPaymentAmountInUSD(pay), 0),
       0
@@ -4834,34 +4851,139 @@ function PlannerWizardWorkspace() {
       (s: number, pay: any) => s + getPaymentAmountInUSD(pay),
       0
     );
-    const remainingBalance = Math.max(0, combinedBilled - invoicePaid - advancePaid);
-    if (remainingBalance <= 0.01) return null;
+    const rawBalance = Number((combinedBilled - invoicePaid - advancePaid).toFixed(2));
 
-    const unpaidSupplementaryCount = activeInvs.filter((inv: any) => {
-      const isSup =
-        String(inv.invoice_number || '').endsWith('-SUP') ||
-        String(inv.agency_note || '').toLowerCase().includes('supplementary');
-      if (!isSup) return false;
-      const paid = (inv.payments || []).reduce((ps: number, pay: any) => ps + getPaymentAmountInUSD(pay), 0);
-      return Number(inv.amount || 0) - paid > 0.01;
-    }).length;
+    // Case 1: Customer Refund Due (must be refunded & shared before the final date of the tour)
+    if (rawBalance < -0.01) {
+      const refundAmt = Math.abs(rawBalance);
+      const formattedRefund = refundAmt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      const isOverdue = Boolean(endDateStr && todayStr > endDateStr);
+      return {
+        kind: 'refund' as const,
+        severity: isOverdue ? ('urgent' as const) : ('refund' as const),
+        title: isOverdue ? 'Overdue Guest Refund' : 'Guest Refund Due Before Tour End',
+        remainingBalance: rawBalance,
+        startDateStr,
+        endDateStr,
+        unpaidSupplementaryCount: 0,
+        message: isOverdue
+          ? `OVERDUE REFUND: USD ${formattedRefund} was due to the guest before the tour ended on ${endDateStr}. Refund and share voucher immediately.`
+          : `Customer refund of USD ${formattedRefund} must be disbursed & shared with the guest before the final date of the tour${endDateStr ? ` (${endDateStr})` : ''}.`,
+      };
+    }
 
-    const formattedBal = remainingBalance.toLocaleString(undefined, {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    });
-    const extraSuffix =
-      unpaidSupplementaryCount > 0
-        ? ` (includes ${unpaidSupplementaryCount} extra/supplementary invoice${unpaidSupplementaryCount > 1 ? 's' : ''})`
-        : '';
+    // Case 2: Customer Payment Pending (must be collected before tour starts; urgent if already started)
+    if (rawBalance > 0.01) {
+      const unpaidSupplementaryCount = activeInvs.filter((inv: any) => {
+        const isSup =
+          String(inv.invoice_number || '').endsWith('-SUP') ||
+          String(inv.agency_note || '').toLowerCase().includes('supplementary');
+        if (!isSup) return false;
+        const paid = (inv.payments || []).reduce((ps: number, pay: any) => ps + getPaymentAmountInUSD(pay), 0);
+        return Number(inv.amount || 0) - paid > 0.01;
+      }).length;
+
+      const formattedBal = rawBalance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      const extraSuffix =
+        unpaidSupplementaryCount > 0
+          ? ` (includes ${unpaidSupplementaryCount} extra/supplementary invoice${unpaidSupplementaryCount > 1 ? 's' : ''})`
+          : '';
+      const hasStarted = Boolean(startDateStr && todayStr >= startDateStr);
+
+      return {
+        kind: 'collection' as const,
+        severity: hasStarted ? ('urgent' as const) : ('warning' as const),
+        title: hasStarted ? 'Overdue Guest Payment' : 'Guest Payment Due Before Tour Start',
+        remainingBalance: rawBalance,
+        startDateStr,
+        endDateStr,
+        unpaidSupplementaryCount,
+        message: hasStarted
+          ? `Unpaid balance after tour start (${startDateStr}): USD ${formattedBal} still pending collection${extraSuffix}.`
+          : `Guest payment of USD ${formattedBal} must be collected before the tour starts${startDateStr ? ` (${startDateStr})` : ''}${extraSuffix}.`,
+      };
+    }
+
+    return null;
+  }, [guideRfqDetails, touristData, tripData, dbActivities, customerInvoices, customerAdvancePayments, tourLockedBuyingRate, defaultUsdLkrRate]);
+
+  // Alert flag for Finance Controlling when any Accepted Hotel PO is not fully paid before its check-in date
+  const unpaidHotelCheckInAlert = useMemo(() => {
+    const hotelPos = (purchaseOrders || []).filter(
+      (po: any) => po.vendor_type === 'hotel' && po.status === 'Accepted'
+    );
+    if (hotelPos.length === 0) return null;
+
+    const toYmd = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const todayStr = toYmd(new Date());
+    const activeRate = tourLockedBuyingRate || defaultUsdLkrRate || 300;
+
+    const unpaidList: Array<{ poNumber: string; hotelName: string; checkIn: string; balanceLkr: number; isOverdue: boolean }> = [];
+
+    for (const po of hotelPos) {
+      const poItems: any[] = po.items || [];
+      const agreedLkr =
+        poItems.length > 0 && poItems.every((i: any) => i.total_price_lkr != null)
+          ? poItems.reduce((sum: number, i: any) => sum + Number(i.total_price_lkr || 0), 0)
+          : null;
+      const poValLkr =
+        po.currency === 'LKR'
+          ? Number(po.total_amount || 0)
+          : agreedLkr !== null
+            ? agreedLkr
+            : Number(po.total_amount || 0) * activeRate;
+
+      const advPays = po.advance_payments || [];
+      const invPays = (po.invoices || []).flatMap((inv: any) => inv.payments || []);
+      const totalPaidLkr = [...advPays, ...invPays].reduce(
+        (sum: number, pay: any) => sum + Number(pay.amount || 0) * Number(pay.exchange_rate || 1.0),
+        0
+      );
+      const balanceLkr = Number((poValLkr - totalPaidLkr).toFixed(2));
+      if (balanceLkr <= 50) continue; // Fully paid (within small rounding tolerance)
+
+      // Determine earliest check-in date for this hotel PO
+      const matchedBlock = (poBlocks || []).find((b: any) => b.id === po.po_block_id);
+      const blockDates = (matchedBlock?.daily_activities || [])
+        .filter((a: any) => a.activity_type === 'sleep')
+        .map((a: any) => String(a.service_date || a.tour_itineraries?.date || '').slice(0, 10))
+        .filter((d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d))
+        .sort();
+      const fallbackDates = (dbActivities || [])
+        .filter((a: any) => a.activity_type === 'sleep' && po.hotel_id && a.hotel_id === po.hotel_id)
+        .map((a: any) => String(a.service_date || a.tour_itineraries?.date || '').slice(0, 10))
+        .filter((d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d))
+        .sort();
+      const checkIn = blockDates[0] || fallbackDates[0] || '';
+      const isOverdue = Boolean(checkIn && todayStr >= checkIn);
+
+      unpaidList.push({
+        poNumber: po.po_number,
+        hotelName: po.vendor_name || 'Hotel',
+        checkIn,
+        balanceLkr,
+        isOverdue,
+      });
+    }
+
+    if (unpaidList.length === 0) return null;
+    const hasOverdue = unpaidList.some((h) => h.isOverdue);
+    const details = unpaidList
+      .map(
+        (h) =>
+          `${h.hotelName} (${h.poNumber}${h.checkIn ? `, Check-in ${h.checkIn}` : ''}: LKR ${h.balanceLkr.toLocaleString('en-LK', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} due)`
+      )
+      .join('; ');
 
     return {
-      remainingBalance,
-      startDateStr,
-      unpaidSupplementaryCount,
-      message: `Unpaid balance after tour start (${startDateStr}): USD ${formattedBal} still pending collection${extraSuffix}.`,
+      count: unpaidList.length,
+      hasOverdue,
+      items: unpaidList,
+      title: hasOverdue ? 'Hotel Payment Overdue (Check-in Reached)' : 'Hotel Payment Pending Before Check-in',
+      message: `${unpaidList.length} hotel${unpaidList.length > 1 ? 's' : ''} not fully paid before check-in: ${details}`,
     };
-  }, [guideRfqDetails, touristData, tripData, dbActivities, customerInvoices, customerAdvancePayments, tourLockedBuyingRate, defaultUsdLkrRate]);
+  }, [purchaseOrders, poBlocks, dbActivities, tourLockedBuyingRate, defaultUsdLkrRate]);
   // Helper: check if a selected/accepted Hotel PO has gone 3+ days without a tallied & uploaded supplier invoice
   const getHotelPoInvoiceFollowUpInfo = (po: any, fallbackSelectedAt?: string | null) => {
     if (!po || po.vendor_type !== 'hotel' || po.status === 'Cancelled' || po.status === 'Completed') return null;
@@ -10770,6 +10892,7 @@ ${amendTargetPo
               const isActive = step.id === currentStep.id;
               const isPast = idx < activeIndex;
               const showPaymentAlert = step.id === 'payment-receive' && Boolean(postStartPaymentAlert);
+              const showHotelPayAlert = step.id === 'finance-controlling' && Boolean(unpaidHotelCheckInAlert);
               const mappedTaskStepKey = PLANNER_STEP_TO_TASK_STEP[step.id] || step.id;
               const stepPendingTasks = pendingTasksByStepKey[mappedTaskStepKey] || [];
               const hasPendingTasks = stepPendingTasks.length > 0;
@@ -10784,13 +10907,22 @@ ${amendTargetPo
                   title={[
                     `${idx + 1}. ${step.label}${step.description ? `: ${step.description}` : ''}`,
                     showPaymentAlert && postStartPaymentAlert ? postStartPaymentAlert.message : '',
+                    showHotelPayAlert && unpaidHotelCheckInAlert ? unpaidHotelCheckInAlert.message : '',
                     pendingTasksSummary,
                   ].filter(Boolean).join(' — ')}
                   className={`w-full flex items-start gap-3 rounded-xl transition-all text-left group relative ${isSidebarCollapsed ? 'p-2 justify-center' : 'p-2.5 sm:p-3'
                     } ${isActive
                       ? 'bg-neutral-50 border border-neutral-200 shadow-sm'
                       : showPaymentAlert
-                        ? 'bg-red-50/40 hover:bg-red-50/70 border border-red-200/70'
+                        ? (postStartPaymentAlert?.severity === 'refund'
+                            ? 'bg-indigo-50/50 hover:bg-indigo-50/80 border border-indigo-200/80'
+                            : postStartPaymentAlert?.severity === 'warning'
+                              ? 'bg-amber-50/50 hover:bg-amber-50/80 border border-amber-200/80'
+                              : 'bg-red-50/40 hover:bg-red-50/70 border border-red-200/70')
+                      : showHotelPayAlert
+                        ? (unpaidHotelCheckInAlert?.hasOverdue
+                            ? 'bg-red-50/40 hover:bg-red-50/70 border border-red-200/70'
+                            : 'bg-amber-50/50 hover:bg-amber-50/80 border border-amber-200/80')
                         : hasPendingTasks
                           ? 'bg-amber-50/40 hover:bg-amber-50/70 border border-amber-200/70'
                           : 'hover:bg-neutral-50 border border-transparent'
@@ -10850,13 +10982,56 @@ ${amendTargetPo
                           )}
                           {showPaymentAlert && postStartPaymentAlert && (
                             <span
-                              className="relative inline-flex items-center justify-center shrink-0 px-1.5 py-0.5 rounded-full bg-red-100 text-red-700 border border-red-200 group/flag"
+                              className={`relative inline-flex items-center justify-center shrink-0 px-1.5 py-0.5 rounded-full border group/flag ${
+                                postStartPaymentAlert.severity === 'refund'
+                                  ? 'bg-indigo-100 text-indigo-700 border-indigo-200'
+                                  : postStartPaymentAlert.severity === 'warning'
+                                    ? 'bg-amber-100 text-amber-800 border-amber-300'
+                                    : 'bg-red-100 text-red-700 border-red-200'
+                              }`}
                               title={postStartPaymentAlert.message}
                             >
-                              <Flag className="w-3 h-3 fill-red-600 text-red-600" />
-                              <span className="pointer-events-none opacity-0 group-hover/flag:opacity-100 transition-opacity duration-150 absolute right-0 top-full mt-1.5 z-50 w-60 p-2.5 rounded-xl bg-neutral-900 text-white text-[11px] font-medium leading-snug shadow-xl whitespace-normal text-left">
-                                <span className="font-bold text-red-300 block mb-0.5">Pending Payment Alert</span>
+                              <Flag className={`w-3 h-3 ${
+                                postStartPaymentAlert.severity === 'refund'
+                                  ? 'fill-indigo-600 text-indigo-600'
+                                  : postStartPaymentAlert.severity === 'warning'
+                                    ? 'fill-amber-600 text-amber-600'
+                                    : 'fill-red-600 text-red-600'
+                              }`} />
+                              <span className="pointer-events-none opacity-0 group-hover/flag:opacity-100 transition-opacity duration-150 absolute right-0 top-full mt-1.5 z-50 w-64 p-2.5 rounded-xl bg-neutral-900 text-white text-[11px] font-medium leading-snug shadow-xl whitespace-normal text-left">
+                                <span className={`font-bold block mb-0.5 ${
+                                  postStartPaymentAlert.severity === 'refund'
+                                    ? 'text-indigo-300'
+                                    : postStartPaymentAlert.severity === 'warning'
+                                      ? 'text-amber-300'
+                                      : 'text-red-300'
+                                }`}>{postStartPaymentAlert.title}</span>
                                 {postStartPaymentAlert.message}
+                              </span>
+                            </span>
+                          )}
+                          {showHotelPayAlert && unpaidHotelCheckInAlert && (
+                            <span
+                              className={`relative inline-flex items-center justify-center gap-0.5 shrink-0 px-1.5 py-0.5 rounded-full border group/hflag ${
+                                unpaidHotelCheckInAlert.hasOverdue
+                                  ? 'bg-red-100 text-red-700 border-red-200'
+                                  : 'bg-amber-100 text-amber-800 border-amber-300'
+                              }`}
+                              title={unpaidHotelCheckInAlert.message}
+                            >
+                              <Flag className={`w-3 h-3 ${unpaidHotelCheckInAlert.hasOverdue ? 'fill-red-600 text-red-600' : 'fill-amber-600 text-amber-600'}`} />
+                              <span className="text-[9px] font-extrabold leading-none">{unpaidHotelCheckInAlert.count}</span>
+                              <span className="pointer-events-none opacity-0 group-hover/hflag:opacity-100 transition-opacity duration-150 absolute right-0 top-full mt-1.5 z-50 w-72 p-2.5 rounded-xl bg-neutral-900 text-white text-[11px] font-medium leading-snug shadow-xl whitespace-normal text-left">
+                                <span className={`font-bold block mb-1 ${unpaidHotelCheckInAlert.hasOverdue ? 'text-red-300' : 'text-amber-300'}`}>
+                                  {unpaidHotelCheckInAlert.title}
+                                </span>
+                                <span className="space-y-1 block">
+                                  {unpaidHotelCheckInAlert.items.map((h) => (
+                                    <span key={h.poNumber} className="block text-[10px] text-neutral-200">
+                                      • <strong>{h.hotelName}</strong> ({h.poNumber}{h.checkIn ? ` · Check-in ${h.checkIn}` : ''}) — LKR {h.balanceLkr.toLocaleString('en-LK', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} due
+                                    </span>
+                                  ))}
+                                </span>
                               </span>
                             </span>
                           )}
@@ -21842,20 +22017,54 @@ ${amendTargetPo
                                             );
                                           }
 
+                                          const isRefundPay = Number(p.amount || 0) < 0;
                                           return (
-                                            <div key={p.id} className="p-3 bg-white border border-neutral-150 rounded-xl flex items-center justify-between text-[11px] shadow-sm animate-in fade-in">
+                                            <div key={p.id} className={`p-3 border rounded-xl flex items-center justify-between text-[11px] shadow-sm animate-in fade-in ${isRefundPay ? 'bg-indigo-50/40 border-indigo-200' : 'bg-white border-neutral-150'}`}>
                                               <div>
-                                                <span className="font-bold text-neutral-700 block">{p.payment_method}</span>
+                                                <div className="flex items-center gap-1.5">
+                                                  <span className="font-bold text-neutral-700">{p.payment_method}</span>
+                                                  {isRefundPay && (
+                                                    <span className="px-1.5 py-0.5 rounded-full bg-indigo-100 text-indigo-800 border border-indigo-200 text-[9px] font-bold uppercase">
+                                                      Refund
+                                                    </span>
+                                                  )}
+                                                </div>
                                                 <span className="text-[10px] text-neutral-450 block font-mono">{p.transaction_id || 'No Ref / Tx ID'}</span>
                                               </div>
                                               <div className="text-right flex flex-col items-end gap-0.5">
-                                                <span className="font-mono font-bold text-emerald-800 block">
+                                                <span className={`font-mono font-bold block ${isRefundPay ? 'text-indigo-800' : 'text-emerald-800'}`}>
                                                   {p.currency || inv.currency || 'USD'} {Number(p.amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                                                 </span>
                                                 <span className="text-[9px] text-neutral-400 font-mono block">
                                                   {p.payment_date ? new Date(p.payment_date).toLocaleDateString(undefined, { dateStyle: 'short' }) : new Date(p.created_at).toLocaleDateString(undefined, { dateStyle: 'short' })}
                                                 </span>
-                                                <div className="flex items-center gap-1.5 mt-0.5">
+                                                <div className="flex flex-wrap items-center justify-end gap-1.5 mt-0.5">
+                                                  {p.attachment_url && (
+                                                    <button
+                                                      type="button"
+                                                      onClick={async () => {
+                                                        try {
+                                                          if (/^https?:\/\//i.test(p.attachment_url)) {
+                                                            window.open(p.attachment_url, '_blank');
+                                                            return;
+                                                          }
+                                                          const res = await getPayslipSignedUrlAction(p.attachment_url);
+                                                          if (res.success && res.url) {
+                                                            window.open(res.url, '_blank');
+                                                          } else {
+                                                            alert('Failed to open payment proof: ' + (res.error || 'Unknown error'));
+                                                          }
+                                                        } catch (err: any) {
+                                                          alert('Error opening payment proof: ' + err.message);
+                                                        }
+                                                      }}
+                                                      className="flex items-center gap-1 text-[10px] font-bold text-indigo-800 hover:text-indigo-950 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 px-2 py-0.5 rounded-lg transition-all cursor-pointer shadow-2xs"
+                                                      title={isRefundPay ? 'View Signed Refund Voucher / Proof' : 'View Uploaded Bank Slip / Payment Proof'}
+                                                    >
+                                                      <FileText className="w-3 h-3 text-indigo-700" />
+                                                      <span>{isRefundPay ? 'View Signed Voucher' : 'View Slip / Proof'}</span>
+                                                    </button>
+                                                  )}
                                                   <button
                                                     type="button"
                                                     onClick={() => handleOpenEditPayment(p)}
