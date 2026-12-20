@@ -328,22 +328,49 @@ export function HotelGuestExtractModal({
 
   const computedNights = useMemo(() => diffNights(checkIn, checkOut), [checkIn, checkOut]);
 
-  const resolvePoBlockIdForHotel = (hId?: string, explicitBlockId?: string): string | undefined => {
+  const resolvePoBlockIdForHotel = (
+    hId?: string,
+    explicitBlockId?: string,
+    hName?: string
+  ): string | undefined => {
     if (explicitBlockId) return explicitBlockId;
-    if (!hId || !Array.isArray(poBlocks)) return undefined;
-    const match = poBlocks.find(
-      (b: any) =>
-        b?.block_type === 'hotel' &&
-        (b?.vendor_id === hId ||
-          (Array.isArray(b?.items) && b.items.some((it: any) => it?.hotel_id === hId || it?.daily_activity?.hotel_id === hId)))
+    if (!Array.isArray(poBlocks) || poBlocks.length === 0) return undefined;
+    const normalizedName = (hName || '').trim().toLowerCase();
+    const hotelBlocks = poBlocks.filter(
+      (b: any) => b?.block_type === 'sleep' || b?.block_type === 'hotel'
     );
-    return match?.id;
+
+    if (hId) {
+      const byId = hotelBlocks.find(
+        (b: any) =>
+          b?.vendor_id === hId ||
+          (Array.isArray(b?.daily_activities) &&
+            b.daily_activities.some((da: any) => da?.hotel_id === hId)) ||
+          (Array.isArray(b?.items) &&
+            b.items.some((it: any) => it?.hotel_id === hId || it?.daily_activity?.hotel_id === hId))
+      );
+      if (byId?.id) return byId.id;
+    }
+
+    if (normalizedName) {
+      const byName = hotelBlocks.find(
+        (b: any) =>
+          String(b?.name || '').toLowerCase().includes(normalizedName) ||
+          (Array.isArray(b?.daily_activities) &&
+            b.daily_activities.some((da: any) =>
+              String(da?.title || '').trim().toLowerCase() === normalizedName
+            ))
+      );
+      if (byName?.id) return byName.id;
+    }
+
+    return undefined;
   };
 
   const applyPreset = (preset: HotelStayPreset) => {
     setSelectedHotelKey(preset.key);
     setSelectedHotelId(preset.hotelId);
-    setSelectedPoBlockId(resolvePoBlockIdForHotel(preset.hotelId, preset.poBlockId));
+    setSelectedPoBlockId(resolvePoBlockIdForHotel(preset.hotelId, preset.poBlockId, preset.hotelName));
     setHotelName(preset.hotelName);
     setToEmail(preset.hotelEmail || '');
     setCheckIn(preset.checkIn || '');
@@ -400,7 +427,7 @@ export function HotelGuestExtractModal({
       const h = (masterHotels || []).find((x: any) => String(x.id) === id);
       if (h) {
         setSelectedHotelId(h.id);
-        setSelectedPoBlockId(resolvePoBlockIdForHotel(h.id));
+        setSelectedPoBlockId(resolvePoBlockIdForHotel(h.id, undefined, h.name));
         setHotelName(h.name || '');
         setToEmail(h.reservation_email || h.sales_email || h.email || '');
         const cIn = checkIn || touristData.preferences?.arrival_date || '';
@@ -665,6 +692,9 @@ export function HotelGuestExtractModal({
         xlsxFilename = getExcelFilename();
       }
 
+      const resolvedBlockId =
+        selectedPoBlockId || resolvePoBlockIdForHotel(selectedHotelId, undefined, hotelName);
+
       const res = await sendHotelGuestListEmailAction({
         to: toEmail.trim(),
         cc: ccEmail.trim() || undefined,
@@ -673,7 +703,7 @@ export function HotelGuestExtractModal({
         xlsxBase64,
         xlsxFilename,
         tourId: tourId || undefined,
-        poBlockId: selectedPoBlockId || undefined,
+        poBlockId: resolvedBlockId || undefined,
         vendorId: selectedHotelId || undefined,
         vendorName: hotelName.trim() || undefined,
       });
@@ -681,7 +711,7 @@ export function HotelGuestExtractModal({
       if (res.success) {
         setSendFeedback({
           type: 'success',
-          text: `Guest details email sent successfully to ${toEmail.trim()}${attachExcel ? ' (with Excel attachment)' : ''}.`,
+          text: `Guest details email sent successfully to ${toEmail.trim()}${attachExcel ? ' (with Excel attachment)' : ''}${res.loggedToHistory ? ' and recorded in Email Dispatch History.' : '.'}`,
         });
         onEmailSent?.();
       } else {

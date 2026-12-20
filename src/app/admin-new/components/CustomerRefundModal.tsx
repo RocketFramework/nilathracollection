@@ -128,11 +128,11 @@ export default function CustomerRefundModal({
 
         setSaving(true);
         try {
-            const noteParts = [
-                `[Customer Refund — ${method}]`,
-                staffName.trim() ? `Disbursed by: ${staffName.trim()}` : null,
+            const refParts = [
+                reference.trim() || `REFUND-${invoice.invoice_number}`,
+                staffName.trim() ? `by ${staffName.trim()}` : null,
                 notes.trim() || null,
-            ].filter(Boolean).join(' | ');
+            ].filter(Boolean).join(' · ');
 
             const res = await registerCustomerPaymentAction({
                 tour_id: tourId,
@@ -142,9 +142,8 @@ export default function CustomerRefundModal({
                 exchange_rate: parsedFx,
                 payment_date: refundDate,
                 payment_method: method,
-                transaction_id: reference.trim() || `REFUND-${invoice.invoice_number}`,
+                transaction_id: refParts,
                 attachment_url: voucherUrl || undefined,
-                notes: noteParts,
             });
 
             if (!res.success) {

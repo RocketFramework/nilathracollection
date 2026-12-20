@@ -245,6 +245,15 @@ import PoVariationModal from './components/PoVariationModal';
 import CustomerAdjustmentModal from './components/CustomerAdjustmentModal';
 import CustomerRefundModal from './components/CustomerRefundModal';
 import { generateCustomerRefundVoucherPdf } from '@/utils/customer-refund-voucher-pdf';
+import { evaluateWorkflowAlerts, getHighestAlertSeverity, evaluateCompanionsStatus, hasSharedGuestDetailsForHotel } from '@/services/workflow-alerts.engine';
+import {
+  getWorkflowNotificationRulesAction,
+  getTourWorkflowAlertDismissalsAction,
+  dismissTourWorkflowAlertAction,
+  restoreTourWorkflowAlertAction,
+} from '@/actions/workflow-notification.actions';
+import type { TourWorkflowAlertDismissalDTO } from '@/dtos/workflow-alert.dto';
+import StepWorkflowAlertsBanner from './components/StepWorkflowAlertsBanner';
 import TouristActivityAndRoutePreferences from './components/TouristActivityAndRoutePreferences';
 import ProposedHotelsStep from './components/ProposedHotelsStep';
 import { getTourPlanningScheduleAction, listAllHotelsForProposalAction, saveTourActivitySelectionsAction } from '../../actions/tour-planning.actions';
@@ -4508,6 +4517,8 @@ function PlannerWizardWorkspace() {
 
   // Readable tour code (TR-YYYY-NNNN) printed on POs, invoices and vouchers
   const [tourCode, setTourCode] = useState<string | null>(null);
+  const [copiedBankRefKey, setCopiedBankRefKey] = useState<string | null>(null);
+  const [expandedSupersededPos, setExpandedSupersededPos] = useState<Record<string, boolean>>({});
   useEffect(() => {
     if (!tourId || tourId === 'draft-tour') { setTourCode(null); return; }
     getTourCodeAction(tourId).then(res => setTourCode(res.success ? (res.tourCode || null) : null));
@@ -4800,13 +4811,70 @@ function PlannerWizardWorkspace() {
     return effectiveRate > 0 ? amt / effectiveRate : amt;
   };
 
-  // Alert flag for Collect Tourist Payment:
-  // 1) Customer payment due before tour start (amber) or overdue after tour start (red)
-  // 2) Customer refund due before the final date of the tour (indigo/red)
-  const postStartPaymentAlert = useMemo(() => {
-    const activeInvs = (customerInvoices || []).filter((i: any) => i.status !== 'Cancelled');
-    if (activeInvs.length === 0) return null;
+  // Admin-configurable workflow step notification toggles & thresholds
+  const [workflowRuleConfigMap, setWorkflowRuleConfigMap] = useState<Record<string, { enabled: boolean; thresholdDays: number | null }>>({});
+  const [dismissedWorkflowAlerts, setDismissedWorkflowAlerts] = useState<Record<string, TourWorkflowAlertDismissalDTO>>({});
 
+  useEffect(() => {
+    if (!tourId || tourId === 'draft-tour') {
+      setDismissedWorkflowAlerts({});
+      return;
+    }
+    let active = true;
+    getTourWorkflowAlertDismissalsAction(tourId)
+      .then((res) => {
+        if (!active || !res.success || !Array.isArray(res.dismissals)) return;
+        const map: Record<string, TourWorkflowAlertDismissalDTO> = {};
+        res.dismissals.forEach((d) => {
+          map[d.ruleKey] = d;
+        });
+        setDismissedWorkflowAlerts(map);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [tourId]);
+
+  const handleDismissWorkflowAlert = async (ruleKey: string, reason: string) => {
+    if (!tourId) return;
+    const res = await dismissTourWorkflowAlertAction(tourId, ruleKey, reason);
+    if (res.success && res.dismissal) {
+      setDismissedWorkflowAlerts((prev) => ({ ...prev, [ruleKey]: res.dismissal! }));
+    } else if (res.error) {
+      alert(res.error);
+    }
+  };
+
+  const handleRestoreWorkflowAlert = async (ruleKey: string) => {
+    if (!tourId) return;
+    const res = await restoreTourWorkflowAlertAction(tourId, ruleKey);
+    if (res.success) {
+      setDismissedWorkflowAlerts((prev) => {
+        const next = { ...prev };
+        delete next[ruleKey];
+        return next;
+      });
+    } else if (res.error) {
+      alert(res.error);
+    }
+  };
+
+  useEffect(() => {
+    let active = true;
+    getWorkflowNotificationRulesAction()
+      .then((res) => {
+        if (!active || !res.success || !Array.isArray(res.rules)) return;
+        const map: Record<string, { enabled: boolean; thresholdDays: number | null }> = {};
+        res.rules.forEach((r: any) => {
+          map[r.ruleKey] = { enabled: Boolean(r.enabled), thresholdDays: r.thresholdDays ?? null };
+        });
+        setWorkflowRuleConfigMap(map);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
+
+  // Scalable rule engine: evaluates all enabled step notifications grouped by stepId
+  const rawWorkflowAlertsByStep = useMemo(() => {
     const toYmd = (d: Date) =>
       `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     const todayStr = toYmd(new Date());
@@ -4827,7 +4895,6 @@ function PlannerWizardWorkspace() {
       }
     }
 
-    // Derive final date of the tour from latest activity date or arrival_date + duration_days - 1
     const activityDates = (dbActivities || [])
       .map((a: any) => String(a.service_date || a.tour_itineraries?.date || '').slice(0, 10))
       .filter((d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d))
@@ -4842,148 +4909,60 @@ function PlannerWizardWorkspace() {
       }
     }
 
-    const combinedBilled = Number(activeInvs.reduce((s: number, i: any) => s + Number(i.amount || 0), 0).toFixed(2));
-    const invoicePaid = activeInvs.reduce(
-      (s: number, i: any) => s + (i.payments || []).reduce((ps: number, pay: any) => ps + getPaymentAmountInUSD(pay), 0),
-      0
-    );
-    const advancePaid = (customerAdvancePayments || []).reduce(
-      (s: number, pay: any) => s + getPaymentAmountInUSD(pay),
-      0
-    );
-    const rawBalance = Number((combinedBilled - invoicePaid - advancePaid).toFixed(2));
-
-    // Case 1: Customer Refund Due (must be refunded & shared before the final date of the tour)
-    if (rawBalance < -0.01) {
-      const refundAmt = Math.abs(rawBalance);
-      const formattedRefund = refundAmt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-      const isOverdue = Boolean(endDateStr && todayStr > endDateStr);
-      return {
-        kind: 'refund' as const,
-        severity: isOverdue ? ('urgent' as const) : ('refund' as const),
-        title: isOverdue ? 'Overdue Guest Refund' : 'Guest Refund Due Before Tour End',
-        remainingBalance: rawBalance,
+    return evaluateWorkflowAlerts(
+      {
+        todayStr,
         startDateStr,
         endDateStr,
-        unpaidSupplementaryCount: 0,
-        message: isOverdue
-          ? `OVERDUE REFUND: USD ${formattedRefund} was due to the guest before the tour ended on ${endDateStr}. Refund and share voucher immediately.`
-          : `Customer refund of USD ${formattedRefund} must be disbursed & shared with the guest before the final date of the tour${endDateStr ? ` (${endDateStr})` : ''}.`,
-      };
-    }
-
-    // Case 2: Customer Payment Pending (must be collected before tour starts; urgent if already started)
-    if (rawBalance > 0.01) {
-      const unpaidSupplementaryCount = activeInvs.filter((inv: any) => {
-        const isSup =
-          String(inv.invoice_number || '').endsWith('-SUP') ||
-          String(inv.agency_note || '').toLowerCase().includes('supplementary');
-        if (!isSup) return false;
-        const paid = (inv.payments || []).reduce((ps: number, pay: any) => ps + getPaymentAmountInUSD(pay), 0);
-        return Number(inv.amount || 0) - paid > 0.01;
-      }).length;
-
-      const formattedBal = rawBalance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-      const extraSuffix =
-        unpaidSupplementaryCount > 0
-          ? ` (includes ${unpaidSupplementaryCount} extra/supplementary invoice${unpaidSupplementaryCount > 1 ? 's' : ''})`
-          : '';
-      const hasStarted = Boolean(startDateStr && todayStr >= startDateStr);
-
-      return {
-        kind: 'collection' as const,
-        severity: hasStarted ? ('urgent' as const) : ('warning' as const),
-        title: hasStarted ? 'Overdue Guest Payment' : 'Guest Payment Due Before Tour Start',
-        remainingBalance: rawBalance,
-        startDateStr,
-        endDateStr,
-        unpaidSupplementaryCount,
-        message: hasStarted
-          ? `Unpaid balance after tour start (${startDateStr}): USD ${formattedBal} still pending collection${extraSuffix}.`
-          : `Guest payment of USD ${formattedBal} must be collected before the tour starts${startDateStr ? ` (${startDateStr})` : ''}${extraSuffix}.`,
-      };
-    }
-
-    return null;
-  }, [guideRfqDetails, touristData, tripData, dbActivities, customerInvoices, customerAdvancePayments, tourLockedBuyingRate, defaultUsdLkrRate]);
-
-  // Alert flag for Finance Controlling when any Accepted Hotel PO is not fully paid before its check-in date
-  const unpaidHotelCheckInAlert = useMemo(() => {
-    const hotelPos = (purchaseOrders || []).filter(
-      (po: any) => po.vendor_type === 'hotel' && po.status === 'Accepted'
+        customerInvoices: customerInvoices || [],
+        customerAdvancePayments: customerAdvancePayments || [],
+        purchaseOrders: purchaseOrders || [],
+        poBlocks: poBlocks || [],
+        dbActivities: dbActivities || [],
+        rfqEmails: rfqEmails || [],
+        rfpEmails: rfpEmails || [],
+        touristData,
+        activeUsdLkrRate: tourLockedBuyingRate || defaultUsdLkrRate || 300,
+        getPaymentAmountInUSD,
+      },
+      workflowRuleConfigMap
     );
-    if (hotelPos.length === 0) return null;
+  }, [
+    guideRfqDetails,
+    touristData,
+    tripData,
+    dbActivities,
+    customerInvoices,
+    customerAdvancePayments,
+    purchaseOrders,
+    poBlocks,
+    rfqEmails,
+    rfpEmails,
+    tourLockedBuyingRate,
+    defaultUsdLkrRate,
+    workflowRuleConfigMap,
+  ]);
 
-    const toYmd = (d: Date) =>
-      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    const todayStr = toYmd(new Date());
-    const activeRate = tourLockedBuyingRate || defaultUsdLkrRate || 300;
+  const workflowAlertsByStep = useMemo(() => {
+    const activeByStep: typeof rawWorkflowAlertsByStep = {};
+    Object.entries(rawWorkflowAlertsByStep).forEach(([stepId, alerts]) => {
+      const active = alerts.filter((a) => !dismissedWorkflowAlerts[a.ruleKey]);
+      if (active.length > 0) activeByStep[stepId] = active;
+    });
+    return activeByStep;
+  }, [rawWorkflowAlertsByStep, dismissedWorkflowAlerts]);
 
-    const unpaidList: Array<{ poNumber: string; hotelName: string; checkIn: string; balanceLkr: number; isOverdue: boolean }> = [];
+  const dismissedWorkflowAlertsByStep = useMemo(() => {
+    const byStep: Record<string, Array<{ alert: (typeof rawWorkflowAlertsByStep)[string][number]; dismissal: TourWorkflowAlertDismissalDTO }>> = {};
+    Object.entries(rawWorkflowAlertsByStep).forEach(([stepId, alerts]) => {
+      const list = alerts
+        .filter((a) => Boolean(dismissedWorkflowAlerts[a.ruleKey]))
+        .map((a) => ({ alert: a, dismissal: dismissedWorkflowAlerts[a.ruleKey] }));
+      if (list.length > 0) byStep[stepId] = list;
+    });
+    return byStep;
+  }, [rawWorkflowAlertsByStep, dismissedWorkflowAlerts]);
 
-    for (const po of hotelPos) {
-      const poItems: any[] = po.items || [];
-      const agreedLkr =
-        poItems.length > 0 && poItems.every((i: any) => i.total_price_lkr != null)
-          ? poItems.reduce((sum: number, i: any) => sum + Number(i.total_price_lkr || 0), 0)
-          : null;
-      const poValLkr =
-        po.currency === 'LKR'
-          ? Number(po.total_amount || 0)
-          : agreedLkr !== null
-            ? agreedLkr
-            : Number(po.total_amount || 0) * activeRate;
-
-      const advPays = po.advance_payments || [];
-      const invPays = (po.invoices || []).flatMap((inv: any) => inv.payments || []);
-      const totalPaidLkr = [...advPays, ...invPays].reduce(
-        (sum: number, pay: any) => sum + Number(pay.amount || 0) * Number(pay.exchange_rate || 1.0),
-        0
-      );
-      const balanceLkr = Number((poValLkr - totalPaidLkr).toFixed(2));
-      if (balanceLkr <= 50) continue; // Fully paid (within small rounding tolerance)
-
-      // Determine earliest check-in date for this hotel PO
-      const matchedBlock = (poBlocks || []).find((b: any) => b.id === po.po_block_id);
-      const blockDates = (matchedBlock?.daily_activities || [])
-        .filter((a: any) => a.activity_type === 'sleep')
-        .map((a: any) => String(a.service_date || a.tour_itineraries?.date || '').slice(0, 10))
-        .filter((d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d))
-        .sort();
-      const fallbackDates = (dbActivities || [])
-        .filter((a: any) => a.activity_type === 'sleep' && po.hotel_id && a.hotel_id === po.hotel_id)
-        .map((a: any) => String(a.service_date || a.tour_itineraries?.date || '').slice(0, 10))
-        .filter((d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d))
-        .sort();
-      const checkIn = blockDates[0] || fallbackDates[0] || '';
-      const isOverdue = Boolean(checkIn && todayStr >= checkIn);
-
-      unpaidList.push({
-        poNumber: po.po_number,
-        hotelName: po.vendor_name || 'Hotel',
-        checkIn,
-        balanceLkr,
-        isOverdue,
-      });
-    }
-
-    if (unpaidList.length === 0) return null;
-    const hasOverdue = unpaidList.some((h) => h.isOverdue);
-    const details = unpaidList
-      .map(
-        (h) =>
-          `${h.hotelName} (${h.poNumber}${h.checkIn ? `, Check-in ${h.checkIn}` : ''}: LKR ${h.balanceLkr.toLocaleString('en-LK', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} due)`
-      )
-      .join('; ');
-
-    return {
-      count: unpaidList.length,
-      hasOverdue,
-      items: unpaidList,
-      title: hasOverdue ? 'Hotel Payment Overdue (Check-in Reached)' : 'Hotel Payment Pending Before Check-in',
-      message: `${unpaidList.length} hotel${unpaidList.length > 1 ? 's' : ''} not fully paid before check-in: ${details}`,
-    };
-  }, [purchaseOrders, poBlocks, dbActivities, tourLockedBuyingRate, defaultUsdLkrRate]);
   // Helper: check if a selected/accepted Hotel PO has gone 3+ days without a tallied & uploaded supplier invoice
   const getHotelPoInvoiceFollowUpInfo = (po: any, fallbackSelectedAt?: string | null) => {
     if (!po || po.vendor_type !== 'hotel' || po.status === 'Cancelled' || po.status === 'Completed') return null;
@@ -10891,8 +10870,12 @@ ${amendTargetPo
               const StepIcon = step.icon;
               const isActive = step.id === currentStep.id;
               const isPast = idx < activeIndex;
-              const showPaymentAlert = step.id === 'payment-receive' && Boolean(postStartPaymentAlert);
-              const showHotelPayAlert = step.id === 'finance-controlling' && Boolean(unpaidHotelCheckInAlert);
+              const stepWorkflowAlerts = workflowAlertsByStep[step.id] || [];
+              const hasWorkflowAlerts = stepWorkflowAlerts.length > 0;
+              const topAlertSeverity = hasWorkflowAlerts ? getHighestAlertSeverity(stepWorkflowAlerts) : null;
+              const workflowAlertsSummary = hasWorkflowAlerts
+                ? stepWorkflowAlerts.map((a) => `${a.title}: ${a.message}`).join(' | ')
+                : '';
               const mappedTaskStepKey = PLANNER_STEP_TO_TASK_STEP[step.id] || step.id;
               const stepPendingTasks = pendingTasksByStepKey[mappedTaskStepKey] || [];
               const hasPendingTasks = stepPendingTasks.length > 0;
@@ -10906,23 +10889,18 @@ ${amendTargetPo
                   onClick={() => handleStepClick(idx)}
                   title={[
                     `${idx + 1}. ${step.label}${step.description ? `: ${step.description}` : ''}`,
-                    showPaymentAlert && postStartPaymentAlert ? postStartPaymentAlert.message : '',
-                    showHotelPayAlert && unpaidHotelCheckInAlert ? unpaidHotelCheckInAlert.message : '',
+                    workflowAlertsSummary,
                     pendingTasksSummary,
                   ].filter(Boolean).join(' — ')}
                   className={`w-full flex items-start gap-3 rounded-xl transition-all text-left group relative ${isSidebarCollapsed ? 'p-2 justify-center' : 'p-2.5 sm:p-3'
                     } ${isActive
                       ? 'bg-neutral-50 border border-neutral-200 shadow-sm'
-                      : showPaymentAlert
-                        ? (postStartPaymentAlert?.severity === 'refund'
-                            ? 'bg-indigo-50/50 hover:bg-indigo-50/80 border border-indigo-200/80'
-                            : postStartPaymentAlert?.severity === 'warning'
-                              ? 'bg-amber-50/50 hover:bg-amber-50/80 border border-amber-200/80'
-                              : 'bg-red-50/40 hover:bg-red-50/70 border border-red-200/70')
-                      : showHotelPayAlert
-                        ? (unpaidHotelCheckInAlert?.hasOverdue
+                      : hasWorkflowAlerts
+                        ? (topAlertSeverity === 'urgent'
                             ? 'bg-red-50/40 hover:bg-red-50/70 border border-red-200/70'
-                            : 'bg-amber-50/50 hover:bg-amber-50/80 border border-amber-200/80')
+                            : topAlertSeverity === 'refund'
+                              ? 'bg-indigo-50/50 hover:bg-indigo-50/80 border border-indigo-200/80'
+                              : 'bg-amber-50/50 hover:bg-amber-50/80 border border-amber-200/80')
                         : hasPendingTasks
                           ? 'bg-amber-50/40 hover:bg-amber-50/70 border border-amber-200/70'
                           : 'hover:bg-neutral-50 border border-transparent'
@@ -10937,8 +10915,8 @@ ${amendTargetPo
                     }`}
                   >
                     {isPast ? <CheckCircle className="w-4 h-4" /> : <StepIcon className="w-4 h-4" />}
-                    {isSidebarCollapsed && (showPaymentAlert || hasPendingTasks) && (
-                      <span className={`absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full text-white flex items-center justify-center shadow-sm ${showPaymentAlert ? 'bg-red-600' : 'bg-amber-500'}`}>
+                    {isSidebarCollapsed && (hasWorkflowAlerts || hasPendingTasks) && (
+                      <span className={`absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full text-white flex items-center justify-center shadow-sm ${hasWorkflowAlerts ? (topAlertSeverity === 'urgent' ? 'bg-red-600' : topAlertSeverity === 'refund' ? 'bg-indigo-600' : 'bg-amber-500') : 'bg-amber-500'}`}>
                         <Flag className="w-2.5 h-2.5 fill-current" />
                       </span>
                     )}
@@ -10980,58 +10958,56 @@ ${amendTargetPo
                               </span>
                             </span>
                           )}
-                          {showPaymentAlert && postStartPaymentAlert && (
+                          {hasWorkflowAlerts && (
                             <span
-                              className={`relative inline-flex items-center justify-center shrink-0 px-1.5 py-0.5 rounded-full border group/flag ${
-                                postStartPaymentAlert.severity === 'refund'
-                                  ? 'bg-indigo-100 text-indigo-700 border-indigo-200'
-                                  : postStartPaymentAlert.severity === 'warning'
-                                    ? 'bg-amber-100 text-amber-800 border-amber-300'
-                                    : 'bg-red-100 text-red-700 border-red-200'
+                              className={`relative inline-flex items-center justify-center gap-0.5 shrink-0 px-1.5 py-0.5 rounded-full border group/wflag ${
+                                topAlertSeverity === 'urgent'
+                                  ? 'bg-red-100 text-red-700 border-red-200'
+                                  : topAlertSeverity === 'refund'
+                                    ? 'bg-indigo-100 text-indigo-700 border-indigo-200'
+                                    : 'bg-amber-100 text-amber-800 border-amber-300'
                               }`}
-                              title={postStartPaymentAlert.message}
+                              title={workflowAlertsSummary}
                             >
                               <Flag className={`w-3 h-3 ${
-                                postStartPaymentAlert.severity === 'refund'
-                                  ? 'fill-indigo-600 text-indigo-600'
-                                  : postStartPaymentAlert.severity === 'warning'
-                                    ? 'fill-amber-600 text-amber-600'
-                                    : 'fill-red-600 text-red-600'
+                                topAlertSeverity === 'urgent'
+                                  ? 'fill-red-600 text-red-600'
+                                  : topAlertSeverity === 'refund'
+                                    ? 'fill-indigo-600 text-indigo-600'
+                                    : 'fill-amber-600 text-amber-600'
                               }`} />
-                              <span className="pointer-events-none opacity-0 group-hover/flag:opacity-100 transition-opacity duration-150 absolute right-0 top-full mt-1.5 z-50 w-64 p-2.5 rounded-xl bg-neutral-900 text-white text-[11px] font-medium leading-snug shadow-xl whitespace-normal text-left">
-                                <span className={`font-bold block mb-0.5 ${
-                                  postStartPaymentAlert.severity === 'refund'
-                                    ? 'text-indigo-300'
-                                    : postStartPaymentAlert.severity === 'warning'
-                                      ? 'text-amber-300'
-                                      : 'text-red-300'
-                                }`}>{postStartPaymentAlert.title}</span>
-                                {postStartPaymentAlert.message}
-                              </span>
-                            </span>
-                          )}
-                          {showHotelPayAlert && unpaidHotelCheckInAlert && (
-                            <span
-                              className={`relative inline-flex items-center justify-center gap-0.5 shrink-0 px-1.5 py-0.5 rounded-full border group/hflag ${
-                                unpaidHotelCheckInAlert.hasOverdue
-                                  ? 'bg-red-100 text-red-700 border-red-200'
-                                  : 'bg-amber-100 text-amber-800 border-amber-300'
-                              }`}
-                              title={unpaidHotelCheckInAlert.message}
-                            >
-                              <Flag className={`w-3 h-3 ${unpaidHotelCheckInAlert.hasOverdue ? 'fill-red-600 text-red-600' : 'fill-amber-600 text-amber-600'}`} />
-                              <span className="text-[9px] font-extrabold leading-none">{unpaidHotelCheckInAlert.count}</span>
-                              <span className="pointer-events-none opacity-0 group-hover/hflag:opacity-100 transition-opacity duration-150 absolute right-0 top-full mt-1.5 z-50 w-72 p-2.5 rounded-xl bg-neutral-900 text-white text-[11px] font-medium leading-snug shadow-xl whitespace-normal text-left">
-                                <span className={`font-bold block mb-1 ${unpaidHotelCheckInAlert.hasOverdue ? 'text-red-300' : 'text-amber-300'}`}>
-                                  {unpaidHotelCheckInAlert.title}
-                                </span>
-                                <span className="space-y-1 block">
-                                  {unpaidHotelCheckInAlert.items.map((h) => (
-                                    <span key={h.poNumber} className="block text-[10px] text-neutral-200">
-                                      • <strong>{h.hotelName}</strong> ({h.poNumber}{h.checkIn ? ` · Check-in ${h.checkIn}` : ''}) — LKR {h.balanceLkr.toLocaleString('en-LK', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} due
+                              {stepWorkflowAlerts.length > 1 && (
+                                <span className="text-[9px] font-extrabold leading-none">{stepWorkflowAlerts.length}</span>
+                              )}
+                              <span className="pointer-events-none opacity-0 group-hover/wflag:opacity-100 transition-opacity duration-150 absolute right-0 top-full mt-1.5 z-50 w-72 p-2.5 rounded-xl bg-neutral-900 text-white text-[11px] font-medium leading-snug shadow-xl whitespace-normal text-left space-y-2">
+                                {stepWorkflowAlerts.map((al) => (
+                                  <span key={al.ruleKey} className="block border-b border-white/10 last:border-b-0 pb-1.5 last:pb-0">
+                                    <span className={`font-bold block mb-0.5 ${
+                                      al.severity === 'urgent'
+                                        ? 'text-red-300'
+                                        : al.severity === 'refund'
+                                          ? 'text-indigo-300'
+                                          : 'text-amber-300'
+                                    }`}>
+                                      {al.title}
                                     </span>
-                                  ))}
-                                </span>
+                                    <span className="block text-[10.5px] text-neutral-200">{al.message}</span>
+                                    {al.details && al.details.length > 0 && (
+                                      <span className="block mt-1 space-y-0.5">
+                                        {al.details.slice(0, 4).map((d, di) => (
+                                          <span key={di} className="block text-[10px] text-neutral-300">
+                                            • <strong>{d.label}</strong>{d.subtext ? ` — ${d.subtext}` : ''}
+                                          </span>
+                                        ))}
+                                        {al.details.length > 4 && (
+                                          <span className="block text-[10px] text-amber-300">
+                                            +{al.details.length - 4} more
+                                          </span>
+                                        )}
+                                      </span>
+                                    )}
+                                  </span>
+                                ))}
                               </span>
                             </span>
                           )}
@@ -11069,6 +11045,15 @@ ${amendTargetPo
                   </div>
                   <AssignTaskButton tourId={tourId || null} plannerStepId={currentStep.id} onTasksChanged={() => reloadTourPendingTasks(tourId)} />
                 </div>
+
+                <StepWorkflowAlertsBanner
+                  tourId={tourId || null}
+                  activeAlerts={workflowAlertsByStep[currentStep.id] || []}
+                  dismissedAlerts={dismissedWorkflowAlertsByStep[currentStep.id] || []}
+                  onDismiss={handleDismissWorkflowAlert}
+                  onRestore={handleRestoreWorkflowAlert}
+                  disabled={isLockedByOther}
+                />
 
                 {/* 1. Tourist Data Workspace Form (Basic Track Step 1) */}
                 {track === 'basic' && currentStep.id === 'tourist-data' ? (
@@ -13260,6 +13245,70 @@ ${amendTargetPo
                       </p>
                     </div>
 
+                    {tourId && (() => {
+                      const activeHotelPos = (purchaseOrders || []).filter(
+                        (po: any) => po.vendor_type === 'hotel' && po.status !== 'Cancelled'
+                      );
+                      if (activeHotelPos.length === 0) return null;
+                      const compStatus = evaluateCompanionsStatus(touristData);
+                      const compOpKey = buildOperationTaskMapKey('tour', tourId, 'collect_guest_companions');
+                      const existingCompTask = operationTasksMap[compOpKey] || null;
+                      if (compStatus.isComplete && !existingCompTask) return null;
+
+                      return (
+                        <div className={`p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                          compStatus.isComplete
+                            ? 'bg-emerald-50/70 border-emerald-200'
+                            : 'bg-rose-50/80 border-rose-200'
+                        }`}>
+                          <div className="space-y-0.5">
+                            <div className="flex items-center gap-2">
+                              <span className={`px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider ${
+                                compStatus.isComplete
+                                  ? 'bg-emerald-700 text-white'
+                                  : 'bg-rose-700 text-white'
+                              }`}>
+                                {compStatus.isComplete ? 'Companions Complete' : 'Action Required — SPOC'}
+                              </span>
+                              <span className={`text-xs font-bold ${compStatus.isComplete ? 'text-emerald-950' : 'text-rose-950'}`}>
+                                {compStatus.isComplete
+                                  ? `All ${compStatus.totalPax} guest & companion profiles filled — ready to click "Share Guest Details" on each hotel.`
+                                  : `Hotel PO created (${activeHotelPos.length}), but Guest & Companion details are incomplete`}
+                              </span>
+                            </div>
+                            {!compStatus.isComplete && (
+                              <p className="text-[11px] text-rose-800/90">
+                                {compStatus.missingSummary}. Assign a task to the tour SPOC to collect full companion details (full name, age/DOB, couple/rooming pairing, and passport number) in the Companions section.
+                              </p>
+                            )}
+                          </div>
+                          <div className="shrink-0">
+                            <OperationTaskButton
+                              tourId={tourId}
+                              entityType="tour"
+                              entityId={tourId}
+                              operationKey="collect_guest_companions"
+                              stepKey="hotel-selection"
+                              assigneeRole="spoc"
+                              title={`Collect full Guest & Companion details (${compStatus.totalPax} pax) for hotel bookings`}
+                              description={`Hotel PO(s) have been created for this tour (${activeHotelPos.map((p: any) => `${p.vendor_name} ${p.po_number}`).join(', ')}), but the Companions section in Tourist Data is incomplete (${compStatus.missingSummary}). Please collect and enter all guest details — full name, age / date of birth, couple / rooming preferences, and passport number — so Guest Details can be shared with each hotel.`}
+                              priority="high"
+                              dueOffsetDays={2}
+                              label="Task: Collect Guest Details (SPOC)"
+                              existingTask={existingCompTask}
+                              onCreated={(link) => {
+                                setOperationTasksMap((prev) => ({
+                                  ...prev,
+                                  [buildOperationTaskMapKey(link.entityType, link.entityId, link.operationKey)]: link,
+                                }));
+                                reloadTourPendingTasks(tourId);
+                              }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })()}
+
                     <div className="space-y-6">
                       {(() => {
                         const accommodationBlocks = poBlocks.filter((b: any) => b.block_type === 'accommodation' || b.block_type === 'sleep');
@@ -13649,6 +13698,28 @@ ${amendTargetPo
                                           >
                                             <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-800" />
                                             <span>Share Guest Details</span>
+                                            {(() => {
+                                              const guestShared = hasSharedGuestDetailsForHotel(
+                                                { po_block_id: block.id, hotel_id: hotel.id, vendor_name: hotel.name },
+                                                rfqEmails || []
+                                              );
+                                              if (guestShared) {
+                                                return (
+                                                  <span className="ml-0.5 px-1.5 py-0.5 rounded-full bg-emerald-700 text-white text-[8px] font-bold">
+                                                    Shared ✓
+                                                  </span>
+                                                );
+                                              }
+                                              const hasBlockPo = (purchaseOrders || []).some(
+                                                (p: any) => p.vendor_type === 'hotel' && p.status !== 'Cancelled' && p.po_block_id === block.id
+                                              );
+                                              if (hasBlockPo && evaluateCompanionsStatus(touristData).isComplete) {
+                                                return (
+                                                  <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" title="Companions filled & PO created — share guest details with hotel" />
+                                                );
+                                              }
+                                              return null;
+                                            })()}
                                           </button>
                                         </>
                                       )}
@@ -14168,7 +14239,13 @@ ${amendTargetPo
 
                               {/* Unified RFQ/RFP Email Dispatch Logs for this Stay Block */}
                               {(() => {
-                                const blockRfqEmails = rfqEmails.filter(e => e.po_block_id === block.id);
+                                const blockRfqEmails = rfqEmails.filter(e =>
+                                  e.po_block_id === block.id ||
+                                  (!e.po_block_id && e.vendor_type === 'hotel' && (
+                                    (hotel?.id && e.vendor_id === hotel.id) ||
+                                    (hotel?.name && e.vendor_name && e.vendor_name.trim().toLowerCase() === hotel.name.trim().toLowerCase())
+                                  ))
+                                );
                                 const blockRfpEmails = rfpEmails.filter(e => e.po_block_id === block.id);
                                 const combinedBlockEmails = [
                                   ...blockRfqEmails.map(e => ({ ...e, logType: 'RFQ' as const })),
@@ -14193,13 +14270,15 @@ ${amendTargetPo
                                               <div className="flex items-center gap-1.5 flex-wrap">
                                                 <span className={`px-2 py-0.5 text-[8px] font-bold rounded-full ${(emailLog.subject || '').toLowerCase().includes('room upgrade')
                                                   ? 'bg-violet-50 text-violet-800 border border-violet-200'
-                                                  : (emailLog.subject || '').toLowerCase().includes('guest details') || (emailLog.subject || '').toLowerCase().includes('rooming list')
-                                                    ? 'bg-sky-50 text-sky-800 border border-sky-200'
-                                                    : emailLog.logType === 'RFQ'
-                                                      ? 'bg-emerald-50 text-emerald-800 border border-emerald-100'
-                                                      : 'bg-amber-50 text-amber-800 border border-amber-100'
+                                                  : (emailLog.subject || '').toLowerCase().includes('room hold') || (emailLog.subject || '').toLowerCase().includes('courtesy')
+                                                    ? 'bg-indigo-50 text-indigo-800 border border-indigo-200'
+                                                    : (emailLog.subject || '').toLowerCase().includes('guest details') || (emailLog.subject || '').toLowerCase().includes('rooming list')
+                                                      ? 'bg-sky-50 text-sky-800 border border-sky-200'
+                                                      : emailLog.logType === 'RFQ'
+                                                        ? 'bg-emerald-50 text-emerald-800 border border-emerald-100'
+                                                        : 'bg-amber-50 text-amber-800 border border-amber-100'
                                                   }`}>
-                                                  {(emailLog.subject || '').toLowerCase().includes('room upgrade') ? 'ROOM UPGRADE' : (emailLog.subject || '').toLowerCase().includes('guest details') || (emailLog.subject || '').toLowerCase().includes('rooming list') ? 'GUEST DETAILS' : emailLog.logType === 'RFQ' ? 'RFQ' : 'RFP / PO'}
+                                                  {(emailLog.subject || '').toLowerCase().includes('room upgrade') ? 'ROOM UPGRADE' : (emailLog.subject || '').toLowerCase().includes('room hold') || (emailLog.subject || '').toLowerCase().includes('courtesy') ? 'ROOM HOLD' : (emailLog.subject || '').toLowerCase().includes('guest details') || (emailLog.subject || '').toLowerCase().includes('rooming list') ? 'GUEST DETAILS' : emailLog.logType === 'RFQ' ? 'RFQ' : 'RFP / PO'}
                                                 </span>
                                                 <span className="text-[9px] font-mono text-neutral-400">
                                                   Sent: {new Date(emailLog.sent_at).toLocaleString()}
@@ -18815,6 +18894,57 @@ ${amendTargetPo
                                     </div>
                                     <p className="text-[10px] text-neutral-400 mt-1">Date: {new Date(po.po_date).toLocaleDateString()}</p>
                                     {(() => {
+                                      const tCode = (tourCode || (tourId ? `TR-${String(tourId).slice(0, 6).toUpperCase()}` : '')).trim();
+                                      const poNum = String(po.po_number || '').trim();
+                                      const fullBankRef = [tCode, poNum].filter(Boolean).join(' ');
+                                      // Compact <= 20-char CEFTS/SLIPS-safe reference (e.g. TR260008-HOT0016)
+                                      const tMatch = tCode.match(/^TR-(?:20)?(\d{2})-(\d+)$/i);
+                                      const shortTour = tMatch ? `TR${tMatch[1]}${tMatch[2]}` : tCode.replace(/[^A-Za-z0-9]/g, '').slice(0, 8).toUpperCase();
+                                      const pMatch = poNum.match(/^PO-([A-Z]{3})-(?:20)?(\d{2})-(\d+)$/i);
+                                      const shortPo = pMatch ? `${pMatch[1].toUpperCase()}${pMatch[3]}` : poNum.replace(/[^A-Za-z0-9]/g, '').slice(-8).toUpperCase();
+                                      const shortBankRef = [shortTour, shortPo].filter(Boolean).join('-').slice(0, 20);
+                                      const fullKey = `${po.id}-full`;
+                                      const shortKey = `${po.id}-short`;
+                                      const copyRef = (val: string, key: string) => {
+                                        if (!val) return;
+                                        navigator.clipboard?.writeText(val).catch(() => {});
+                                        setCopiedBankRefKey(key);
+                                        setTimeout(() => setCopiedBankRefKey((curr) => (curr === key ? null : curr)), 1500);
+                                      };
+                                      return (
+                                        <div className="mt-2 flex items-center gap-2 flex-wrap">
+                                          <button
+                                            type="button"
+                                            onClick={() => copyRef(fullBankRef, fullKey)}
+                                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/95 hover:bg-white border border-emerald-400/80 text-[10px] font-mono font-bold text-emerald-950 shadow-2xs transition-colors"
+                                            title="Click to copy standard Bank Transfer Reference (Tour Code + PO Number)"
+                                          >
+                                            <span className="font-sans uppercase tracking-wider text-[9px] text-emerald-700 font-extrabold">Bank Ref:</span>
+                                            <span>{fullBankRef}</span>
+                                            {copiedBankRefKey === fullKey ? (
+                                              <Check className="w-3 h-3 text-emerald-600" />
+                                            ) : (
+                                              <Copy className="w-3 h-3 text-emerald-700/70" />
+                                            )}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => copyRef(shortBankRef, shortKey)}
+                                            className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-emerald-100/80 hover:bg-white border border-emerald-300 text-[10px] font-mono font-semibold text-emerald-900 transition-colors"
+                                            title="Click to copy compact <=20-char reference for strict Sri Lankan bank apps (CEFTS / SLIPS)"
+                                          >
+                                            <span className="font-sans uppercase tracking-wider text-[9px] text-emerald-700 font-bold">Short (CEFTS):</span>
+                                            <span>{shortBankRef}</span>
+                                            {copiedBankRefKey === shortKey ? (
+                                              <Check className="w-3 h-3 text-emerald-600" />
+                                            ) : (
+                                              <Copy className="w-3 h-3 text-emerald-700/70" />
+                                            )}
+                                          </button>
+                                        </div>
+                                      );
+                                    })()}
+                                    {(() => {
                                       const poRateTxt = poCurrency === 'LKR'
                                         ? '1.00 (LKR)'
                                         : (agreedLkrTotal !== null && totalPoVal > 0 ? (agreedLkrTotal / totalPoVal) : activeRate).toFixed(2);
@@ -19954,9 +20084,11 @@ ${amendTargetPo
                                     </div>
                                   )}
 
-                                  {invoices.length > 0 ? (
-                                    <div className="space-y-4">
-                                      {invoices.map((inv: any) => {
+                                  {invoices.length > 0 ? (() => {
+                                    const activeInvList = invoices.filter((i: any) => i.status !== 'Superseded');
+                                    const supersededInvList = invoices.filter((i: any) => i.status === 'Superseded');
+                                    const isSupersededExpanded = Boolean(expandedSupersededPos[po.id]);
+                                    const renderInvoiceCard = (inv: any) => {
                                         const invAmtLkr = Number(inv.amount) * (inv.currency === 'LKR' ? 1 : Number(inv.exchange_rate || 1.0));
                                         const diff = agreedLkrTotal !== null ? (invAmtLkr - agreedLkrTotal) : (po.currency === inv.currency ? (inv.amount - po.total_amount) : ((inv.amount * (inv.exchange_rate || 1.0)) - (po.currency === 'USD' ? po.total_amount * (inv.exchange_rate || 1.0) : po.total_amount)));
                                         const isMatched = Math.abs(diff) < 0.01;
@@ -20466,9 +20598,44 @@ ${amendTargetPo
                                             </div>
                                           </div>
                                         );
-                                      })}
-                                    </div>
-                                  ) : (
+                                    };
+                                    return (
+                                      <div className="space-y-4">
+                                        {activeInvList.map(renderInvoiceCard)}
+                                        {supersededInvList.length > 0 && (
+                                          <div className="rounded-xl border border-dashed border-neutral-300 bg-neutral-50/80 px-3.5 py-2.5 space-y-3">
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                setExpandedSupersededPos((prev) => ({
+                                                  ...prev,
+                                                  [po.id]: !prev[po.id],
+                                                }))
+                                              }
+                                              className="w-full flex items-center justify-between gap-2 text-xs font-bold text-neutral-600 hover:text-neutral-900 transition-colors cursor-pointer"
+                                            >
+                                              <span className="inline-flex items-center gap-2">
+                                                <span className="px-2 py-0.5 rounded-full bg-neutral-200 text-neutral-700 text-[10px] font-extrabold">
+                                                  {supersededInvList.length}
+                                                </span>
+                                                <span>
+                                                  Superseded Invoice{supersededInvList.length > 1 ? 's' : ''} (Excluded from Totals)
+                                                </span>
+                                              </span>
+                                              <span className="text-[11px] font-semibold text-neutral-500">
+                                                {isSupersededExpanded ? 'Hide ▲' : 'Expand ▼'}
+                                              </span>
+                                            </button>
+                                            {isSupersededExpanded && (
+                                              <div className="space-y-3 pt-1">
+                                                {supersededInvList.map(renderInvoiceCard)}
+                                              </div>
+                                            )}
+                                          </div>
+                                        )}
+                                      </div>
+                                    );
+                                  })() : (
                                     <p className="text-xs text-neutral-400 italic">No supplier invoices received yet.</p>
                                   )}
                                 </div>
@@ -26645,7 +26812,9 @@ ${amendTargetPo
             defaultChildren={tripData?.profile?.children ?? 0}
             defaultInfants={tripData?.profile?.infants ?? 0}
             agentName="Nilathra Collection Reservations"
-            onSent={() => loadProcurementData(tourId)}
+            onSent={async () => {
+              await loadProcurementData(tourId);
+            }}
           />
         )}
 

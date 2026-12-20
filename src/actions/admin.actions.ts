@@ -451,18 +451,32 @@ export async function uploadPayslipAction(formData: FormData) {
             return { success: true, url: filePath };
         }
 
-        // Convert input image buffer (JPEG, PNG, GIF, WebP) to optimized WebP format on the fly
-        const optimizedBuffer = await sharp(buffer)
-            .webp({ quality: 80 })
-            .toBuffer();
+        // Convert input image buffer (JPEG, PNG, GIF, WebP, AVIF) to optimized WebP format on the fly
+        let uploadBuffer: Buffer = buffer;
+        let uploadExt = 'webp';
+        let uploadContentType = 'image/webp';
+        try {
+            uploadBuffer = await sharp(buffer)
+                .rotate()
+                .resize({ width: 2000, withoutEnlargement: true })
+                .webp({ quality: 80 })
+                .toBuffer();
+        } catch (sharpErr) {
+            if (file.type === 'image/avif' || file.type === 'image/webp') {
+                uploadExt = file.type === 'image/avif' ? 'avif' : 'webp';
+                uploadContentType = file.type;
+            } else {
+                throw sharpErr;
+            }
+        }
 
-        const fileName = `${Math.random().toString(36).substring(2, 15)}_${Date.now()}.webp`;
+        const fileName = `${Math.random().toString(36).substring(2, 15)}_${Date.now()}.${uploadExt}`;
         const filePath = `${fileName}`;
 
         const { error: uploadError } = await adminSupabase.storage
             .from('payslips')
-            .upload(filePath, optimizedBuffer, {
-                contentType: 'image/webp',
+            .upload(filePath, uploadBuffer, {
+                contentType: uploadContentType,
                 cacheControl: '3600',
                 upsert: false
             });
@@ -489,24 +503,46 @@ export async function uploadSupplierInvoiceFileAction(formData: FormData) {
             'image/jpeg': 'jpg',
             'image/jpg': 'jpg',
             'image/png': 'png',
-            'image/webp': 'webp'
+            'image/webp': 'webp',
+            'image/avif': 'avif'
         };
         const ext = allowedTypes[file.type];
         if (!ext) {
-            return { error: "Unsupported file type. Please upload a PDF, JPG, PNG or WebP." };
+            return { error: "Unsupported file type. Please upload a PDF, JPG, PNG, WebP or AVIF." };
         }
         if (file.size > 10 * 1024 * 1024) {
             return { error: "File is too large (max 10 MB)." };
         }
 
-        const buffer = Buffer.from(await file.arrayBuffer());
+        const rawBuffer = Buffer.from(await file.arrayBuffer());
         const adminSupabase = createAdminClient();
-        const filePath = `supplier-invoices/${Math.random().toString(36).substring(2, 15)}_${Date.now()}.${ext}`;
+
+        let uploadBuffer: Buffer = rawBuffer;
+        let finalExt = ext;
+        let finalContentType = file.type;
+
+        if (file.type !== 'application/pdf') {
+            try {
+                uploadBuffer = await sharp(rawBuffer)
+                    .rotate()
+                    .resize({ width: 2000, withoutEnlargement: true })
+                    .webp({ quality: 82 })
+                    .toBuffer();
+                finalExt = 'webp';
+                finalContentType = 'image/webp';
+            } catch (sharpErr) {
+                if (file.type !== 'image/avif' && file.type !== 'image/webp') {
+                    throw sharpErr;
+                }
+            }
+        }
+
+        const filePath = `supplier-invoices/${Math.random().toString(36).substring(2, 15)}_${Date.now()}.${finalExt}`;
 
         const { error: uploadError } = await adminSupabase.storage
             .from('payslips')
-            .upload(filePath, buffer, {
-                contentType: file.type,
+            .upload(filePath, uploadBuffer, {
+                contentType: finalContentType,
                 cacheControl: '3600',
                 upsert: false
             });
@@ -2276,9 +2312,13 @@ export async function sendHotelCourtesyHoldEmailAction(options: {
     from?: string;
     subject: string;
     body: string;
+    tourId?: string;
+    poBlockId?: string;
+    vendorId?: string;
+    vendorName?: string;
 }) {
     try {
-        const { to, from, subject, body } = options;
+        const { to, from, subject, body, tourId, poBlockId, vendorId, vendorName } = options;
 
         const recipients: string[] = [];
         for (const part of (to || '').split(/[;\n]|,(?=(?:[^"]*"[^"]*")*[^"]*$)/)) {
@@ -2327,7 +2367,70 @@ export async function sendHotelCourtesyHoldEmailAction(options: {
             return { success: false, error: resJson.message || "Failed to send email via Resend." };
         }
 
-        return { success: true, data: resJson };
+        // Record in RFQ & RFP Email Dispatch History (tour_rfq_emails)
+        let loggedToHistory = false;
+        if (tourId) {
+            try {
+                let sentBy: string | undefined;
+                try {
+                    const supabase = await createClient();
+                    const { data: { user } } = await supabase.auth.getUser();
+                    sentBy = user?.id;
+                } catch {
+                    // ignore auth lookup failure
+                }
+
+                let resolvedPoBlockId = poBlockId || undefined;
+                if (!resolvedPoBlockId && (vendorId || vendorName)) {
+                    try {
+                        const blocks = await POBlockService.getPOBlocksForTour(tourId);
+                        const hotelBlocks = (blocks || []).filter(
+                            (b: any) => b?.block_type === 'sleep' || b?.block_type === 'hotel'
+                        );
+                        const normName = (vendorName || '').trim().toLowerCase();
+                        const matched =
+                            (vendorId
+                                ? hotelBlocks.find((b: any) =>
+                                    (b?.daily_activities || []).some((da: any) => da?.hotel_id === vendorId)
+                                )
+                                : undefined) ||
+                            (normName
+                                ? hotelBlocks.find(
+                                    (b: any) =>
+                                        String(b?.name || '').toLowerCase().includes(normName) ||
+                                        (b?.daily_activities || []).some(
+                                            (da: any) => String(da?.title || '').trim().toLowerCase() === normName
+                                        )
+                                )
+                                : undefined);
+                        if (matched?.id) {
+                            resolvedPoBlockId = matched.id;
+                        }
+                    } catch (resolveErr) {
+                        console.error("Failed to resolve po_block_id for courtesy hold email:", resolveErr);
+                    }
+                }
+
+                await VendorEmailHistoryService.logRfqEmail({
+                    tour_id: tourId,
+                    vendor_id: vendorId || undefined,
+                    vendor_name: vendorName || undefined,
+                    vendor_type: 'hotel',
+                    recipient_email: recipients.join(', '),
+                    sender_email: sender,
+                    subject,
+                    body_html: html,
+                    attachments: [],
+                    sent_by: sentBy,
+                    po_block_id: resolvedPoBlockId,
+                });
+                loggedToHistory = true;
+            } catch (logErr) {
+                console.error("Failed to log courtesy hold email to dispatch history:", logErr);
+            }
+        }
+
+        return { success: true, data: resJson, loggedToHistory };
     } catch (error: any) {
         console.error("Error sending courtesy hold email:", error);
         return { success: false, error: error.message || "Failed to send courtesy hold email." };
@@ -2419,6 +2522,7 @@ export async function sendHotelGuestListEmailAction(options: {
         }
 
         // Record in RFQ & RFP Email Dispatch History (tour_rfq_emails)
+        let loggedToHistory = false;
         if (tourId) {
             try {
                 let sentBy: string | undefined;
@@ -2428,6 +2532,38 @@ export async function sendHotelGuestListEmailAction(options: {
                     sentBy = user?.id;
                 } catch {
                     // ignore auth lookup failure
+                }
+
+                // Resolve po_block_id server-side if not provided by caller (e.g. sent from Tourist Data tab)
+                let resolvedPoBlockId = poBlockId || undefined;
+                if (!resolvedPoBlockId && (vendorId || vendorName)) {
+                    try {
+                        const blocks = await POBlockService.getPOBlocksForTour(tourId);
+                        const hotelBlocks = (blocks || []).filter(
+                            (b: any) => b?.block_type === 'sleep' || b?.block_type === 'hotel'
+                        );
+                        const normName = (vendorName || '').trim().toLowerCase();
+                        const matched =
+                            (vendorId
+                                ? hotelBlocks.find((b: any) =>
+                                    (b?.daily_activities || []).some((da: any) => da?.hotel_id === vendorId)
+                                )
+                                : undefined) ||
+                            (normName
+                                ? hotelBlocks.find(
+                                    (b: any) =>
+                                        String(b?.name || '').toLowerCase().includes(normName) ||
+                                        (b?.daily_activities || []).some(
+                                            (da: any) => String(da?.title || '').trim().toLowerCase() === normName
+                                        )
+                                )
+                                : undefined);
+                        if (matched?.id) {
+                            resolvedPoBlockId = matched.id;
+                        }
+                    } catch (resolveErr) {
+                        console.error("Failed to resolve po_block_id for guest details email:", resolveErr);
+                    }
                 }
 
                 await VendorEmailHistoryService.logRfqEmail({
@@ -2441,14 +2577,15 @@ export async function sendHotelGuestListEmailAction(options: {
                     body_html: html,
                     attachments: xlsxFilename ? [{ filename: xlsxFilename }] : [],
                     sent_by: sentBy,
-                    po_block_id: poBlockId || undefined,
+                    po_block_id: resolvedPoBlockId,
                 });
+                loggedToHistory = true;
             } catch (logErr) {
                 console.error("Failed to log guest details email to dispatch history:", logErr);
             }
         }
 
-        return { success: true, data: resJson };
+        return { success: true, data: resJson, loggedToHistory };
     } catch (error: any) {
         console.error("Error sending hotel guest list email:", error);
         return { success: false, error: error.message || "Failed to send hotel guest list email." };

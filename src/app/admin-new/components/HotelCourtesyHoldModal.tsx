@@ -3,7 +3,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Clock, Loader2, Mail, X } from 'lucide-react';
 import {
-    logRfqEmailAction,
     sendHotelCourtesyHoldEmailAction,
 } from '@/actions/admin.actions';
 
@@ -19,7 +18,7 @@ export interface HotelCourtesyHoldModalProps {
     defaultChildren?: number;
     defaultInfants?: number;
     agentName?: string;
-    onSent: () => void;
+    onSent: () => void | Promise<void>;
 }
 
 function resolveRoomNameForHold(hotel: any, roomId?: string | null): string {
@@ -266,6 +265,10 @@ export default function HotelCourtesyHoldModal({
                 from: 'concierge@nilathra.com',
                 subject,
                 body,
+                tourId,
+                poBlockId: blockId || undefined,
+                vendorId: hotel.id || undefined,
+                vendorName: hotel.name || undefined,
             });
 
             if (!res.success) {
@@ -273,26 +276,8 @@ export default function HotelCourtesyHoldModal({
                 return;
             }
 
-            try {
-                await logRfqEmailAction(
-                    tourId,
-                    hotel.id || null,
-                    emailTo,
-                    'concierge@nilathra.com',
-                    subject,
-                    body,
-                    [],
-                    undefined,
-                    blockId || undefined,
-                    hotel.name || null,
-                    'hotel'
-                );
-            } catch (logErr) {
-                console.error('Failed to log courtesy hold email:', logErr);
-            }
-
-            alert(`Courtesy room hold request sent to ${emailTo}.`);
-            onSent();
+            await onSent();
+            alert(`Courtesy room hold request sent to ${emailTo}${res.loggedToHistory ? ' and recorded in Email Dispatch History.' : '.'}`);
             onClose();
         } catch (err: any) {
             setError(err?.message || 'Unexpected error sending email.');

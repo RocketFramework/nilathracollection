@@ -15,6 +15,7 @@ import {
   LayoutTemplate,
   Inbox as InboxIcon,
   Shield,
+  Bell,
   BarChart3,
   ListChecks,
   Building2,
@@ -200,6 +201,12 @@ export default function AdminSidebarNav({
             label: 'Permissions',
             href: '/admin/settings/permissions',
             icon: Shield,
+            visible: isAdmin,
+          },
+          {
+            label: 'Workflow Notifications',
+            href: '/admin/settings/workflow-notifications',
+            icon: Bell,
             visible: isAdmin,
           },
           {
