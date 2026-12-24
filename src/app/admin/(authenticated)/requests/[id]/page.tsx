@@ -106,16 +106,20 @@ export default function RequestDetailsPage() {
     };
 
     const handleUpdateStatus = async (newStatus: string) => {
+        const previousStatus = request?.status;
+        setActionError('');
+        // Optimistic UI update for instant feedback; reverts if server update fails
+        setRequest((prev: any) => (prev ? { ...prev, status: newStatus } : prev));
         setIsUpdatingStatus(true);
         try {
             const res = await updateRequestStatusAction(requestId, newStatus as 'Pending' | 'Assigned' | 'Active' | 'Completed' | 'Cancelled');
-            if (res.success) {
-                setRequest((prev: any) => ({ ...prev, status: newStatus }));
-            } else {
+            if (!res.success) {
+                setRequest((prev: any) => (prev ? { ...prev, status: previousStatus } : prev));
                 setActionError(res.error || 'Failed to update status');
             }
         } catch (error) {
             console.error(error);
+            setRequest((prev: any) => (prev ? { ...prev, status: previousStatus } : prev));
             setActionError('An error occurred during status update');
         } finally {
             setIsUpdatingStatus(false);

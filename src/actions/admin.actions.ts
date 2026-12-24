@@ -1735,9 +1735,10 @@ async function deliverPaymentConfirmationEmail(options: {
         `;
         const html = emailService.generateEmailHtml('Payment Confirmation', 'Payment Confirmation', contentHtml);
 
-        const emailPayload: any = {
-            from: from || process.env.EMAIL_FROM || 'concierge@nilathra.com',
-            to: recipients,
+        const sender = from || process.env.EMAIL_FROM || 'concierge@nilathra.com';
+        const basePayload: any = {
+            from: sender,
+            reply_to: sender,
             subject,
             html
         };
@@ -1749,25 +1750,54 @@ async function deliverPaymentConfirmationEmail(options: {
                 return { success: false, error: "Could not load the payment slip for attachment: " + (dlError?.message || 'file not found') };
             }
             const ext = (slipPath.split('.').pop() || 'webp').toLowerCase();
-            emailPayload.attachments = [{
+            basePayload.attachments = [{
                 filename: `Payment-Slip.${ext}`,
                 content: Buffer.from(await blob.arrayBuffer()).toString('base64')
             }];
         }
 
-        const res = await fetch('https://api.resend.com/emails', {
-            method: 'POST',
-            headers: {
-                'Authorization': `Bearer ${apiKey}`,
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify(emailPayload)
-        });
-        const resJson = await res.json();
-        if (!res.ok) {
-            console.error("Resend payment confirmation failed:", resJson);
-            return { success: false, error: resJson.message || "Failed to send email via Resend." };
+        // Split external supplier recipients from internal @nilathra.com addresses.
+        // External recipients receive one grouped email; each internal @nilathra.com address
+        // receives its own individual send with a unique Message-ID to prevent Cloudflare
+        // Email Routing duplicate/loop suppression.
+        const externalRecipients = recipients.filter(r => !r.toLowerCase().endsWith('@nilathra.com'));
+        const internalRecipients = recipients.filter(r => r.toLowerCase().endsWith('@nilathra.com'));
+
+        const sendViaResend = async (toList: string[]) => {
+            const res = await fetch('https://api.resend.com/emails', {
+                method: 'POST',
+                headers: {
+                    'Authorization': `Bearer ${apiKey}`,
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({ ...basePayload, to: toList })
+            });
+            const resJson = await res.json();
+            return { ok: res.ok, resJson };
+        };
+
+        const failedMessages: string[] = [];
+
+        if (externalRecipients.length > 0) {
+            const extRes = await sendViaResend(externalRecipients);
+            if (!extRes.ok) {
+                console.error("Resend payment confirmation (external) failed:", extRes.resJson);
+                return { success: false, error: extRes.resJson?.message || "Failed to send email via Resend." };
+            }
         }
+
+        for (const internalAddr of internalRecipients) {
+            const intRes = await sendViaResend([internalAddr]);
+            if (!intRes.ok) {
+                console.error(`Resend payment confirmation (internal copy to ${internalAddr}) failed:`, intRes.resJson);
+                failedMessages.push(`${internalAddr}: ${intRes.resJson?.message || 'Failed'}`);
+            }
+        }
+
+        if (externalRecipients.length === 0 && failedMessages.length === internalRecipients.length) {
+            return { success: false, error: failedMessages.join('; ') || "Failed to send email via Resend." };
+        }
+
         return { success: true };
     } catch (error: any) {
         console.error("Error in sendPaymentConfirmationEmailAction:", error);
@@ -1814,6 +1844,17 @@ export async function sendPaymentConfirmationEmailAction(options: {
     return result;
 }
 
+export async function getSupplierPaymentEmailsForTourAction(tourId: string) {
+    try {
+        const { SupplierPaymentEmailService } = await import('@/services/supplier-payment-email.service');
+        const emails = await SupplierPaymentEmailService.getEmailsForTour(tourId);
+        return { success: true, emails };
+    } catch (error: any) {
+        console.error("Error fetching supplier payment emails:", error);
+        return { success: false, error: error.message || "Failed to fetch payment email history.", emails: [] };
+    }
+}
+
 export async function deleteSupplierPaymentAction(id: string) {
     try {
         await FinanceService.deleteSupplierPayment(id);
@@ -1834,7 +1875,7 @@ export async function deleteSupplierInvoiceAction(id: string) {
     }
 }
 
-export async function updateSupplierInvoiceTypeAction(id: string, invoiceType: 'Pro Forma' | 'Final' | 'Signed Voucher') {
+export async function updateSupplierInvoiceTypeAction(id: string, invoiceType: 'Pro Forma' | 'Final' | 'Signed Voucher' | 'Credit Note' | 'Debit Note') {
     try {
         await FinanceService.updateSupplierInvoiceType(id, invoiceType);
         revalidatePath("/admin-new");
@@ -1846,9 +1887,13 @@ export async function updateSupplierInvoiceTypeAction(id: string, invoiceType: '
     }
 }
 
-export async function updateSupplierInvoiceStatusAction(id: string, status: 'Superseded' | 'Confirmed') {
+export async function updateSupplierInvoiceStatusAction(
+    id: string,
+    status: 'Superseded' | 'Confirmed',
+    supersededReason?: string | null
+) {
     try {
-        await FinanceService.updateSupplierInvoiceStatus(id, status);
+        await FinanceService.updateSupplierInvoiceStatus(id, status, supersededReason);
         revalidatePath("/admin-new");
         revalidatePath("/admin/reports/financial");
         return { success: true };
@@ -2449,9 +2494,10 @@ export async function sendHotelGuestListEmailAction(options: {
     poBlockId?: string;
     vendorId?: string;
     vendorName?: string;
+    vendorType?: 'hotel' | 'vendor' | 'transport_provider' | 'tour_guide' | 'driver' | 'restaurant';
 }) {
     try {
-        const { to, cc, from, subject, htmlBody, xlsxBase64, xlsxFilename, tourId, poBlockId, vendorId, vendorName } = options;
+        const { to, cc, from, subject, htmlBody, xlsxBase64, xlsxFilename, tourId, poBlockId, vendorId, vendorName, vendorType = 'hotel' } = options;
 
         const parseRecipients = (raw?: string): string[] => {
             const list: string[] = [];
@@ -2570,7 +2616,7 @@ export async function sendHotelGuestListEmailAction(options: {
                     tour_id: tourId,
                     vendor_id: vendorId || undefined,
                     vendor_name: vendorName || undefined,
-                    vendor_type: 'hotel',
+                    vendor_type: vendorType || 'hotel',
                     recipient_email: recipients.join(', '),
                     sender_email: sender,
                     subject,
@@ -3900,6 +3946,38 @@ export async function addPoVariationAction(params: {
     } catch (error: any) {
         console.error("Error in addPoVariationAction:", error);
         return { success: false, error: error.message || "Failed to add PO extra/variation." };
+    }
+}
+
+export async function updatePoVariationAction(params: {
+    poId: string;
+    itemId: string;
+    description: string;
+    supplierAmount: number;
+    supplierCurrency: 'USD' | 'LKR';
+    fxRate?: number;
+    notes?: string;
+}) {
+    try {
+        const result = await FinanceService.updatePoVariationLine(params);
+        revalidatePath("/admin-new");
+        revalidatePath("/admin/reports/financial");
+        return { success: true, ...result };
+    } catch (error: any) {
+        console.error("Error in updatePoVariationAction:", error);
+        return { success: false, error: error.message || "Failed to update PO variation." };
+    }
+}
+
+export async function deletePoVariationAction(poId: string, itemId: string) {
+    try {
+        const result = await FinanceService.deletePoVariationLine(poId, itemId);
+        revalidatePath("/admin-new");
+        revalidatePath("/admin/reports/financial");
+        return { success: true, ...result };
+    } catch (error: any) {
+        console.error("Error in deletePoVariationAction:", error);
+        return { success: false, error: error.message || "Failed to delete PO variation." };
     }
 }
 

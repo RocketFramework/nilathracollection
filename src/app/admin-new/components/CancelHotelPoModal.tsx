@@ -19,6 +19,7 @@ export interface CancelHotelPoModalProps {
     initialPoId?: string;
     touristName?: string;
     agentName?: string;
+    vendorType?: 'hotel' | 'vendor' | 'transport_provider' | 'tour_guide';
     onCancelled: () => void;
 }
 
@@ -29,21 +30,45 @@ const PRESET_REASONS = [
     'Revised / Duplicate Purchase Order',
 ];
 
-function computeStayRange(stays: any[]): { checkIn: string; checkOut: string; nights: number } {
+const VENDOR_PRESET_REASONS = [
+    'Itinerary / Date Change',
+    'Guest Changed Activity / Provider',
+    'Tour Cancelled',
+    'Revised / Duplicate Purchase Order',
+];
+
+const TRANSPORT_PRESET_REASONS = [
+    'Itinerary / Date Change',
+    'Guest Changed Vehicle / Transport',
+    'Tour Cancelled',
+    'Revised / Duplicate Purchase Order',
+];
+
+const GUIDE_PRESET_REASONS = [
+    'Itinerary / Date Change',
+    'Guide Reassignment',
+    'Tour Cancelled',
+    'Revised / Duplicate Purchase Order',
+];
+
+function computeStayRange(stays: any[]): { checkIn: string; checkOut: string; nights: number; activityDatesLabel: string } {
     const dates = (stays || [])
-        .map((s: any) => s?.activity_date || s?.tour_itineraries?.date)
+        .map((s: any) => s?.service_date || s?.activity_date || s?.tour_itineraries?.date)
         .filter(Boolean)
         .map((d: string) => String(d).slice(0, 10))
         .sort();
 
     if (dates.length === 0) {
-        return { checkIn: 'N/A', checkOut: 'N/A', nights: (stays || []).length };
+        return { checkIn: 'N/A', checkOut: 'N/A', nights: (stays || []).length, activityDatesLabel: 'N/A' };
     }
-    const checkIn = dates[0];
-    const last = new Date(`${dates[dates.length - 1]}T00:00:00Z`);
+    const uniqueDates = Array.from(new Set(dates));
+    const checkIn = uniqueDates[0];
+    const lastDate = uniqueDates[uniqueDates.length - 1];
+    const last = new Date(`${lastDate}T00:00:00Z`);
     last.setUTCDate(last.getUTCDate() + 1);
     const checkOut = last.toISOString().slice(0, 10);
-    return { checkIn, checkOut, nights: new Set(dates).size };
+    const activityDatesLabel = uniqueDates.length === 1 ? checkIn : `${checkIn} to ${lastDate}`;
+    return { checkIn, checkOut, nights: uniqueDates.length, activityDatesLabel };
 }
 
 function buildCancellationBody(params: {
@@ -55,10 +80,24 @@ function buildCancellationBody(params: {
     checkIn: string;
     checkOut: string;
     nights: number;
+    activityDatesLabel?: string;
+    vendorType?: 'hotel' | 'vendor' | 'transport_provider' | 'tour_guide';
     reason: string;
     agentName?: string;
 }): string {
-    const greeting = params.contactName ? `Dear ${params.contactName},` : `Dear Reservations Team at ${params.hotelName},`;
+    const isVendor = params.vendorType === 'vendor';
+    const isTransport = params.vendorType === 'transport_provider';
+    const isGuide = params.vendorType === 'tour_guide';
+    const isNonHotel = isVendor || isTransport || isGuide;
+    const greeting = params.contactName
+        ? `Dear ${params.contactName},`
+        : isGuide
+            ? `Dear ${params.hotelName},`
+            : isTransport
+                ? `Dear Operations / Dispatch Team at ${params.hotelName},`
+                : isVendor
+                    ? `Dear Operations / Bookings Team at ${params.hotelName},`
+                    : `Dear Reservations Team at ${params.hotelName},`;
     const reasonText = params.reason.trim() || 'Change in guest itinerary';
     const lines = [
         greeting,
@@ -67,12 +106,14 @@ function buildCancellationBody(params: {
         '',
         'Cancellation Details:',
         `- Cancelled PO Number: ${params.poNumber}`,
-        `- Property: ${params.hotelName}`,
+        `- ${isGuide ? 'Tour Guide' : isTransport ? 'Transport Provider' : isVendor ? 'Activity Provider' : 'Property'}: ${params.hotelName}`,
         ...(params.guestName ? [`- Guest Name: ${params.guestName}`] : []),
-        `- Original Stay Dates: ${params.checkIn} to ${params.checkOut} (${params.nights} night${params.nights === 1 ? '' : 's'})`,
+        isNonHotel
+            ? `- Scheduled ${isGuide ? 'Tour' : 'Service'} Date(s): ${params.activityDatesLabel || params.checkIn}`
+            : `- Original Stay Dates: ${params.checkIn} to ${params.checkOut} (${params.nights} night${params.nights === 1 ? '' : 's'})`,
         `- Reason for Cancellation: ${reasonText}`,
         '',
-        `Kindly acknowledge receipt of this cancellation notice in writing and confirm that the reservation has been released${params.poNumber ? ` under reference ${params.poNumber}` : ''}, advising us of any applicable cancellation terms or confirming cancellation without charge.`,
+        `Kindly acknowledge receipt of this cancellation notice in writing and confirm that the ${isGuide ? 'guiding assignment' : isTransport ? 'transport / vehicle booking' : isVendor ? 'activity booking' : 'reservation'} has been released${params.poNumber ? ` under reference ${params.poNumber}` : ''}, advising us of any applicable cancellation terms or confirming cancellation without charge.`,
         '',
         'We sincerely apologize for any inconvenience caused and look forward to continuing our partnership on upcoming bookings.',
         '',
@@ -95,8 +136,12 @@ export default function CancelHotelPoModal({
     initialPoId,
     touristName,
     agentName,
+    vendorType = 'hotel',
     onCancelled,
 }: CancelHotelPoModalProps) {
+    const isVendor = vendorType === 'vendor';
+    const isTransport = vendorType === 'transport_provider';
+    const isGuide = vendorType === 'tour_guide';
     const [selectedPoId, setSelectedPoId] = useState<string>('');
     const [emailTo, setEmailTo] = useState<string>('');
     const [reason, setReason] = useState<string>('Itinerary / Date Change');
@@ -146,19 +191,21 @@ export default function CancelHotelPoModal({
         const poNum = selectedPo.po_number || selectedPo.id.slice(0, 8).toUpperCase();
         setBody(
             buildCancellationBody({
-                hotelName: hotel?.name || selectedPo.vendor_name || 'Hotel',
-                contactName: hotel?.reservation_agent_name || hotel?.sales_agent_name,
+                hotelName: hotel?.name || selectedPo.vendor_name || (isVendor ? 'Activity Provider' : 'Hotel'),
+                contactName: hotel?.reservation_agent_name || hotel?.sales_agent_name || hotel?.contact_person,
                 poNumber: poNum,
                 tourCode,
                 guestName: touristName,
                 checkIn: stayRange.checkIn,
                 checkOut: stayRange.checkOut,
                 nights: stayRange.nights,
+                activityDatesLabel: stayRange.activityDatesLabel,
+                vendorType,
                 reason,
                 agentName,
             })
         );
-    }, [isOpen, selectedPo, reason, hotel, tourCode, touristName, agentName, stayRange, bodyManuallyEdited]);
+    }, [isOpen, selectedPo, reason, hotel, tourCode, touristName, agentName, stayRange, bodyManuallyEdited, isVendor, vendorType]);
 
     if (!isOpen || !selectedPo) return null;
 
@@ -205,7 +252,7 @@ export default function CancelHotelPoModal({
                         blockId || undefined,
                         hotel?.id || null,
                         hotel?.name || selectedPo.vendor_name || null,
-                        'hotel'
+                        vendorType
                     );
                 } catch (logErr) {
                     console.error('Failed to log PO cancellation email:', logErr);
@@ -237,7 +284,7 @@ export default function CancelHotelPoModal({
                         </div>
                         <div>
                             <h3 className="text-lg font-serif font-bold text-neutral-900">
-                                Cancel Hotel Purchase Order
+                                {isGuide ? 'Cancel Tour Guide Purchase Order' : isTransport ? 'Cancel Transport Provider Purchase Order' : isVendor ? 'Cancel Activity Provider Purchase Order' : 'Cancel Hotel Purchase Order'}
                             </h3>
                             <p className="text-[11px] font-bold text-rose-700 uppercase tracking-wider">
                                 {poNumber} &bull; {hotel?.name || selectedPo.vendor_name}
@@ -306,7 +353,7 @@ export default function CancelHotelPoModal({
                             Cancellation Reason *
                         </label>
                         <div className="flex flex-wrap gap-1.5 mb-2">
-                            {PRESET_REASONS.map((preset) => (
+                            {(isGuide ? GUIDE_PRESET_REASONS : isTransport ? TRANSPORT_PRESET_REASONS : isVendor ? VENDOR_PRESET_REASONS : PRESET_REASONS).map((preset) => (
                                 <button
                                     key={preset}
                                     type="button"

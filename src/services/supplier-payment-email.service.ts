@@ -44,8 +44,19 @@ export class SupplierPaymentEmailService {
         const db = createAdminClient();
         const { data, error } = await db
             .from('supplier_payment_emails')
-            .select('id, supplier_payment_id, supplier_invoice_id, recipient_email, subject, status, error_message, sent_at')
+            .select('id, purchase_order_id, supplier_payment_id, supplier_invoice_id, recipient_email, sender_email, subject, body_html, attachment_path, status, error_message, sent_at')
             .eq('purchase_order_id', purchaseOrderId)
+            .order('sent_at', { ascending: false });
+        if (error) throw error;
+        return data || [];
+    }
+
+    static async getEmailsForTour(tourId: string) {
+        const db = createAdminClient();
+        const { data, error } = await db
+            .from('supplier_payment_emails')
+            .select('id, purchase_order_id, supplier_payment_id, supplier_invoice_id, recipient_email, sender_email, subject, body_html, attachment_path, status, error_message, sent_at')
+            .eq('tour_id', tourId)
             .order('sent_at', { ascending: false });
         if (error) throw error;
         return data || [];

@@ -40,12 +40,16 @@ export class RequestService {
      */
     static async updateRequestStatus(requestId: string, dto: UpdateRequestDTO) {
         const supabaseAdmin = createAdminClient();
+        const nowIso = new Date().toISOString();
 
-        // Fetch current request for email context before updating
+        // 1. Lightweight fetch of only the fields needed for email context & status diff check
         const { data: request } = await supabaseAdmin
             .from('requests')
             .select(`
-                *,
+                status,
+                name,
+                email,
+                request_type,
                 tourist:users!requests_tourist_id_fkey(
                     email,
                     tourist_profile:tourist_profiles(first_name, last_name)
@@ -54,54 +58,65 @@ export class RequestService {
             .eq('id', requestId)
             .single();
 
-        const { data, error } = await supabaseAdmin
-            .from('requests')
-            .update({ status: dto.status })
-            .eq('id', requestId)
-            .select()
-            .single();
+        // 2. Update request and linked tour status in parallel
+        const [reqUpdateRes, tourUpdateRes] = await Promise.all([
+            supabaseAdmin
+                .from('requests')
+                .update({ status: dto.status })
+                .eq('id', requestId)
+                .select('id, status')
+                .single(),
+            dto.status
+                ? supabaseAdmin
+                    .from('tours')
+                    .update({ status: dto.status, updated_at: nowIso })
+                    .eq('request_id', requestId)
+                : Promise.resolve({ error: null }),
+        ]);
 
-        if (error) throw error;
-
-        // Keep linked tour status synchronized with the request status
-        if (dto.status) {
-            const { error: tourUpdateError } = await supabaseAdmin
-                .from('tours')
-                .update({ status: dto.status, updated_at: new Date().toISOString() })
-                .eq('request_id', requestId);
-            if (tourUpdateError) {
-                console.error('Failed to sync status to linked tour:', tourUpdateError);
-            }
+        if (reqUpdateRes.error) throw reqUpdateRes.error;
+        if (tourUpdateRes.error) {
+            console.error('Failed to sync status to linked tour:', tourUpdateRes.error);
         }
 
-        // Send email notification
-        if (request && request.status !== dto.status) {
-            try {
-                // Inline import to avoid circular dependencies if any, though email.service is safe now
-                const { emailService } = await import('./email.service');
-                const tpRaw = request.tourist?.tourist_profile;
-                const touristProfile = Array.isArray(tpRaw) ? tpRaw[0] : tpRaw;
-                const customerName = touristProfile?.first_name
-                    ? `${touristProfile.first_name} ${touristProfile.last_name || ''}`.trim()
-                    : request.name || 'Client';
-                const customerEmail = request.email || request.tourist?.email;
-                const packageName = request.request_type;
+        const prevReq: any = request;
 
-                if (customerEmail) {
-                    await emailService.sendRequestStatusUpdateEmail({
-                        customerEmail,
-                        customerName,
-                        newStatus: dto.status || '',
-                        requestId,
-                        packageName: packageName !== 'inquiry' ? packageName : undefined
-                    });
+        // 3. Dispatch status update email in the background so the status change returns immediately
+        if (prevReq && prevReq.status !== dto.status) {
+            const tpRaw = prevReq.tourist?.tourist_profile;
+            const touristProfile = Array.isArray(tpRaw) ? tpRaw[0] : tpRaw;
+            const customerName = touristProfile?.first_name
+                ? `${touristProfile.first_name} ${touristProfile.last_name || ''}`.trim()
+                : prevReq.name || 'Client';
+            const customerEmail = prevReq.email || prevReq.tourist?.email;
+            const packageName = prevReq.request_type;
+
+            if (customerEmail) {
+                const sendTask = async () => {
+                    try {
+                        const { emailService } = await import('./email.service');
+                        await emailService.sendRequestStatusUpdateEmail({
+                            customerEmail,
+                            customerName,
+                            newStatus: dto.status || '',
+                            requestId,
+                            packageName: packageName !== 'inquiry' ? packageName : undefined
+                        });
+                    } catch (emailErr) {
+                        console.error('Failed to send status update email:', emailErr);
+                    }
+                };
+
+                try {
+                    const { after } = await import('next/server');
+                    after(sendTask);
+                } catch {
+                    void sendTask();
                 }
-            } catch (emailErr) {
-                console.error('Failed to send status update email:', emailErr);
             }
         }
 
-        return data;
+        return reqUpdateRes.data;
     }
 
     static async getAllRequests(page: number = 1, pageSize: number = 10, customClient?: any) {

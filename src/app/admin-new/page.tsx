@@ -157,10 +157,13 @@ import {
   saveSupplierInvoiceAction,
   saveSupplierPaymentAction,
   sendPaymentConfirmationEmailAction,
+  getSupplierPaymentEmailsForTourAction,
   deleteSupplierPaymentAction,
   deleteSupplierInvoiceAction,
   updateSupplierInvoiceTypeAction,
   updateSupplierInvoiceStatusAction,
+  updatePoVariationAction,
+  deletePoVariationAction,
   getExchangeRateAction,
   lockTourUsdBuyingRateAction,
   getSeamlessConciergeCostItemsAction,
@@ -822,7 +825,7 @@ function PlannerWizardWorkspace() {
   const [poAmendmentWaiverRef, setPoAmendmentWaiverRef] = useState<string>('');
   const [poAmendmentConfirmationNumber, setPoAmendmentConfirmationNumber] = useState<string>('');
   const [variationTargetPo, setVariationTargetPo] = useState<any | null>(null);
-  const [cancelHotelPoContext, setCancelHotelPoContext] = useState<{ hotel: any; stays: any[]; blockId: string; candidatePos: any[]; initialPoId?: string } | null>(null);
+  const [cancelHotelPoContext, setCancelHotelPoContext] = useState<{ hotel: any; stays: any[]; blockId: string; candidatePos: any[]; initialPoId?: string; vendorType?: 'hotel' | 'vendor' | 'transport_provider' | 'tour_guide' } | null>(null);
   const [courtesyHoldContext, setCourtesyHoldContext] = useState<{ hotel: any; stays: any[]; blockId: string } | null>(null);
   const [roomUpgradeContext, setRoomUpgradeContext] = useState<{ hotel: any; stays: any[]; blockId: string; candidatePos: any[] } | null>(null);
   const [selectedPoHotel, setSelectedPoHotel] = useState<any>(null);
@@ -4264,12 +4267,13 @@ function PlannerWizardWorkspace() {
     if (!tid || tid === 'draft-tour') return;
     setIsLoadingProcurement(true);
     try {
-      const [quotesRes, posRes, bookingsRes, rfqEmailsRes, rfpEmailsRes] = await Promise.all([
+      const [quotesRes, posRes, bookingsRes, rfqEmailsRes, rfpEmailsRes, payEmailsRes] = await Promise.all([
         getQuotationRequestsForTourAction(tid),
         getPurchaseOrdersAction(tid),
         getVendorBookingsAction(tid),
         getRfqEmailsForTourAction(tid),
-        getRfpEmailsForTourAction(tid)
+        getRfpEmailsForTourAction(tid),
+        getSupplierPaymentEmailsForTourAction(tid)
       ]);
       if (quotesRes.success && quotesRes.quotes) {
         setQuotationRequests(quotesRes.quotes);
@@ -4285,6 +4289,9 @@ function PlannerWizardWorkspace() {
       }
       if (rfpEmailsRes.success && rfpEmailsRes.emails) {
         setRfpEmails(rfpEmailsRes.emails as TourRfpEmail[]);
+      }
+      if (payEmailsRes.success && Array.isArray(payEmailsRes.emails)) {
+        setSupplierPaymentEmails(payEmailsRes.emails);
       }
     } catch (err) {
       console.error("Error loading procurement data:", err);
@@ -4446,7 +4453,7 @@ function PlannerWizardWorkspace() {
   const [invoiceAmount, setInvoiceAmount] = useState<string>('');
   const [invoiceDate, setInvoiceDate] = useState<string>('');
   const [invoiceAttachment, setInvoiceAttachment] = useState<string>('');
-  const [invoiceType, setInvoiceType] = useState<'Pro Forma' | 'Final' | 'Signed Voucher'>('Final');
+  const [invoiceType, setInvoiceType] = useState<'Pro Forma' | 'Final' | 'Signed Voucher' | 'Credit Note' | 'Debit Note'>('Final');
   const [isUploadingInvoiceFile, setIsUploadingInvoiceFile] = useState<boolean>(false);
   const [convertingInvoiceId, setConvertingInvoiceId] = useState<string | null>(null);
 
@@ -4469,6 +4476,7 @@ function PlannerWizardWorkspace() {
   const [invoiceCurrency, setInvoiceCurrency] = useState<string>('USD');
   const [invoiceExchangeRate, setInvoiceExchangeRate] = useState<string>('1.0');
   const [invoiceItems, setInvoiceItems] = useState<any[]>([]);
+  const [showAlreadyInvoicedItems, setShowAlreadyInvoicedItems] = useState<boolean>(false);
   const [paymentCurrency, setPaymentCurrency] = useState<string>('USD');
   const [paymentExchangeRate, setPaymentExchangeRate] = useState<string>('1.0');
 
@@ -4519,6 +4527,34 @@ function PlannerWizardWorkspace() {
   const [tourCode, setTourCode] = useState<string | null>(null);
   const [copiedBankRefKey, setCopiedBankRefKey] = useState<string | null>(null);
   const [expandedSupersededPos, setExpandedSupersededPos] = useState<Record<string, boolean>>({});
+  const [supplierPaymentEmails, setSupplierPaymentEmails] = useState<any[]>([]);
+  const [expandedPaymentEmailId, setExpandedPaymentEmailId] = useState<string | null>(null);
+  const [editingVariationItem, setEditingVariationItem] = useState<{
+    poId: string;
+    itemId: string;
+    description: string;
+    amount: string;
+    currency: 'USD' | 'LKR';
+    fxRate: string;
+    notes: string;
+  } | null>(null);
+  const [isSavingVariationEdit, setIsSavingVariationEdit] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!tourId || tourId === 'draft-tour') {
+      setSupplierPaymentEmails([]);
+      return;
+    }
+    let active = true;
+    getSupplierPaymentEmailsForTourAction(tourId)
+      .then((res) => {
+        if (active && res.success && Array.isArray(res.emails)) {
+          setSupplierPaymentEmails(res.emails);
+        }
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [tourId]);
   useEffect(() => {
     if (!tourId || tourId === 'draft-tour') { setTourCode(null); return; }
     getTourCodeAction(tourId).then(res => setTourCode(res.success ? (res.tourCode || null) : null));
@@ -4546,20 +4582,43 @@ function PlannerWizardWorkspace() {
 
   const reloadTourPendingTasks = (tid?: string | null) => {
     const targetTid = tid || tourId;
-    if (!targetTid) {
+    if (!targetTid || targetTid === 'draft-tour') {
       setTourPendingTasks([]);
       return;
     }
     listTasksAction({ tourId: targetTid })
       .then((tasks) => {
-        setTourPendingTasks((tasks || []).filter((t) => t.status !== 'completed' && t.status !== 'cancelled'));
+        setTourPendingTasks((tasks || []).filter((t) => {
+          const st = String(t.status || '').toLowerCase();
+          return st !== 'completed' && st !== 'cancelled';
+        }));
+      })
+      .catch(() => {});
+    listOperationTasksForTourAction(targetTid)
+      .then((links) => {
+        const nextMap: Record<string, OperationTaskLinkDTO> = {};
+        (links || []).forEach((l) => {
+          nextMap[buildOperationTaskMapKey(l.entityType, l.entityId, l.operationKey)] = l;
+        });
+        setOperationTasksMap(nextMap);
       })
       .catch(() => {});
   };
 
   useEffect(() => {
     reloadTourPendingTasks(tourId);
-  }, [tourId]);
+    if (!tourId || tourId === 'draft-tour') return;
+    const onFocus = () => reloadTourPendingTasks(tourId);
+    const onVis = () => {
+      if (document.visibilityState === 'visible') reloadTourPendingTasks(tourId);
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [tourId, activeIndex, track]);
 
   const pendingTasksByStepKey = useMemo(() => {
     const map: Record<string, TaskDTO[]> = {};
@@ -4921,6 +4980,7 @@ function PlannerWizardWorkspace() {
         dbActivities: dbActivities || [],
         rfqEmails: rfqEmails || [],
         rfpEmails: rfpEmails || [],
+        tourExpenses: tourExpenses || [],
         touristData,
         activeUsdLkrRate: tourLockedBuyingRate || defaultUsdLkrRate || 300,
         getPaymentAmountInUSD,
@@ -4938,6 +4998,7 @@ function PlannerWizardWorkspace() {
     poBlocks,
     rfqEmails,
     rfpEmails,
+    tourExpenses,
     tourLockedBuyingRate,
     defaultUsdLkrRate,
     workflowRuleConfigMap,
@@ -5068,12 +5129,43 @@ function PlannerWizardWorkspace() {
   const [profitLossShowOnlyDiscrepancies, setProfitLossShowOnlyDiscrepancies] = useState<boolean>(false);
 
   const profitLossReport = useMemo(() => {
-    // Helper functions for currency conversion
-    const getInvoiceItemAmountInUSD = (item: any, exchangeRate: number, currency: string) => {
+    // Resolve USD to LKR buying rate of the tour FIRST so LKR supplier invoices convert consistently to USD
+    let customerPaymentExchangeRate = tourLockedBuyingRate || (defaultUsdLkrRate > 0 ? defaultUsdLkrRate : 300);
+    if (!tourLockedBuyingRate) {
+      const validAdvRates = (customerAdvancePayments || [])
+        .map((p: any) => Number(p.exchange_rate))
+        .filter((r: number) => r && r > 1.0);
+      if (validAdvRates.length > 0) {
+        customerPaymentExchangeRate = validAdvRates[validAdvRates.length - 1];
+      } else {
+        const validInvRates: number[] = [];
+        (customerInvoices || []).forEach((inv: any) => {
+          (inv.payments || []).forEach((p: any) => {
+            const r = Number(p.exchange_rate);
+            if (r && r > 1.0) validInvRates.push(r);
+          });
+          if (inv.exchange_rate && Number(inv.exchange_rate) > 1.0) {
+            validInvRates.push(Number(inv.exchange_rate));
+          }
+        });
+        if (validInvRates.length > 0) {
+          customerPaymentExchangeRate = validInvRates[validInvRates.length - 1];
+        }
+      }
+    }
+
+    // Helper functions for currency conversion (matches getPaymentAmountInUSD: LKR invoices have exchange_rate=1.0,
+    // so convert LKR -> USD using the tour buying rate unless a >1.0 rate is explicitly stored)
+    const getInvoiceItemAmountInUSD = (item: any, exchangeRate: number, currency: string, isCreditNote = false) => {
       const total = (Number(item.unit_price) || 0) * (Number(item.quantity) || 0);
-      if (currency === 'USD') return total;
-      if (currency === 'LKR') return exchangeRate > 0 ? total / exchangeRate : total;
-      return total;
+      let usd = total;
+      if (currency === 'LKR') {
+        const effectiveRate = (exchangeRate && exchangeRate > 1.0) ? exchangeRate : customerPaymentExchangeRate;
+        usd = effectiveRate > 0 ? total / effectiveRate : total;
+      } else if (currency !== 'USD' && exchangeRate && exchangeRate > 1.0 && customerPaymentExchangeRate > 0) {
+        usd = (total * exchangeRate) / customerPaymentExchangeRate;
+      }
+      return isCreditNote ? -Math.abs(usd) : usd;
     };
 
     // 1. Calculate allocated customer invoice details for each activity first
@@ -5149,14 +5241,15 @@ function PlannerWizardWorkspace() {
         linkedPOItems.forEach(poItem => {
           poNumber = poItem.po.po_number || poNumber;
 
-          // Sum invoice items
-          const invoices = poItem.po.invoices || [];
+          // Sum active (non-Superseded) invoice items
+          const invoices = (poItem.po.invoices || []).filter((inv: any) => inv.status !== 'Superseded');
           invoices.forEach((inv: any) => {
+            const isCreditNote = inv.invoice_type === 'Credit Note' || Number(inv.amount) < 0;
             const invItems = inv.items || [];
             const matchingInvItems = invItems.filter((ii: any) => ii.purchase_order_item_id === poItem.id);
 
             matchingInvItems.forEach((ii: any) => {
-              const itemTotalUSD = getInvoiceItemAmountInUSD(ii, Number(inv.exchange_rate) || 1.0, inv.currency || 'USD');
+              const itemTotalUSD = getInvoiceItemAmountInUSD(ii, Number(inv.exchange_rate) || 1.0, inv.currency || 'USD', isCreditNote);
               invoicedTotal += itemTotalUSD;
               invoicedQty += ii.quantity || 0;
 
@@ -5319,12 +5412,13 @@ function PlannerWizardWorkspace() {
 
       linkedPOItems.forEach(poItem => {
         poNumber = poItem.po.po_number || poNumber;
-        const invoices = poItem.po.invoices || [];
+        const invoices = (poItem.po.invoices || []).filter((inv: any) => inv.status !== 'Superseded');
         invoices.forEach((inv: any) => {
+          const isCreditNote = inv.invoice_type === 'Credit Note' || Number(inv.amount) < 0;
           const invItems = inv.items || [];
           const matchingInvItems = invItems.filter((ii: any) => ii.purchase_order_item_id === poItem.id);
           matchingInvItems.forEach((ii: any) => {
-            const itemTotalUSD = getInvoiceItemAmountInUSD(ii, Number(inv.exchange_rate) || 1.0, inv.currency || 'USD');
+            const itemTotalUSD = getInvoiceItemAmountInUSD(ii, Number(inv.exchange_rate) || 1.0, inv.currency || 'USD', isCreditNote);
             invoicedTotal += itemTotalUSD;
             invoicedQty += ii.quantity || 0;
             supplierInvoiceNumber = inv.invoice_number || supplierInvoiceNumber;
@@ -5502,12 +5596,13 @@ function PlannerWizardWorkspace() {
 
       linkedPOItems.forEach(poItem => {
         poNumber = poItem.po.po_number || poNumber;
-        const invoices = poItem.po.invoices || [];
+        const invoices = (poItem.po.invoices || []).filter((inv: any) => inv.status !== 'Superseded');
         invoices.forEach((inv: any) => {
+          const isCreditNote = inv.invoice_type === 'Credit Note' || Number(inv.amount) < 0;
           const invItems = inv.items || [];
           const matchingInvItems = invItems.filter((ii: any) => ii.purchase_order_item_id === poItem.id);
           matchingInvItems.forEach((ii: any) => {
-            const itemTotalUSD = getInvoiceItemAmountInUSD(ii, Number(inv.exchange_rate) || 1.0, inv.currency || 'USD');
+            const itemTotalUSD = getInvoiceItemAmountInUSD(ii, Number(inv.exchange_rate) || 1.0, inv.currency || 'USD', isCreditNote);
             invoicedTotal += itemTotalUSD;
             invoicedQty += ii.quantity || 0;
             supplierInvoiceNumber = inv.invoice_number || supplierInvoiceNumber;
@@ -5755,7 +5850,23 @@ function PlannerWizardWorkspace() {
       + (customerAdvancePayments || []).reduce((sum: number, p: any) => sum + getPaymentAmountInLKR(p), 0);
 
     const totalSupplierAgreed = supplierPLItems.reduce((sum, item) => sum + item.contractedTotal, 0);
-    const totalSupplierInvoiced = supplierPLItems.reduce((sum, item) => sum + item.invoicedTotal, 0);
+    const totalSupplierInvoicedFromItems = supplierPLItems.reduce((sum, item) => sum + item.invoicedTotal, 0);
+    const totalSupplierInvoicedFromDocs = purchaseOrders
+      .filter(po => po.status !== 'Cancelled')
+      .reduce((sum: number, po: any) => {
+        const activeInvs = (po.invoices || []).filter((inv: any) => inv.status !== 'Superseded');
+        return sum + activeInvs.reduce((sInv: number, inv: any) => {
+          const amt = Number(inv.amount) || 0;
+          if (inv.currency === 'USD') return sInv + amt;
+          if (inv.currency === 'LKR') {
+            const effRate = (Number(inv.exchange_rate) > 1.0) ? Number(inv.exchange_rate) : customerPaymentExchangeRate;
+            return sInv + (effRate > 0 ? amt / effRate : amt);
+          }
+          const r = Number(inv.exchange_rate) > 1.0 ? Number(inv.exchange_rate) : customerPaymentExchangeRate;
+          return sInv + (customerPaymentExchangeRate > 0 ? (amt * r) / customerPaymentExchangeRate : amt);
+        }, 0);
+      }, 0);
+    const totalSupplierInvoiced = totalSupplierInvoicedFromDocs !== 0 ? totalSupplierInvoicedFromDocs : totalSupplierInvoicedFromItems;
 
     // Total Supplier Payments (Disbursed) aggregated at the PO/Invoice level
     const totalSupplierPaid = purchaseOrders
@@ -5794,30 +5905,18 @@ function PlannerWizardWorkspace() {
 
     const netAgreedProfit = totalCustomerAgreed - totalSupplierAgreed;
 
-    // Resolve USD to LKR buying rate of the tour
-    let customerPaymentExchangeRate = tourLockedBuyingRate || (defaultUsdLkrRate > 0 ? defaultUsdLkrRate : 300);
-    if (!tourLockedBuyingRate) {
-      const validAdvRates = (customerAdvancePayments || [])
-        .map((p: any) => Number(p.exchange_rate))
-        .filter((r: number) => r && r > 1.0);
-      if (validAdvRates.length > 0) {
-        customerPaymentExchangeRate = validAdvRates[validAdvRates.length - 1];
-      } else {
-        const validInvRates: number[] = [];
-        (customerInvoices || []).forEach((inv: any) => {
-          (inv.payments || []).forEach((p: any) => {
-            const r = Number(p.exchange_rate);
-            if (r && r > 1.0) validInvRates.push(r);
-          });
-          if (inv.exchange_rate && Number(inv.exchange_rate) > 1.0) {
-            validInvRates.push(Number(inv.exchange_rate));
-          }
-        });
-        if (validInvRates.length > 0) {
-          customerPaymentExchangeRate = validInvRates[validInvRates.length - 1];
-        }
-      }
-    }
+    // Exact active supplier invoiced total in LKR (excludes Superseded invoices; includes Credit/Debit Notes)
+    const totalSupplierInvoicedLkr = purchaseOrders
+      .filter(po => po.status !== 'Cancelled')
+      .reduce((sum: number, po: any) => {
+        const activeInvs = (po.invoices || []).filter((inv: any) => inv.status !== 'Superseded');
+        return sum + activeInvs.reduce((sInv: number, inv: any) => {
+          const amt = Number(inv.amount) || 0;
+          if (inv.currency === 'LKR') return sInv + amt;
+          const r = Number(inv.exchange_rate) > 1.0 ? Number(inv.exchange_rate) : customerPaymentExchangeRate;
+          return sInv + (amt * r);
+        }, 0);
+      }, 0);
 
     // Miscellaneous tour expenses converted to USD (LKR expenses use the tour rate)
     const totalMiscExpenses = (tourExpenses || []).reduce((sum: number, e: any) => {
@@ -5836,6 +5935,7 @@ function PlannerWizardWorkspace() {
       totalSupplierPaidLkr,
       totalSupplierAgreed,
       totalSupplierInvoiced,
+      totalSupplierInvoicedLkr,
       totalSupplierPaid,
       totalMiscExpenses,
       netAgreedProfit,
@@ -5923,24 +6023,48 @@ function PlannerWizardWorkspace() {
     return (po.items || []).length > 0 && (po.items || []).every((i: any) => i.unit_price_lkr != null);
   };
 
-  const buildInvoiceItemsFromPo = (po: any) => {
+  const getAlreadyInvoicedPoItemSets = (po: any) => {
+    const activeInvs = (po.invoices || []).filter(
+      (inv: any) => inv.status !== 'Superseded' && inv.invoice_type !== 'Credit Note' && Number(inv.amount) >= 0
+    );
+    const invoicedIds = new Set<string>();
+    const invoicedDescs = new Set<string>();
+    activeInvs.forEach((inv: any) => {
+      (inv.items || []).forEach((ii: any) => {
+        if (ii.purchase_order_item_id) invoicedIds.add(String(ii.purchase_order_item_id));
+        if (ii.description) invoicedDescs.add(String(ii.description).trim().toLowerCase());
+      });
+    });
+    return { invoicedIds, invoicedDescs };
+  };
+
+  const buildInvoiceItemsFromPo = (po: any, includeAlreadyInvoiced = false) => {
+    const { invoicedIds, invoicedDescs } = getAlreadyInvoicedPoItemSets(po);
     const isTransport = po.vendor_type === 'transport' || po.vendor_type === 'transport_provider';
     if (isTransport && (!po.items || po.items.length === 0)) {
       const days = getTransportPoDays(po);
       const lkr = days.length > 0 && days.every((d: any) => d.lkr != null);
-      return days.map((d: any) => ({
-        purchase_order_item_id: d.id,
-        description: d.description,
-        quantity: '1',
-        unit_price: (lkr ? d.lkr : d.usd).toString(),
-        po_quantity: 1,
-        po_unit_price: lkr ? d.lkr : d.usd,
-        po_item_currency: lkr ? 'LKR' : (po.currency || 'USD'),
-      }));
+      const allDays = days.map((d: any) => {
+        const alreadyInvoiced = invoicedDescs.has(String(d.description || '').trim().toLowerCase());
+        return {
+          purchase_order_item_id: d.id,
+          description: d.description,
+          quantity: '1',
+          unit_price: (lkr ? d.lkr : d.usd).toString(),
+          po_quantity: 1,
+          po_unit_price: lkr ? d.lkr : d.usd,
+          po_item_currency: lkr ? 'LKR' : (po.currency || 'USD'),
+          already_invoiced: alreadyInvoiced,
+        };
+      });
+      return includeAlreadyInvoiced ? allDays : allDays.filter((x: any) => !x.already_invoiced);
     }
     const lkr = poHasAgreedLkrItems(po);
-    return (po.items || []).map((item: any) => {
+    const allItems = (po.items || []).map((item: any) => {
       const unit = lkr ? Number(item.unit_price_lkr) : item.unit_price;
+      const alreadyInvoiced =
+        (item.id && invoicedIds.has(String(item.id))) ||
+        (!item.id && invoicedDescs.has(String(item.description || '').trim().toLowerCase()));
       return {
         purchase_order_item_id: item.id,
         description: item.description,
@@ -5949,6 +6073,7 @@ function PlannerWizardWorkspace() {
         po_quantity: item.quantity,
         po_unit_price: unit,
         po_item_currency: lkr ? 'LKR' : undefined,
+        already_invoiced: Boolean(alreadyInvoiced),
         room_type: item.service_details?.room_type || item.room_type,
         meal_plan: item.service_details?.meal_plan || item.meal_plan,
         number_of_nights: item.service_details?.number_of_nights || item.number_of_nights,
@@ -5956,6 +6081,7 @@ function PlannerWizardWorkspace() {
         check_out_date: item.service_details?.check_out_date || item.check_out_date
       };
     });
+    return includeAlreadyInvoiced ? allItems : allItems.filter((x: any) => !x.already_invoiced);
   };
 
   const initInvoiceItems = (po: any) => {
@@ -9154,16 +9280,26 @@ ${amendTargetPo
   const handleReceiveInvoice = async (po: any) => {
     const amount = parseFloat(invoiceAmount);
     const rate = parseFloat(invoiceExchangeRate) || 1.0;
+    const docLabel =
+      invoiceType === 'Signed Voucher'
+        ? 'Signed Voucher'
+        : invoiceType === 'Credit Note'
+          ? 'Credit Note'
+          : invoiceType === 'Debit Note'
+            ? 'Debit Note'
+            : 'Invoice';
     if (!invoiceNumber) {
-      alert(invoiceType === 'Signed Voucher' ? "Please enter a voucher number / reference." : "Please enter an invoice number.");
+      alert(`Please enter a ${docLabel.toLowerCase()} number / reference.`);
       return;
     }
     if (isNaN(amount) || amount <= 0) {
-      alert("Please enter a valid amount.");
+      alert("Please enter a valid positive amount.");
       return;
     }
 
-    const invoiceAmtLKR = invoiceCurrency === 'LKR' ? amount : amount * rate;
+    // Credit Notes reduce Total Invoiced and Balance Payable, so persist as negative amount
+    const signedAmount = invoiceType === 'Credit Note' ? -Math.abs(amount) : Math.abs(amount);
+    const invoiceAmtLKR = invoiceCurrency === 'LKR' ? signedAmount : signedAmount * rate;
     // Same rule as the on-screen tally: when the PO has agreed LKR (all items priced), compare in LKR against it
     const isTransportPo = po.vendor_type === 'transport' || po.vendor_type === 'transport_provider';
     const poTransportDays = isTransportPo ? getTransportPoDays(po) : [];
@@ -9187,9 +9323,14 @@ ${amendTargetPo
             : null;
         })();
     const poAmtLKR = po.currency === 'USD' ? po.total_amount * rate : po.total_amount;
+    const existingActiveInvoicedLkr = (po.invoices || [])
+      .filter((i: any) => i.status !== 'Superseded')
+      .reduce((sum: number, i: any) => sum + Number(i.amount) * (i.currency === 'LKR' ? 1 : Number(i.exchange_rate || 1.0)), 0);
+    const isAdjustmentNote = invoiceType === 'Credit Note' || invoiceType === 'Debit Note';
+    const effectiveLkrForTally = isAdjustmentNote ? (existingActiveInvoicedLkr + invoiceAmtLKR) : invoiceAmtLKR;
     const discrepancy = agreedLkr !== null
-      ? (invoiceAmtLKR - agreedLkr)
-      : (po.currency === invoiceCurrency ? (amount - po.total_amount) : (invoiceAmtLKR - poAmtLKR));
+      ? (effectiveLkrForTally - agreedLkr)
+      : (!isAdjustmentNote && po.currency === invoiceCurrency ? (signedAmount - po.total_amount) : (effectiveLkrForTally - poAmtLKR));
     const isTallied = Math.abs(discrepancy) < 0.01;
 
     try {
@@ -9197,10 +9338,10 @@ ${amendTargetPo
         purchase_order_id: po.id,
         invoice_number: invoiceNumber,
         invoice_date: invoiceDate || new Date().toISOString().split('T')[0],
-        amount: amount,
+        amount: signedAmount,
         currency: invoiceCurrency,
         exchange_rate: rate,
-        status: isTallied ? 'Confirmed' : 'Pending',
+        status: (isTallied || isAdjustmentNote) ? 'Confirmed' : 'Pending',
         is_tallied: isTallied,
         discrepancy_amount: discrepancy,
         attachment_url: invoiceAttachment || undefined,
@@ -9216,8 +9357,7 @@ ${amendTargetPo
       });
 
       if (res.success) {
-        const docLabel = invoiceType === 'Signed Voucher' ? 'Signed Voucher' : 'Invoice';
-        alert(isTallied ? `${docLabel} recorded and tallied!` : `${docLabel} recorded with discrepancy warning.`);
+        alert(isTallied ? `${docLabel} recorded and tallied!` : isAdjustmentNote ? `${docLabel} recorded and applied to PO balance.` : `${docLabel} recorded with discrepancy warning.`);
         setInvoiceNumber('');
         setInvoiceAmount('');
         setInvoiceDate('');
@@ -9769,13 +9909,22 @@ ${amendTargetPo
   const handleToggleSupplierInvoiceSuperseded = async (inv: any) => {
     const isCurrentlySuperseded = inv.status === 'Superseded';
     const nextStatus = isCurrentlySuperseded ? 'Confirmed' : 'Superseded';
-    const msg = isCurrentlySuperseded
-      ? `Restore invoice #${inv.invoice_number} so it counts toward Total Invoiced again?`
-      : `Mark invoice #${inv.invoice_number} as Superseded?\n\nIts PDF and any recorded payments remain preserved for your audit trail, while its amount is excluded from Total Invoiced so it won't double-count against the amended/final invoice.`;
-    if (!window.confirm(msg)) return;
+    let supersededReason: string | null | undefined = undefined;
+    if (isCurrentlySuperseded) {
+      const msg = `Restore invoice #${inv.invoice_number} so it counts toward Total Invoiced again?`;
+      if (!window.confirm(msg)) return;
+      supersededReason = null;
+    } else {
+      const entered = window.prompt(
+        `Mark invoice #${inv.invoice_number} as Superseded?\n\nEnter reason / audit note (e.g. Guest left 1 night early — replaced by revised Final Invoice):`,
+        inv.superseded_reason || ''
+      );
+      if (entered === null) return;
+      supersededReason = entered.trim() || null;
+    }
     setConvertingInvoiceId(inv.id);
     try {
-      const res = await updateSupplierInvoiceStatusAction(inv.id, nextStatus);
+      const res = await updateSupplierInvoiceStatusAction(inv.id, nextStatus, supersededReason);
       if (res.success) {
         loadProcurementData(tourId);
       } else {
@@ -9783,6 +9932,27 @@ ${amendTargetPo
       }
     } catch (err: any) {
       alert("Error updating invoice status: " + err.message);
+    } finally {
+      setConvertingInvoiceId(null);
+    }
+  };
+
+  const handleEditSupersededReason = async (inv: any) => {
+    const entered = window.prompt(
+      `Superseded reason / audit note for invoice #${inv.invoice_number}:`,
+      inv.superseded_reason || ''
+    );
+    if (entered === null) return;
+    setConvertingInvoiceId(inv.id);
+    try {
+      const res = await updateSupplierInvoiceStatusAction(inv.id, 'Superseded', entered.trim() || null);
+      if (res.success) {
+        loadProcurementData(tourId);
+      } else {
+        alert("Failed to save superseded note: " + res.error);
+      }
+    } catch (err: any) {
+      alert("Error saving superseded note: " + err.message);
     } finally {
       setConvertingInvoiceId(null);
     }
@@ -15234,7 +15404,13 @@ ${amendTargetPo
                             )
                             : allVendors;
 
-                          const blockRfqEmails = rfqEmails.filter((e: any) => e.po_block_id === block.id);
+                          const blockRfqEmails = rfqEmails.filter((e: any) =>
+                            e.po_block_id === block.id ||
+                            (!e.po_block_id && (e.vendor_type === 'vendor' || e.vendor_type === 'activity') && (
+                              (vendor?.id && e.vendor_id === vendor.id) ||
+                              (vendor?.name && e.vendor_name && e.vendor_name.trim().toLowerCase() === vendor.name.trim().toLowerCase())
+                            ))
+                          );
                           const blockRfpEmails = rfpEmails.filter((e: any) => e.po_block_id === block.id);
                           const combinedBlockEmails = [
                             ...blockRfqEmails.map((e: any) => ({ ...e, logType: 'RFQ' as const })),
@@ -15292,16 +15468,128 @@ ${amendTargetPo
                                           <Mail className="w-3.5 h-3.5 text-emerald-800" />
                                           <span>Request Quote</span>
                                         </button>
-                                          <button
-                                            type="button"
-                                            onClick={() => handleOpenPoModal(vendor, actItems, block.id, 'vendor')}
-                                            disabled={isLockedByOther}
-                                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-dashed border-amber-600/40 hover:border-amber-600 hover:bg-amber-50/20 text-[9px] font-extrabold text-amber-700 transition-all shadow-sm disabled:opacity-40"
-                                            title="Create PO"
-                                          >
-                                            <FileText className="w-3.5 h-3.5 text-amber-600" />
-                                            <span>Create PO</span>
-                                          </button>
+                                          {(() => {
+                                            const blockRfpPoIds = new Set(
+                                              blockRfpEmails
+                                                .filter((e: any) => e.purchase_order_id)
+                                                .map((e: any) => e.purchase_order_id)
+                                            );
+                                            const blockActIds = new Set(actItems.map((a: any) => a.id));
+                                            const activeVendorPos = (purchaseOrders || []).filter((po: any) => {
+                                              if (!po || po.status === 'Cancelled') return false;
+                                              if (po.vendor_type !== 'vendor' && po.vendor_type !== 'activity') return false;
+                                              if (po.po_block_id === block.id) return true;
+                                              if (blockRfpPoIds.has(po.id)) return true;
+                                              if ((po.items || []).some((it: any) => it.daily_activity_id && blockActIds.has(it.daily_activity_id))) return true;
+                                              return false;
+                                            });
+                                            const amendableVendorPo = activeVendorPos[0] || null;
+                                            const hasExistingPayments = amendableVendorPo
+                                              ? ((amendableVendorPo.advance_payments || []).length > 0 ||
+                                                (amendableVendorPo.invoices || []).some((inv: any) => (inv.payments || []).length > 0))
+                                              : false;
+
+                                            return (
+                                              <>
+                                                {amendableVendorPo ? (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => handleOpenPoModal(vendor, actItems, block.id, 'vendor', amendableVendorPo)}
+                                                    disabled={isLockedByOther}
+                                                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-[9px] font-extrabold transition-all shadow-sm disabled:opacity-40 cursor-pointer ${
+                                                      hasExistingPayments
+                                                        ? 'border-indigo-500 bg-indigo-50 hover:bg-indigo-100 text-indigo-800'
+                                                        : 'border-amber-500 bg-amber-50 hover:bg-amber-100 text-amber-800'
+                                                    }`}
+                                                    title={
+                                                      hasExistingPayments
+                                                        ? `Amend ${amendableVendorPo.po_number} (Change Order — payments exist)`
+                                                        : `Amend ${amendableVendorPo.po_number}`
+                                                    }
+                                                  >
+                                                    <Pencil className={`w-3.5 h-3.5 ${hasExistingPayments ? 'text-indigo-700' : 'text-amber-700'}`} />
+                                                    <span>{hasExistingPayments ? 'Amend PO (Change Order)' : 'Amend PO'}</span>
+                                                  </button>
+                                                ) : (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => handleOpenPoModal(vendor, actItems, block.id, 'vendor')}
+                                                    disabled={isLockedByOther}
+                                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-dashed border-amber-600/40 hover:border-amber-600 hover:bg-amber-50/20 text-[9px] font-extrabold text-amber-700 transition-all shadow-sm disabled:opacity-40"
+                                                    title="Create PO"
+                                                  >
+                                                    <FileText className="w-3.5 h-3.5 text-amber-600" />
+                                                    <span>Create PO</span>
+                                                  </button>
+                                                )}
+
+                                                {activeVendorPos.length > 0 && (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                      setCancelHotelPoContext({
+                                                        hotel: vendor,
+                                                        stays: actItems,
+                                                        blockId: block.id,
+                                                        candidatePos: activeVendorPos,
+                                                        vendorType: 'vendor',
+                                                      })
+                                                    }
+                                                    disabled={isLockedByOther}
+                                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-dashed border-rose-500/50 hover:border-rose-600 hover:bg-rose-50 text-[9px] font-extrabold text-rose-700 transition-all shadow-sm disabled:opacity-40 cursor-pointer"
+                                                    title="Cancel Purchase Order and notify activity provider"
+                                                  >
+                                                    <X className="w-3.5 h-3.5 text-rose-600" />
+                                                    <span>Cancel PO</span>
+                                                  </button>
+                                                )}
+
+                                                <button
+                                                  type="button"
+                                                  onClick={() => {
+                                                    const dates = actItems
+                                                      .map((a: any) => a?.service_date || a?.tour_itineraries?.date)
+                                                      .filter(Boolean)
+                                                      .map((d: string) => String(d).slice(0, 10))
+                                                      .sort();
+                                                    const firstDate = dates[0] || touristData.preferences?.arrival_date || '';
+                                                    const lastDate = dates[dates.length - 1] || firstDate;
+                                                    const activityNames = Array.from(
+                                                      new Set(actItems.map((a: any) => a.title || 'Activity').filter(Boolean))
+                                                    ).join(', ');
+                                                    setGuestExtractInitialStay({
+                                                      key: `vendor-block-${block.id}`,
+                                                      poBlockId: block.id,
+                                                      hotelId: vendor.id,
+                                                      hotelName: vendor.name || 'Activity Provider',
+                                                      hotelEmail: vendor.email || vendor.contact_email || '',
+                                                      checkIn: firstDate,
+                                                      checkOut: lastDate,
+                                                      nights: Math.max(1, new Set(dates).size || 1),
+                                                      mealPlan: 'N/A (Activity)',
+                                                      roomsSummary: activityNames || `${actItems.length} Activity(ies)`,
+                                                      sourceLabel: activityNames || 'Activity Provider',
+                                                      vendorType: 'vendor',
+                                                    });
+                                                    setIsGuestExtractModalOpen(true);
+                                                  }}
+                                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-emerald-800/30 bg-emerald-50/70 hover:bg-emerald-100 hover:border-emerald-800 text-[9px] font-extrabold text-emerald-900 transition-all shadow-sm cursor-pointer"
+                                                  title="Export Excel Guest List & Email Tourist + Companion Details to This Activity Provider"
+                                                >
+                                                  <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-800" />
+                                                  <span>Share Guest Details</span>
+                                                  {hasSharedGuestDetailsForHotel(
+                                                    { po_block_id: block.id, vendor_id: vendor.id, vendor_name: vendor.name },
+                                                    rfqEmails || []
+                                                  ) && (
+                                                    <span className="ml-0.5 px-1.5 py-0.5 rounded-full bg-emerald-700 text-white text-[8px] font-bold">
+                                                      Shared ✓
+                                                    </span>
+                                                  )}
+                                                </button>
+                                              </>
+                                            );
+                                          })()}
                                         </>
                                       )}
                                     </div>
@@ -15540,11 +15828,13 @@ ${amendTargetPo
                                         <div key={emailId} className="border border-neutral-200 rounded-xl p-3 bg-neutral-50/50 shadow-sm space-y-2">
                                           <div className="flex items-center justify-between gap-2 flex-wrap">
                                             <div className="flex items-center gap-1.5 flex-wrap">
-                                              <span className={`px-2 py-0.5 text-[8px] font-bold rounded-full ${emailLog.logType === 'RFQ'
-                                                ? 'bg-emerald-50 text-emerald-800 border border-emerald-100'
-                                                : 'bg-amber-50 text-amber-800 border border-amber-100'
+                                              <span className={`px-2 py-0.5 text-[8px] font-bold rounded-full ${(emailLog.subject || '').toLowerCase().includes('guest details') || (emailLog.subject || '').toLowerCase().includes('participant list') || (emailLog.subject || '').toLowerCase().includes('rooming list')
+                                                ? 'bg-sky-50 text-sky-800 border border-sky-200'
+                                                : emailLog.logType === 'RFQ'
+                                                  ? 'bg-emerald-50 text-emerald-800 border border-emerald-100'
+                                                  : 'bg-amber-50 text-amber-800 border border-amber-100'
                                                 }`}>
-                                                {emailLog.logType === 'RFQ' ? 'RFQ' : 'RFP / PO'}
+                                                {(emailLog.subject || '').toLowerCase().includes('guest details') || (emailLog.subject || '').toLowerCase().includes('participant list') || (emailLog.subject || '').toLowerCase().includes('rooming list') ? 'GUEST DETAILS' : emailLog.logType === 'RFQ' ? 'RFQ' : 'RFP / PO'}
                                               </span>
                                               <span className="text-[9px] font-mono text-neutral-400">
                                                 Sent: {new Date(emailLog.sent_at).toLocaleString()}
@@ -15784,7 +16074,13 @@ ${amendTargetPo
                             )
                             : allProviders;
 
-                          const blockRfqEmails = rfqEmails.filter((e: any) => e.po_block_id === block.id);
+                          const blockRfqEmails = rfqEmails.filter((e: any) =>
+                            e.po_block_id === block.id ||
+                            (!e.po_block_id && (e.vendor_type === 'transport_provider' || e.vendor_type === 'transport') && (
+                              (provider?.id && e.vendor_id === provider.id) ||
+                              (provider?.name && e.vendor_name && e.vendor_name.trim().toLowerCase() === provider.name.trim().toLowerCase())
+                            ))
+                          );
                           const blockRfpEmails = rfpEmails.filter((e: any) => e.po_block_id === block.id);
                           const combinedBlockEmails = [
                             ...blockRfqEmails.map((e: any) => ({ ...e, logType: 'RFQ' as const })),
@@ -15888,16 +16184,132 @@ ${amendTargetPo
                                             <Mail className="w-3.5 h-3.5 text-emerald-800" />
                                             <span>Request Quote</span>
                                           </button>
-                                          <button
-                                            type="button"
-                                            onClick={() => handleOpenPoModal(provider, travelItems, block.id, 'transport_provider')}
-                                            disabled={isLockedByOther}
-                                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-dashed border-amber-600/40 hover:border-amber-600 hover:bg-amber-50/20 text-[9px] font-extrabold text-amber-700 transition-all shadow-sm disabled:opacity-40"
-                                            title="Create PO"
-                                          >
-                                            <FileText className="w-3.5 h-3.5 text-amber-600" />
-                                            <span>Create PO</span>
-                                          </button>
+                                          {(() => {
+                                            const blockRfpPoIds = new Set(
+                                              blockRfpEmails
+                                                .filter((e: any) => e.purchase_order_id)
+                                                .map((e: any) => e.purchase_order_id)
+                                            );
+                                            const blockTravelIds = new Set(travelItems.map((t: any) => t.id));
+                                            const activeTransportPos = (purchaseOrders || []).filter((po: any) => {
+                                              if (!po || po.status === 'Cancelled') return false;
+                                              if (po.vendor_type !== 'transport' && po.vendor_type !== 'transport_provider') return false;
+                                              if (po.po_block_id === block.id) return true;
+                                              if (blockRfpPoIds.has(po.id)) return true;
+                                              if ((po.items || []).some((it: any) => it.daily_activity_id && blockTravelIds.has(it.daily_activity_id))) return true;
+                                              return false;
+                                            });
+                                            const amendableTransportPo = activeTransportPos[0] || null;
+                                            const hasExistingPayments = amendableTransportPo
+                                              ? ((amendableTransportPo.advance_payments || []).length > 0 ||
+                                                (amendableTransportPo.invoices || []).some((inv: any) => (inv.payments || []).length > 0))
+                                              : false;
+
+                                            return (
+                                              <>
+                                                {amendableTransportPo ? (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => handleOpenPoModal(provider, travelItems, block.id, 'transport_provider', amendableTransportPo)}
+                                                    disabled={isLockedByOther}
+                                                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-[9px] font-extrabold transition-all shadow-sm disabled:opacity-40 cursor-pointer ${
+                                                      hasExistingPayments
+                                                        ? 'border-indigo-500 bg-indigo-50 hover:bg-indigo-100 text-indigo-800'
+                                                        : 'border-amber-500 bg-amber-50 hover:bg-amber-100 text-amber-800'
+                                                    }`}
+                                                    title={
+                                                      hasExistingPayments
+                                                        ? `Amend ${amendableTransportPo.po_number} (Change Order — payments exist)`
+                                                        : `Amend ${amendableTransportPo.po_number}`
+                                                    }
+                                                  >
+                                                    <Pencil className={`w-3.5 h-3.5 ${hasExistingPayments ? 'text-indigo-700' : 'text-amber-700'}`} />
+                                                    <span>{hasExistingPayments ? 'Amend PO (Change Order)' : 'Amend PO'}</span>
+                                                  </button>
+                                                ) : (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => handleOpenPoModal(provider, travelItems, block.id, 'transport_provider')}
+                                                    disabled={isLockedByOther}
+                                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-dashed border-amber-600/40 hover:border-amber-600 hover:bg-amber-50/20 text-[9px] font-extrabold text-amber-700 transition-all shadow-sm disabled:opacity-40"
+                                                    title="Create PO"
+                                                  >
+                                                    <FileText className="w-3.5 h-3.5 text-amber-600" />
+                                                    <span>Create PO</span>
+                                                  </button>
+                                                )}
+
+                                                {activeTransportPos.length > 0 && (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                      setCancelHotelPoContext({
+                                                        hotel: provider,
+                                                        stays: travelItems,
+                                                        blockId: block.id,
+                                                        candidatePos: activeTransportPos,
+                                                        vendorType: 'transport_provider',
+                                                      })
+                                                    }
+                                                    disabled={isLockedByOther}
+                                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-dashed border-rose-500/50 hover:border-rose-600 hover:bg-rose-50 text-[9px] font-extrabold text-rose-700 transition-all shadow-sm disabled:opacity-40 cursor-pointer"
+                                                    title="Cancel Purchase Order and notify transport provider"
+                                                  >
+                                                    <X className="w-3.5 h-3.5 text-rose-600" />
+                                                    <span>Cancel PO</span>
+                                                  </button>
+                                                )}
+
+                                                <button
+                                                  type="button"
+                                                  onClick={() => {
+                                                    const dates = travelItems
+                                                      .map((t: any) => t?.service_date || t?.tour_itineraries?.date)
+                                                      .filter(Boolean)
+                                                      .map((d: string) => String(d).slice(0, 10))
+                                                      .sort();
+                                                    const firstDate = dates[0] || touristData.preferences?.arrival_date || '';
+                                                    const lastDate = dates[dates.length - 1] || touristData.preferences?.departure_date || firstDate;
+                                                    const vehicleNames = Array.from(
+                                                      new Set(
+                                                        (block.transport_requirement?.transport_requirement_vehicles || [])
+                                                          .map((rv: any) => rv?.vehicle?.model || rv?.vehicle?.name || rv?.vehicle_type)
+                                                          .filter(Boolean)
+                                                      )
+                                                    ).join(', ');
+                                                    setGuestExtractInitialStay({
+                                                      key: `transport-block-${block.id}`,
+                                                      poBlockId: block.id,
+                                                      hotelId: provider.id,
+                                                      hotelName: provider.name || 'Transport Provider',
+                                                      hotelEmail: provider.email || provider.contact_email || '',
+                                                      checkIn: firstDate,
+                                                      checkOut: lastDate,
+                                                      nights: Math.max(1, new Set(dates).size || 1),
+                                                      mealPlan: 'N/A (Transport)',
+                                                      roomsSummary: vehicleNames || `${travelItems.length} Transport Day(s)`,
+                                                      sourceLabel: vehicleNames || 'Transport Services',
+                                                      vendorType: 'transport_provider',
+                                                    });
+                                                    setIsGuestExtractModalOpen(true);
+                                                  }}
+                                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-emerald-800/30 bg-emerald-50/70 hover:bg-emerald-100 hover:border-emerald-800 text-[9px] font-extrabold text-emerald-900 transition-all shadow-sm cursor-pointer"
+                                                  title="Export Excel Passenger Manifest & Email Tourist + Companion Details to This Transport Provider"
+                                                >
+                                                  <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-800" />
+                                                  <span>Share Guest Details</span>
+                                                  {hasSharedGuestDetailsForHotel(
+                                                    { po_block_id: block.id, vendor_id: provider.id, vendor_name: provider.name },
+                                                    rfqEmails || []
+                                                  ) && (
+                                                    <span className="ml-0.5 px-1.5 py-0.5 rounded-full bg-emerald-700 text-white text-[8px] font-bold">
+                                                      Shared ✓
+                                                    </span>
+                                                  )}
+                                                </button>
+                                              </>
+                                            );
+                                          })()}
                                           {block.transport_requirement?.transport_requirement_vehicles?.length > 0 && (
                                             <button
                                               type="button"
@@ -16689,11 +17101,13 @@ ${amendTargetPo
                                         <div key={emailId} className="border border-neutral-200 rounded-xl p-3 bg-neutral-50/50 shadow-sm space-y-2">
                                           <div className="flex items-center justify-between gap-2 flex-wrap">
                                             <div className="flex items-center gap-1.5 flex-wrap">
-                                              <span className={`px-2 py-0.5 text-[8px] font-bold rounded-full ${emailLog.logType === 'RFQ'
-                                                ? 'bg-emerald-50 text-emerald-800 border border-emerald-100'
-                                                : 'bg-amber-50 text-amber-800 border border-amber-100'
+                                              <span className={`px-2 py-0.5 text-[8px] font-bold rounded-full ${(emailLog.subject || '').toLowerCase().includes('guest details') || (emailLog.subject || '').toLowerCase().includes('passenger manifest') || (emailLog.subject || '').toLowerCase().includes('rooming list')
+                                                ? 'bg-sky-50 text-sky-800 border border-sky-200'
+                                                : emailLog.logType === 'RFQ'
+                                                  ? 'bg-emerald-50 text-emerald-800 border border-emerald-100'
+                                                  : 'bg-amber-50 text-amber-800 border border-amber-100'
                                                 }`}>
-                                                {emailLog.logType === 'RFQ' ? 'RFQ' : 'RFP / PO'}
+                                                {(emailLog.subject || '').toLowerCase().includes('guest details') || (emailLog.subject || '').toLowerCase().includes('passenger manifest') || (emailLog.subject || '').toLowerCase().includes('rooming list') ? 'GUEST DETAILS' : emailLog.logType === 'RFQ' ? 'RFQ' : 'RFP / PO'}
                                               </span>
                                               <span className="text-[9px] font-mono text-neutral-400">
                                                 Sent: {new Date(emailLog.sent_at).toLocaleString()}
@@ -17069,29 +17483,138 @@ ${amendTargetPo
                                     )}
                                   </button>
 
-                                  {guide && (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        const guideStays = guideActivities.filter((act: any) => act.guide_id === guideId);
-                                        if (guideStays.length === 0) {
-                                          alert("Please save guide rates first before generating a Purchase Order.");
-                                          return;
-                                        }
-                                        const vendorObj = {
-                                          ...guide,
-                                          name: `${guide.first_name || ''} ${guide.last_name || ''}`,
-                                          reservation_email: ''
-                                        };
-                                        handleOpenPoModal(vendorObj, guideStays, block.id, 'tour_guide');
-                                      }}
-                                      disabled={isLockedByOther}
-                                      className="inline-flex items-center gap-1.5 px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold transition-all shadow-sm disabled:opacity-50"
-                                    >
-                                      <FileText className="w-3.5 h-3.5" />
-                                      <span>Create PO</span>
-                                    </button>
-                                  )}
+                                  {guide && (() => {
+                                    const guideFullName = `${guide.first_name || ''} ${guide.last_name || ''}`.trim() || 'Tour Guide';
+                                    const guideVendorObj = {
+                                      ...guide,
+                                      name: guideFullName,
+                                      reservation_email: '',
+                                    };
+                                    const guideStays = guideActivities.filter((act: any) => act.guide_id === guideId);
+                                    const blockRfpPoIds = new Set(
+                                      rfpEmails
+                                        .filter((e: any) => e.po_block_id === block.id && e.purchase_order_id)
+                                        .map((e: any) => e.purchase_order_id)
+                                    );
+                                    const guideActIds = new Set(guideStays.map((a: any) => a.id));
+                                    const activeGuidePos = (purchaseOrders || []).filter((po: any) => {
+                                      if (!po || po.status === 'Cancelled') return false;
+                                      if (po.vendor_type !== 'guide' && po.vendor_type !== 'tour_guide') return false;
+                                      if (po.po_block_id === block.id) return true;
+                                      if (blockRfpPoIds.has(po.id)) return true;
+                                      if ((po.items || []).some((it: any) => it.daily_activity_id && guideActIds.has(it.daily_activity_id))) return true;
+                                      return false;
+                                    });
+                                    const amendableGuidePo = activeGuidePos[0] || null;
+                                    const hasExistingPayments = amendableGuidePo
+                                      ? ((amendableGuidePo.advance_payments || []).length > 0 ||
+                                        (amendableGuidePo.invoices || []).some((inv: any) => (inv.payments || []).length > 0))
+                                      : false;
+
+                                    return (
+                                      <>
+                                        {amendableGuidePo ? (
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              if (guideStays.length === 0) {
+                                                alert("Please save guide rates first before amending the Purchase Order.");
+                                                return;
+                                              }
+                                              handleOpenPoModal(guideVendorObj, guideStays, block.id, 'tour_guide', amendableGuidePo);
+                                            }}
+                                            disabled={isLockedByOther}
+                                            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-bold transition-all shadow-sm disabled:opacity-50 cursor-pointer ${
+                                              hasExistingPayments
+                                                ? 'border-indigo-500 bg-indigo-50 hover:bg-indigo-100 text-indigo-800'
+                                                : 'border-amber-500 bg-amber-50 hover:bg-amber-100 text-amber-800'
+                                            }`}
+                                            title={
+                                              hasExistingPayments
+                                                ? `Amend ${amendableGuidePo.po_number} (Change Order — payments exist)`
+                                                : `Amend ${amendableGuidePo.po_number}`
+                                            }
+                                          >
+                                            <Pencil className={`w-3.5 h-3.5 ${hasExistingPayments ? 'text-indigo-700' : 'text-amber-700'}`} />
+                                            <span>{hasExistingPayments ? 'Amend PO (Change Order)' : 'Amend PO'}</span>
+                                          </button>
+                                        ) : (
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              if (guideStays.length === 0) {
+                                                alert("Please save guide rates first before generating a Purchase Order.");
+                                                return;
+                                              }
+                                              handleOpenPoModal(guideVendorObj, guideStays, block.id, 'tour_guide');
+                                            }}
+                                            disabled={isLockedByOther}
+                                            className="inline-flex items-center gap-1.5 px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold transition-all shadow-sm disabled:opacity-50"
+                                          >
+                                            <FileText className="w-3.5 h-3.5" />
+                                            <span>Create PO</span>
+                                          </button>
+                                        )}
+
+                                        {activeGuidePos.length > 0 && (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setCancelHotelPoContext({
+                                                hotel: guideVendorObj,
+                                                stays: guideStays,
+                                                blockId: block.id,
+                                                candidatePos: activeGuidePos,
+                                                vendorType: 'tour_guide',
+                                              })
+                                            }
+                                            disabled={isLockedByOther}
+                                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-dashed border-rose-500/50 hover:border-rose-600 hover:bg-rose-50 text-xs font-bold text-rose-700 transition-all shadow-sm disabled:opacity-40 cursor-pointer"
+                                            title="Cancel Purchase Order and notify tour guide"
+                                          >
+                                            <X className="w-3.5 h-3.5 text-rose-600" />
+                                            <span>Cancel PO</span>
+                                          </button>
+                                        )}
+
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            const firstDate = tourDays[0]?.dateStr || touristData.preferences?.arrival_date || '';
+                                            const lastDate = tourDays[tourDays.length - 1]?.dateStr || touristData.preferences?.departure_date || firstDate;
+                                            setGuestExtractInitialStay({
+                                              key: `guide-block-${block.id}`,
+                                              poBlockId: block.id,
+                                              hotelId: guide.id,
+                                              hotelName: guideFullName,
+                                              hotelEmail: guide.email || '',
+                                              checkIn: firstDate,
+                                              checkOut: lastDate,
+                                              nights: Math.max(1, tourDays.length || 1),
+                                              mealPlan: 'N/A (Tour Guide)',
+                                              roomsSummary: `Tour Guiding (${tourDays.length} Day${tourDays.length === 1 ? '' : 's'})`,
+                                              sourceLabel: `Tour Guide · ${guideFullName}`,
+                                              vendorType: 'tour_guide',
+                                            });
+                                            setIsGuestExtractModalOpen(true);
+                                          }}
+                                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-emerald-800/30 bg-emerald-50/70 hover:bg-emerald-100 hover:border-emerald-800 text-xs font-bold text-emerald-900 transition-all shadow-sm cursor-pointer"
+                                          title="Export Excel Guest Profile & Email Tourist + Companion Details to This Tour Guide"
+                                        >
+                                          <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-800" />
+                                          <span>Share Guest Details</span>
+                                          {hasSharedGuestDetailsForHotel(
+                                            { po_block_id: block.id, vendor_id: guide.id, vendor_name: guideFullName },
+                                            rfqEmails || []
+                                          ) && (
+                                            <span className="ml-0.5 px-1.5 py-0.5 rounded-full bg-emerald-700 text-white text-[9px] font-bold">
+                                              Shared ✓
+                                            </span>
+                                          )}
+                                        </button>
+                                      </>
+                                    );
+                                  })()}
 
                                   <button
                                     type="button"
@@ -17342,7 +17865,14 @@ ${amendTargetPo
 
                               {/* Unified RFQ/RFP Email Dispatch Logs for this Guide Block */}
                               {(() => {
-                                const blockRfqEmails = rfqEmails.filter(e => e.po_block_id === block.id);
+                                const guideNameLower = guide ? `${guide.first_name || ''} ${guide.last_name || ''}`.trim().toLowerCase() : '';
+                                const blockRfqEmails = rfqEmails.filter(e =>
+                                  e.po_block_id === block.id ||
+                                  (!e.po_block_id && (e.vendor_type === 'tour_guide' || (e.vendor_type as string) === 'guide') && (
+                                    (guide?.id && e.vendor_id === guide.id) ||
+                                    (guideNameLower && e.vendor_name && e.vendor_name.trim().toLowerCase() === guideNameLower)
+                                  ))
+                                );
                                 const blockRfpEmails = rfpEmails.filter(e => e.po_block_id === block.id);
                                 const combinedBlockEmails = [
                                   ...blockRfqEmails.map(e => ({ ...e, logType: 'RFQ' as const })),
@@ -19731,6 +20261,220 @@ ${amendTargetPo
                                 </div>
 
                                 {/* Invoices Section */}
+                                {/* PO Extras & Variations (editable/deletable only while uninvoiced; locked once matched to an active invoice) */}
+                                {(() => {
+                                  const variationItems = (po.items || []).filter((it: any) =>
+                                    String(it.description || '').startsWith('[Post-Tour Extra]')
+                                  );
+                                  if (variationItems.length === 0) return null;
+
+                                  const activeInvsForLock = (po.invoices || []).filter((inv: any) => inv.status !== 'Superseded');
+                                  const lockedInvByItemId = new Map<string, string>();
+                                  activeInvsForLock.forEach((inv: any) => {
+                                    (inv.items || []).forEach((ii: any) => {
+                                      if (ii.purchase_order_item_id) {
+                                        lockedInvByItemId.set(String(ii.purchase_order_item_id), inv.invoice_number || 'Active Invoice');
+                                      }
+                                    });
+                                  });
+
+                                  return (
+                                    <div className="rounded-2xl border border-amber-200 bg-amber-50/40 p-4 space-y-2.5">
+                                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                                        <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-900">
+                                          PO Extras &amp; Variations ({variationItems.length})
+                                        </span>
+                                        <span className="text-[10px] text-amber-800/80">
+                                          Uninvoiced variations can be edited/removed; invoiced variations are locked for audit integrity.
+                                        </span>
+                                      </div>
+                                      <div className="space-y-2">
+                                        {variationItems.map((vItem: any) => {
+                                          const lockedInvNo = lockedInvByItemId.get(String(vItem.id)) || null;
+                                          const isLocked = Boolean(lockedInvNo) || po.status === 'Cancelled' || po.status === 'Completed';
+                                          const isEditingThis = editingVariationItem?.itemId === vItem.id;
+                                          const cleanDesc = String(vItem.description || '').replace(/^\[Post-Tour Extra\]\s*/i, '');
+                                          return (
+                                            <div key={vItem.id} className="rounded-xl bg-white border border-amber-200/80 p-3 space-y-2">
+                                              {isEditingThis && editingVariationItem ? (
+                                                <div className="space-y-2.5">
+                                                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                                                    <div className="sm:col-span-5">
+                                                      <label className="text-[9px] font-bold uppercase text-neutral-400 block mb-0.5">Description</label>
+                                                      <input
+                                                        type="text"
+                                                        value={editingVariationItem.description}
+                                                        onChange={(e) => setEditingVariationItem({ ...editingVariationItem, description: e.target.value })}
+                                                        className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-300 text-xs"
+                                                      />
+                                                    </div>
+                                                    <div className="sm:col-span-2">
+                                                      <label className="text-[9px] font-bold uppercase text-neutral-400 block mb-0.5">Currency</label>
+                                                      <select
+                                                        value={editingVariationItem.currency}
+                                                        onChange={(e) => setEditingVariationItem({ ...editingVariationItem, currency: e.target.value as 'USD' | 'LKR' })}
+                                                        className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-300 text-xs bg-white"
+                                                      >
+                                                        <option value="LKR">LKR</option>
+                                                        <option value="USD">USD</option>
+                                                      </select>
+                                                    </div>
+                                                    <div className="sm:col-span-3">
+                                                      <label className="text-[9px] font-bold uppercase text-neutral-400 block mb-0.5">Amount</label>
+                                                      <input
+                                                        type="number"
+                                                        step="0.01"
+                                                        value={editingVariationItem.amount}
+                                                        onChange={(e) => setEditingVariationItem({ ...editingVariationItem, amount: e.target.value })}
+                                                        className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-300 text-xs font-mono"
+                                                      />
+                                                    </div>
+                                                    <div className="sm:col-span-2">
+                                                      <label className="text-[9px] font-bold uppercase text-neutral-400 block mb-0.5">FX Rate</label>
+                                                      <input
+                                                        type="number"
+                                                        step="0.01"
+                                                        value={editingVariationItem.fxRate}
+                                                        onChange={(e) => setEditingVariationItem({ ...editingVariationItem, fxRate: e.target.value })}
+                                                        className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-300 text-xs font-mono"
+                                                      />
+                                                    </div>
+                                                  </div>
+                                                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                                                    <input
+                                                      type="text"
+                                                      value={editingVariationItem.notes}
+                                                      onChange={(e) => setEditingVariationItem({ ...editingVariationItem, notes: e.target.value })}
+                                                      placeholder="Audit notes (optional)"
+                                                      className="flex-1 px-2.5 py-1.5 rounded-lg border border-neutral-300 text-xs"
+                                                    />
+                                                    <div className="flex items-center gap-1.5 shrink-0">
+                                                      <button
+                                                        type="button"
+                                                        disabled={isSavingVariationEdit}
+                                                        onClick={async () => {
+                                                          const amt = parseFloat(editingVariationItem.amount);
+                                                          if (!editingVariationItem.description.trim() || isNaN(amt) || amt === 0) {
+                                                            alert("Please enter a description and non-zero amount.");
+                                                            return;
+                                                          }
+                                                          setIsSavingVariationEdit(true);
+                                                          try {
+                                                            const res = await updatePoVariationAction({
+                                                              poId: editingVariationItem.poId,
+                                                              itemId: editingVariationItem.itemId,
+                                                              description: editingVariationItem.description.trim(),
+                                                              supplierAmount: amt,
+                                                              supplierCurrency: editingVariationItem.currency,
+                                                              fxRate: parseFloat(editingVariationItem.fxRate) || plRate,
+                                                              notes: editingVariationItem.notes,
+                                                            });
+                                                            if (res.success) {
+                                                              setEditingVariationItem(null);
+                                                              loadProcurementData(tourId);
+                                                            } else {
+                                                              alert(res.error || "Failed to update variation.");
+                                                            }
+                                                          } finally {
+                                                            setIsSavingVariationEdit(false);
+                                                          }
+                                                        }}
+                                                        className="px-3 py-1.5 rounded-lg bg-emerald-800 hover:bg-emerald-900 text-white text-[11px] font-bold disabled:opacity-50 cursor-pointer"
+                                                      >
+                                                        {isSavingVariationEdit ? 'Saving...' : 'Save Changes'}
+                                                      </button>
+                                                      <button
+                                                        type="button"
+                                                        disabled={isSavingVariationEdit}
+                                                        onClick={() => setEditingVariationItem(null)}
+                                                        className="px-2.5 py-1.5 rounded-lg border border-neutral-300 text-neutral-600 text-[11px] font-semibold cursor-pointer"
+                                                      >
+                                                        Cancel
+                                                      </button>
+                                                    </div>
+                                                  </div>
+                                                </div>
+                                              ) : (
+                                                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                                  <div className="min-w-0">
+                                                    <div className="flex items-center gap-2 flex-wrap">
+                                                      <span className="font-bold text-neutral-800">{cleanDesc}</span>
+                                                      {lockedInvNo ? (
+                                                        <span className="px-2 py-0.5 rounded-full bg-neutral-200 text-neutral-700 text-[9px] font-bold" title="Matched to an active invoice — mark invoice Superseded or add an offsetting variation to adjust">
+                                                          Locked · Invoiced ({lockedInvNo})
+                                                        </span>
+                                                      ) : (
+                                                        <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200 text-[9px] font-bold">
+                                                          Uninvoiced (Editable)
+                                                        </span>
+                                                      )}
+                                                    </div>
+                                                    {vItem.special_notes && (
+                                                      <p className="text-[10px] text-neutral-500 mt-0.5">{vItem.special_notes}</p>
+                                                    )}
+                                                  </div>
+                                                  <div className="flex items-center gap-3 shrink-0">
+                                                    <div className="text-right font-mono">
+                                                      <span className="font-bold text-neutral-800 block">
+                                                        {poCurrency} {Number(vItem.unit_price || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                                      </span>
+                                                      {vItem.total_price_lkr != null && (
+                                                        <span className="text-[10px] text-amber-800 font-semibold block">
+                                                          LKR {Number(vItem.total_price_lkr).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                                        </span>
+                                                      )}
+                                                    </div>
+                                                    {!isLocked && !isLockedByOther && (
+                                                      <div className="flex items-center gap-1">
+                                                        <button
+                                                          type="button"
+                                                          onClick={() => {
+                                                            const useLkrDefault = vItem.total_price_lkr != null;
+                                                            setEditingVariationItem({
+                                                              poId: po.id,
+                                                              itemId: vItem.id,
+                                                              description: cleanDesc,
+                                                              amount: String(useLkrDefault ? Number(vItem.total_price_lkr) : Number(vItem.unit_price || 0)),
+                                                              currency: useLkrDefault ? 'LKR' : (poCurrency === 'LKR' ? 'LKR' : 'USD'),
+                                                              fxRate: String(vItem.fx_rate || plRate || 300),
+                                                              notes: vItem.special_notes || '',
+                                                            });
+                                                          }}
+                                                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-neutral-200 hover:border-emerald-700 hover:bg-emerald-50 text-[10px] font-bold text-neutral-700 hover:text-emerald-800 cursor-pointer"
+                                                          title="Edit this uninvoiced variation"
+                                                        >
+                                                          <Pencil className="w-3 h-3" />
+                                                          Edit
+                                                        </button>
+                                                        <button
+                                                          type="button"
+                                                          onClick={async () => {
+                                                            if (!window.confirm(`Delete uninvoiced variation "${cleanDesc}" and reverse its amount from ${po.po_number}?`)) return;
+                                                            const res = await deletePoVariationAction(po.id, vItem.id);
+                                                            if (res.success) {
+                                                              loadProcurementData(tourId);
+                                                            } else {
+                                                              alert(res.error || "Failed to delete variation.");
+                                                            }
+                                                          }}
+                                                          className="p-1 rounded-lg border border-neutral-200 hover:border-rose-400 hover:bg-rose-50 text-neutral-400 hover:text-rose-600 cursor-pointer"
+                                                          title="Delete this uninvoiced variation"
+                                                        >
+                                                          <Trash2 className="w-3.5 h-3.5" />
+                                                        </button>
+                                                      </div>
+                                                    )}
+                                                  </div>
+                                                </div>
+                                              )}
+                                            </div>
+                                          );
+                                        })}
+                                      </div>
+                                    </div>
+                                  );
+                                })()}
+
                                 <div className="space-y-4">
                                   <div className="flex items-center justify-between border-t border-neutral-100 pt-4">
                                     <h4 className="text-xs font-bold text-neutral-700 uppercase tracking-wide flex items-center gap-1.5">
@@ -19741,6 +20485,7 @@ ${amendTargetPo
                                       <button
                                         onClick={() => {
                                           setEnteringInvoicePoId(po.id);
+                                          setShowAlreadyInvoicedItems(false);
                                           setInvoiceNumber('');
                                           const poLkrItems = poHasAgreedLkrItems(po);
                                           const defaultInvItems = buildInvoiceItemsFromPo(po);
@@ -19864,7 +20609,7 @@ ${amendTargetPo
                                           <select
                                             value={invoiceType}
                                             onChange={(e) => {
-                                              const nextType = e.target.value as 'Pro Forma' | 'Final' | 'Signed Voucher';
+                                              const nextType = e.target.value as 'Pro Forma' | 'Final' | 'Signed Voucher' | 'Credit Note' | 'Debit Note';
                                               setInvoiceType(nextType);
                                               if (nextType === 'Signed Voucher') {
                                                 if (!invoiceNumber) {
@@ -19882,8 +20627,20 @@ ${amendTargetPo
                                           >
                                             <option value="Pro Forma">Pro Forma Invoice</option>
                                             <option value="Final">Final Invoice</option>
+                                            <option value="Credit Note">Credit Note (Reduces Payable / Hotel Credit)</option>
+                                            <option value="Debit Note">Debit Note (Additional Charge / Supplement)</option>
                                             <option value="Signed Voucher">Signed Voucher (Self-Billed / No Supplier Invoice)</option>
                                           </select>
+                                          {invoiceType === 'Credit Note' && (
+                                            <p className="text-[10px] text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2 py-1 mt-1 font-medium">
+                                              Enter the positive credit amount — it will be recorded as a negative credit reducing Total Invoiced and Balance Due.
+                                            </p>
+                                          )}
+                                          {invoiceType === 'Debit Note' && (
+                                            <p className="text-[10px] text-sky-800 bg-sky-50 border border-sky-200 rounded-lg px-2 py-1 mt-1 font-medium">
+                                              Debit Note adds a supplementary charge (e.g. room upgrade / extra night) to Total Invoiced and Balance Due.
+                                            </p>
+                                          )}
                                         </div>
 
                                         <div className="space-y-1 sm:col-span-2">
@@ -19943,10 +20700,32 @@ ${amendTargetPo
                                         </div>
                                       </div>
 
-                                      {/* Matching Line Items Section */}
+                                      {/* Matching Line Items Section (3-Way Open-Line Matching) */}
+                                      {(() => {
+                                        const allPoAuditItems = buildInvoiceItemsFromPo(po, true);
+                                        const alreadyInvoicedCount = allPoAuditItems.filter((x: any) => x.already_invoiced).length;
+                                        return (
                                       <div className="space-y-3 pt-2">
-                                        <div className="flex justify-between items-center">
-                                          <span className="text-[10px] uppercase tracking-wider text-neutral-400 font-bold">Line Items Auditing</span>
+                                        <div className="flex flex-wrap justify-between items-center gap-2">
+                                          <div className="flex items-center gap-2 flex-wrap">
+                                            <span className="text-[10px] uppercase tracking-wider text-neutral-400 font-bold">Line Items Auditing</span>
+                                            {alreadyInvoicedCount > 0 && (
+                                              <button
+                                                type="button"
+                                                onClick={() => {
+                                                  const nextShow = !showAlreadyInvoicedItems;
+                                                  setShowAlreadyInvoicedItems(nextShow);
+                                                  setInvoiceItems(buildInvoiceItemsFromPo(po, nextShow));
+                                                }}
+                                                className="px-2 py-0.5 rounded-full bg-neutral-100 hover:bg-neutral-200 border border-neutral-200 text-[9px] font-bold text-neutral-600 transition-colors cursor-pointer"
+                                                title="Already-invoiced PO lines are hidden by default to prevent double-billing. Toggle to view/include them for a Credit Note or price adjustment."
+                                              >
+                                                {showAlreadyInvoicedItems
+                                                  ? `Hide ${alreadyInvoicedCount} already-invoiced line${alreadyInvoicedCount > 1 ? 's' : ''}`
+                                                  : `${alreadyInvoicedCount} already-invoiced line${alreadyInvoicedCount > 1 ? 's' : ''} hidden · Show all`}
+                                              </button>
+                                            )}
+                                          </div>
                                           {invoiceItems.length > 0 && (
                                             <button
                                               type="button"
@@ -19962,7 +20741,11 @@ ${amendTargetPo
                                         </div>
 
                                         {invoiceItems.length === 0 ? (
-                                          <p className="text-[11px] text-neutral-404 italic">No line items in this PO. Click save to record header total.</p>
+                                          <p className="text-[11px] text-neutral-500 italic">
+                                            {alreadyInvoicedCount > 0
+                                              ? `All ${alreadyInvoicedCount} PO line item${alreadyInvoicedCount > 1 ? 's are' : ' is'} already matched to active invoice(s). Enter a header amount for a Credit/Debit Note, add a PO Variation first, or click "Show all" above to adjust a billed line.`
+                                              : 'No line items in this PO. Click save to record header total.'}
+                                          </p>
                                         ) : (
                                           <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
                                             {invoiceItems.map((item, idx) => {
@@ -19973,9 +20756,16 @@ ${amendTargetPo
                                               const diff = total - poTotal;
 
                                               return (
-                                                <div key={idx} className="p-3 bg-neutral-50 rounded-xl border border-neutral-150 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
+                                                <div key={idx} className={`p-3 rounded-xl border flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs ${item.already_invoiced ? 'bg-amber-50/40 border-amber-200' : 'bg-neutral-50 border-neutral-150'}`}>
                                                   <div className="md:w-1/3">
-                                                    <span className="font-bold text-neutral-700 block">{item.description}</span>
+                                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                                      <span className="font-bold text-neutral-700">{item.description}</span>
+                                                      {item.already_invoiced && (
+                                                        <span className="px-1.5 py-0.5 rounded bg-amber-100 border border-amber-300 text-[8px] font-extrabold text-amber-800 uppercase">
+                                                          Already Invoiced
+                                                        </span>
+                                                      )}
+                                                    </div>
                                                     {(item.room_type || item.meal_plan || item.check_in_date) && (
                                                       <div className="flex flex-wrap gap-1 mt-1 mb-1">
                                                         {item.room_type && (
@@ -20031,9 +20821,19 @@ ${amendTargetPo
                                                   </div>
                                                   <div className="text-right md:w-1/4">
                                                     <span className="font-bold block text-neutral-700 font-mono">{invoiceCurrency} {total.toFixed(2)}</span>
-                                                    <span className={`text-[10px] font-bold ${diff === 0 ? 'text-green-600' : 'text-red-600'}`}>
-                                                      {diff === 0 ? 'MATCHED' : `DIFF: ${diff > 0 ? '+' : ''}${diff.toFixed(2)}`}
-                                                    </span>
+                                                    <div className="flex items-center justify-end gap-2">
+                                                      <span className={`text-[10px] font-bold ${diff === 0 ? 'text-green-600' : 'text-red-600'}`}>
+                                                        {diff === 0 ? 'MATCHED' : `DIFF: ${diff > 0 ? '+' : ''}${diff.toFixed(2)}`}
+                                                      </span>
+                                                      <button
+                                                        type="button"
+                                                        onClick={() => setInvoiceItems(prev => prev.filter((_, i) => i !== idx))}
+                                                        className="text-neutral-400 hover:text-rose-600 text-xs font-bold px-1 cursor-pointer"
+                                                        title="Exclude this line item from this invoice"
+                                                      >
+                                                        ×
+                                                      </button>
+                                                    </div>
                                                   </div>
                                                 </div>
                                               );
@@ -20041,6 +20841,8 @@ ${amendTargetPo
                                           </div>
                                         )}
                                       </div>
+                                        );
+                                      })()}
 
                                       {/* Tally calculation warning/success */}
                                       {invoiceAmount && (
@@ -20088,8 +20890,56 @@ ${amendTargetPo
                                     const activeInvList = invoices.filter((i: any) => i.status !== 'Superseded');
                                     const supersededInvList = invoices.filter((i: any) => i.status === 'Superseded');
                                     const isSupersededExpanded = Boolean(expandedSupersededPos[po.id]);
+
+                                    // Enterprise waterfall credit allocation across active payable invoices (zero double-counting):
+                                    // 1) PO-level advances, 2) Payments already made on Superseded Pro Formas, 3) Active Credit Notes.
+                                    let remAdvPoolLkr = advPayments.reduce((s: number, p: any) => s + Number(p.amount) * Number(p.exchange_rate || 1.0), 0);
+                                    let remSupersededPoolLkr = supersededInvList
+                                      .flatMap((si: any) => si.payments || [])
+                                      .reduce((s: number, p: any) => s + Number(p.amount) * Number(p.exchange_rate || 1.0), 0);
+                                    let remCreditNotePoolLkr = activeInvList
+                                      .filter((i: any) => i.invoice_type === 'Credit Note' || Number(i.amount) < 0)
+                                      .reduce((s: number, cn: any) => s + Math.abs(Number(cn.amount)) * (cn.currency === 'LKR' ? 1 : Number(cn.exchange_rate || 1.0)), 0);
+
+                                    const activePayableInvoices = activeInvList.filter((i: any) => i.invoice_type !== 'Credit Note' && Number(i.amount) >= 0);
+                                    const allocatedCreditsByInvId: Record<string, { advLkr: number; supersededLkr: number; creditNoteLkr: number; excessLkr: number }> = {};
+
+                                    activePayableInvoices.forEach((pInv: any, pIdx: number) => {
+                                      const pInvRate = pInv.currency === 'LKR' ? 1 : Number(pInv.exchange_rate || plRate || 1.0);
+                                      const pInvTotalLkr = Number(pInv.amount) * pInvRate;
+                                      const pInvDirectPaidLkr = (pInv.payments || []).reduce((s: number, p: any) => s + Number(p.amount) * Number(p.exchange_rate || 1.0), 0);
+                                      let needLkr = Math.max(0, pInvTotalLkr - pInvDirectPaidLkr);
+
+                                      const takeSuperseded = Math.min(needLkr, remSupersededPoolLkr);
+                                      remSupersededPoolLkr -= takeSuperseded;
+                                      needLkr -= takeSuperseded;
+
+                                      const takeCreditNote = Math.min(needLkr, remCreditNotePoolLkr);
+                                      remCreditNotePoolLkr -= takeCreditNote;
+                                      needLkr -= takeCreditNote;
+
+                                      const takeAdv = Math.min(needLkr, remAdvPoolLkr);
+                                      remAdvPoolLkr -= takeAdv;
+                                      needLkr -= takeAdv;
+
+                                      const isLastPayable = pIdx === activePayableInvoices.length - 1;
+                                      const leftoverPoolLkr = isLastPayable ? (remSupersededPoolLkr + remCreditNotePoolLkr + remAdvPoolLkr) : 0;
+                                      const directOverpayLkr = Math.max(0, pInvDirectPaidLkr - pInvTotalLkr);
+
+                                      allocatedCreditsByInvId[pInv.id] = {
+                                        advLkr: takeAdv,
+                                        supersededLkr: takeSuperseded,
+                                        creditNoteLkr: takeCreditNote,
+                                        excessLkr: leftoverPoolLkr + directOverpayLkr,
+                                      };
+                                    });
+
                                     const renderInvoiceCard = (inv: any) => {
-                                        const invAmtLkr = Number(inv.amount) * (inv.currency === 'LKR' ? 1 : Number(inv.exchange_rate || 1.0));
+                                        const isSuperseded = inv.status === 'Superseded';
+                                        const isCreditNote = inv.invoice_type === 'Credit Note' || Number(inv.amount) < 0;
+                                        const isDebitNote = inv.invoice_type === 'Debit Note';
+                                        const invExchangeRate = inv.currency === 'LKR' ? 1 : Number(inv.exchange_rate || plRate || 1.0);
+                                        const invAmtLkr = Number(inv.amount) * invExchangeRate;
                                         const diff = agreedLkrTotal !== null ? (invAmtLkr - agreedLkrTotal) : (po.currency === inv.currency ? (inv.amount - po.total_amount) : ((inv.amount * (inv.exchange_rate || 1.0)) - (po.currency === 'USD' ? po.total_amount * (inv.exchange_rate || 1.0) : po.total_amount)));
                                         const isMatched = Math.abs(diff) < 0.01;
                                         const invPayments = inv.payments || [];
@@ -20097,35 +20947,34 @@ ${amendTargetPo
                                           if (!p.currency || p.currency === inv.currency) {
                                             return sum + Number(p.amount);
                                           } else {
-                                            // Convert payment currency using LKR as a bridge
                                             const pLkrValue = Number(p.amount) * Number(p.exchange_rate || 1.0);
-                                            const invExchangeRate = inv.currency === 'LKR' ? 1 : Number(inv.exchange_rate || plRate || 1.0);
                                             return sum + (pLkrValue / invExchangeRate);
                                           }
                                         }, 0);
 
-                                        // Deduct advance payments that belong to this PO
-                                        const totalAdvApplied = advPayments.reduce((sum: number, p: any) => {
-                                          if (!p.currency || p.currency === inv.currency) {
-                                            return sum + Number(p.amount);
-                                          } else {
-                                            // Convert currencies using LKR as a bridge
-                                            const lkrValue = Number(p.amount) * Number(p.exchange_rate || 1.0);
-                                            const invExchangeRate = inv.currency === 'LKR' ? 1 : Number(inv.exchange_rate || plRate || 1.0);
-                                            return sum + (lkrValue / invExchangeRate);
-                                          }
-                                        }, 0);
+                                        const alloc = allocatedCreditsByInvId[inv.id] || { advLkr: 0, supersededLkr: 0, creditNoteLkr: 0, excessLkr: 0 };
+                                        const totalAdvApplied = alloc.advLkr / invExchangeRate;
+                                        const supersededPaidApplied = alloc.supersededLkr / invExchangeRate;
+                                        const creditNotesApplied = alloc.creditNoteLkr / invExchangeRate;
+                                        const overpaidCreditAmt = alloc.excessLkr / invExchangeRate;
+                                        const totalCreditsApplied = totalAdvApplied + supersededPaidApplied + creditNotesApplied;
 
-                                        const remainingInvBalance = Math.max(0, inv.amount - totalAdvApplied - totalPaidInv);
-                                        const isSuperseded = inv.status === 'Superseded';
+                                        const remainingInvBalance = isCreditNote
+                                          ? 0
+                                          : Math.max(0, Number(inv.amount) - totalPaidInv - totalCreditsApplied);
+
                                         const calculatedStatus = isSuperseded
                                           ? 'Superseded'
-                                          : (remainingInvBalance <= 0.01
-                                            ? 'Paid'
-                                            : ((totalPaidInv + totalAdvApplied) > 0.01 ? 'Partial Paid' : (inv.status || 'Confirmed')));
+                                          : isCreditNote
+                                            ? 'Credit Applied'
+                                            : (overpaidCreditAmt > 0.01
+                                              ? 'Overpaid (Refund Due)'
+                                              : remainingInvBalance <= 0.01
+                                                ? 'Paid'
+                                                : ((totalPaidInv + totalCreditsApplied) > 0.01 ? 'Partial Paid' : (inv.status || 'Confirmed')));
 
                                         return (
-                                          <div key={inv.id} className={`rounded-2xl p-5 shadow-sm space-y-4 ${isSuperseded ? 'bg-neutral-50/90 border border-dashed border-neutral-300 opacity-75' : 'bg-white border border-neutral-200'}`}>
+                                          <div key={inv.id} className={`rounded-2xl p-5 shadow-sm space-y-4 ${isSuperseded ? 'bg-neutral-50/90 border border-dashed border-neutral-300 opacity-75' : isCreditNote ? 'bg-rose-50/40 border border-rose-200' : isDebitNote ? 'bg-sky-50/30 border border-sky-200' : 'bg-white border border-neutral-200'}`}>
                                             {/* Invoice header info */}
                                             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-neutral-100 pb-3">
                                               <div>
@@ -20133,11 +20982,15 @@ ${amendTargetPo
                                                   <span className={`text-xs font-bold ${isSuperseded ? 'line-through text-neutral-400' : 'text-neutral-805'}`}>#{inv.invoice_number}</span>
                                                   <span className={`px-2 py-0.5 text-[9px] font-bold rounded-full border ${inv.invoice_type === 'Pro Forma'
                                                       ? 'bg-violet-50 border-violet-200 text-violet-800'
-                                                      : inv.invoice_type === 'Signed Voucher'
-                                                        ? 'bg-amber-50 border-amber-200 text-amber-800'
-                                                        : 'bg-neutral-100 border-neutral-200 text-neutral-700'
+                                                      : isCreditNote
+                                                        ? 'bg-rose-100 border-rose-300 text-rose-800'
+                                                        : isDebitNote
+                                                          ? 'bg-sky-100 border-sky-300 text-sky-800'
+                                                          : inv.invoice_type === 'Signed Voucher'
+                                                            ? 'bg-amber-50 border-amber-200 text-amber-800'
+                                                            : 'bg-neutral-100 border-neutral-200 text-neutral-700'
                                                     }`}>
-                                                    {inv.invoice_type === 'Pro Forma' ? 'Pro Forma' : inv.invoice_type === 'Signed Voucher' ? 'Signed Voucher' : 'Final'}
+                                                    {inv.invoice_type === 'Pro Forma' ? 'Pro Forma' : isCreditNote ? 'Credit Note' : isDebitNote ? 'Debit Note' : inv.invoice_type === 'Signed Voucher' ? 'Signed Voucher' : 'Final'}
                                                   </span>
                                                   {!isSuperseded && inv.invoice_type === 'Pro Forma' && (
                                                     <button
@@ -20163,6 +21016,17 @@ ${amendTargetPo
                                                   >
                                                     {isSuperseded ? 'Restore Invoice' : 'Mark Superseded'}
                                                   </button>
+                                                  {isSuperseded && (
+                                                    <button
+                                                      type="button"
+                                                      disabled={convertingInvoiceId === inv.id}
+                                                      onClick={() => handleEditSupersededReason(inv)}
+                                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-neutral-300 bg-white hover:bg-neutral-100 text-neutral-700 transition-all text-[9px] font-bold cursor-pointer focus:outline-none disabled:opacity-50"
+                                                      title="Add or edit the audit reason shown in Finance Controlling & Financial Reports"
+                                                    >
+                                                      {inv.superseded_reason ? 'Edit Note' : 'Add Note'}
+                                                    </button>
+                                                  )}
                                                   {inv.attachment_url && (
                                                     <button
                                                       type="button"
@@ -20299,18 +21163,55 @@ ${amendTargetPo
                                               </div>
                                             )}
 
+                                            {isSuperseded && inv.superseded_reason && (
+                                              <div className="px-3 py-2 rounded-xl bg-neutral-100 border border-neutral-300/80 text-[11px] text-neutral-700">
+                                                <span className="font-bold uppercase tracking-wider text-[9px] text-neutral-500 mr-1.5">Superseded Reason:</span>
+                                                <span className="italic">{inv.superseded_reason}</span>
+                                              </div>
+                                            )}
+
+                                            {/* Applied Advances, Prior Superseded Payments & Credit Notes breakdown */}
+                                            {!isSuperseded && !isCreditNote && totalCreditsApplied > 0.01 && (
+                                              <div className="flex flex-wrap items-center gap-2 px-3 py-2 rounded-xl bg-emerald-50/70 border border-emerald-200/80 text-[10px] font-semibold text-emerald-900">
+                                                <span className="uppercase tracking-wider text-[9px] font-extrabold text-emerald-700">Credits Applied:</span>
+                                                {supersededPaidApplied > 0.01 && (
+                                                  <span className="px-2 py-0.5 rounded-full bg-white border border-emerald-200 font-mono">
+                                                    Prior Paid (Superseded Inv): −{inv.currency || 'USD'} {supersededPaidApplied.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                                  </span>
+                                                )}
+                                                {creditNotesApplied > 0.01 && (
+                                                  <span className="px-2 py-0.5 rounded-full bg-white border border-rose-200 text-rose-800 font-mono">
+                                                    Credit Note(s): −{inv.currency || 'USD'} {creditNotesApplied.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                                  </span>
+                                                )}
+                                                {totalAdvApplied > 0.01 && (
+                                                  <span className="px-2 py-0.5 rounded-full bg-white border border-emerald-200 font-mono">
+                                                    PO Advance: −{inv.currency || 'USD'} {totalAdvApplied.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                                  </span>
+                                                )}
+                                              </div>
+                                            )}
+
                                             {/* Invoice payments history */}
                                             <div className="space-y-3 font-sans">
                                               <div className="flex items-center justify-between border-t border-neutral-100 pt-3 flex-wrap gap-2">
-                                                <div className="flex items-center gap-2">
+                                                <div className="flex items-center gap-2 flex-wrap">
                                                   <span className="text-[10px] font-bold text-neutral-400 uppercase tracking-widest">
-                                                    {inv.invoice_type === 'Signed Voucher' ? 'Voucher Disbursements' : 'Invoice Disbursements'}
+                                                    {isCreditNote ? 'Credit Note Settlement' : inv.invoice_type === 'Signed Voucher' ? 'Voucher Disbursements' : 'Invoice Disbursements'}
                                                   </span>
-                                                  <span className={`px-2.5 py-0.5 text-[9px] font-extrabold rounded-full ${isSuperseded ? 'bg-neutral-200 text-neutral-600 border border-neutral-300' : remainingInvBalance <= 0.01 ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-800 border border-amber-200'}`}>
-                                                    {isSuperseded ? 'Superseded — New Payments Disabled' : remainingInvBalance <= 0.01 ? 'Fully Paid ($0.00 Due)' : `Balance Due: ${inv.currency || 'USD'} ${remainingInvBalance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                                                  <span className={`px-2.5 py-0.5 text-[9px] font-extrabold rounded-full ${isSuperseded ? 'bg-neutral-200 text-neutral-600 border border-neutral-300' : isCreditNote ? 'bg-rose-100 text-rose-800 border border-rose-200' : overpaidCreditAmt > 0.01 ? 'bg-indigo-100 text-indigo-800 border border-indigo-200' : remainingInvBalance <= 0.01 ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-800 border border-amber-200'}`}>
+                                                    {isSuperseded
+                                                      ? 'Superseded — New Payments Disabled'
+                                                      : isCreditNote
+                                                        ? 'Credit Applied to PO Payable'
+                                                        : overpaidCreditAmt > 0.01
+                                                          ? `Overpaid / Supplier Refund Due: ${inv.currency || 'USD'} ${overpaidCreditAmt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                                                          : remainingInvBalance <= 0.01
+                                                            ? `Fully Paid (${inv.currency || 'USD'} 0.00 Due)`
+                                                            : `Balance Due: ${inv.currency || 'USD'} ${remainingInvBalance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                                                   </span>
                                                 </div>
-                                                {!isSuperseded && remainingInvBalance > 0.01 && payingInvoiceId !== inv.id && (
+                                                {!isSuperseded && !isCreditNote && remainingInvBalance > 0.01 && payingInvoiceId !== inv.id && (
                                                   <button
                                                     onClick={() => {
                                                       setPayingInvoiceId(inv.id);
@@ -20639,6 +21540,70 @@ ${amendTargetPo
                                     <p className="text-xs text-neutral-400 italic">No supplier invoices received yet.</p>
                                   )}
                                 </div>
+
+                                {/* Payment Confirmation Email Dispatch History for this PO */}
+                                {(() => {
+                                  const poPaymentEmails = supplierPaymentEmails.filter((e: any) => e.purchase_order_id === po.id);
+                                  if (poPaymentEmails.length === 0) return null;
+                                  return (
+                                    <div className="pt-4 border-t border-neutral-200/70 space-y-2.5">
+                                      <h6 className="text-[11px] font-bold text-neutral-600 uppercase tracking-wider flex items-center gap-1.5">
+                                        <Mail className="w-3.5 h-3.5 text-emerald-700" />
+                                        Payment Email Dispatch History ({poPaymentEmails.length})
+                                      </h6>
+                                      <div className="space-y-2">
+                                        {poPaymentEmails.map((emailLog: any) => {
+                                          const isExpanded = expandedPaymentEmailId === emailLog.id;
+                                          const isFailed = emailLog.status === 'Failed';
+                                          return (
+                                            <div key={emailLog.id} className="border border-neutral-200 rounded-xl p-3 bg-neutral-50/60 shadow-2xs space-y-2">
+                                              <div className="flex items-center justify-between gap-2 flex-wrap">
+                                                <div className="flex items-center gap-1.5 flex-wrap">
+                                                  <span className="px-2 py-0.5 text-[8px] font-bold rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 uppercase">
+                                                    PAYMENT ADVICE
+                                                  </span>
+                                                  <span className={`px-2 py-0.5 text-[8px] font-bold rounded-full border ${isFailed ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-neutral-100 text-neutral-700 border-neutral-200'}`}>
+                                                    {emailLog.status || 'Sent'}
+                                                  </span>
+                                                  <span className="text-[9px] font-mono text-neutral-400">
+                                                    Sent: {new Date(emailLog.sent_at).toLocaleString()}
+                                                  </span>
+                                                  {emailLog.attachment_path && (
+                                                    <span className="px-2 py-0.5 text-[8px] font-bold rounded-full bg-sky-50 text-sky-800 border border-sky-200">
+                                                      📎 Payment Slip Attached
+                                                    </span>
+                                                  )}
+                                                </div>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => setExpandedPaymentEmailId(isExpanded ? null : emailLog.id)}
+                                                  className="text-[10px] font-bold text-emerald-800 hover:underline cursor-pointer"
+                                                >
+                                                  {isExpanded ? 'Hide Email' : 'View Email'}
+                                                </button>
+                                              </div>
+                                              <div className="text-xs font-semibold text-neutral-800">{emailLog.subject}</div>
+                                              <div className="text-[10px] text-neutral-500 break-all">
+                                                <span className="font-bold text-neutral-600">To:</span> {emailLog.recipient_email}
+                                              </div>
+                                              {isFailed && emailLog.error_message && (
+                                                <div className="text-[10px] text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5">
+                                                  Error: {emailLog.error_message}
+                                                </div>
+                                              )}
+                                              {isExpanded && emailLog.body_html && (
+                                                <div
+                                                  className="mt-2 p-3 rounded-xl bg-white border border-neutral-200 text-xs text-neutral-700 prose prose-xs max-w-none overflow-x-auto"
+                                                  dangerouslySetInnerHTML={{ __html: emailLog.body_html }}
+                                                />
+                                              )}
+                                            </div>
+                                          );
+                                        })}
+                                      </div>
+                                    </div>
+                                  );
+                                })()}
                               </div>
                             );
                           })
@@ -20914,14 +21879,65 @@ ${amendTargetPo
                               (sum, ex) => sum + Number(ex.amount || 0) * (ex.currency === 'LKR' ? 1 : Number(ex.exchange_rate || 1)),
                               0
                             );
+                            const primaryExp = group.items[0];
+                            const voucherNo = `EXP-${String(primaryExp?.id || '').slice(0, 8).toUpperCase() || 'DRAFT'}`;
+                            const grpTCode = (tourCode || (tourId ? `TR-${String(tourId).slice(0, 6).toUpperCase()}` : '')).trim();
+                            const grpFullBankRef = [grpTCode, voucherNo].filter(Boolean).join(' ');
+                            const grpTMatch = grpTCode.match(/^TR-(?:20)?(\d{2})-(\d+)$/i);
+                            const grpShortTour = grpTMatch ? `TR${grpTMatch[1]}${grpTMatch[2]}` : grpTCode.replace(/[^A-Za-z0-9]/g, '').slice(0, 8).toUpperCase();
+                            const grpShortBankRef = [grpShortTour, voucherNo.replace(/[^A-Za-z0-9]/g, '').slice(0, 9)].filter(Boolean).join('-').slice(0, 20);
+                            const grpFullKey = `expgrp-${group.key}-full`;
+                            const grpShortKey = `expgrp-${group.key}-short`;
+                            const copyGrpRef = (val: string, key: string) => {
+                              if (!val) return;
+                              navigator.clipboard?.writeText(val).catch(() => {});
+                              setCopiedBankRefKey(key);
+                              setTimeout(() => setCopiedBankRefKey((curr) => (curr === key ? null : curr)), 1500);
+                            };
                             return (
                               <div key={group.key} className="bg-white border border-neutral-200 rounded-xl p-4 shadow-sm text-xs space-y-2">
-                                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-neutral-100">
-                                  <div className="flex items-center gap-2">
-                                    <span className="font-bold text-neutral-800 text-xs">Paid To: {group.paidToLabel}</span>
-                                    <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
-                                      {group.items.length} {group.items.length === 1 ? 'item' : 'items'}
-                                    </span>
+                                <div className="flex flex-wrap items-start justify-between gap-2 pb-2.5 border-b border-neutral-100">
+                                  <div className="space-y-1.5">
+                                    <div className="flex items-center gap-2 flex-wrap">
+                                      <span className="text-xs font-bold text-neutral-900 font-mono">{voucherNo}</span>
+                                      <span className="font-semibold text-neutral-600 text-xs">({group.paidToLabel})</span>
+                                      <span className="px-2 py-0.5 text-[9px] font-bold rounded-full bg-emerald-800 text-white uppercase tracking-wider">
+                                        Voucher
+                                      </span>
+                                      <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                        {group.items.length} {group.items.length === 1 ? 'item' : 'items'}
+                                      </span>
+                                    </div>
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                      <button
+                                        type="button"
+                                        onClick={() => copyGrpRef(grpFullBankRef, grpFullKey)}
+                                        className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-neutral-50 hover:bg-emerald-50 border border-emerald-300/80 text-[10px] font-mono font-bold text-emerald-950 transition-colors cursor-pointer"
+                                        title="Click to copy standard Bank Transfer Reference for this Voucher (Tour Code + Voucher No.)"
+                                      >
+                                        <span className="font-sans uppercase tracking-wider text-[8.5px] text-emerald-700 font-extrabold">Bank Ref:</span>
+                                        <span>{grpFullBankRef}</span>
+                                        {copiedBankRefKey === grpFullKey ? (
+                                          <Check className="w-3 h-3 text-emerald-600" />
+                                        ) : (
+                                          <Copy className="w-3 h-3 text-emerald-700/70" />
+                                        )}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => copyGrpRef(grpShortBankRef, grpShortKey)}
+                                        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-emerald-50/70 hover:bg-emerald-100/70 border border-emerald-200 text-[10px] font-mono font-semibold text-emerald-900 transition-colors cursor-pointer"
+                                        title="Click to copy compact <=20-char reference for strict Sri Lankan bank apps (CEFTS / SLIPS)"
+                                      >
+                                        <span className="font-sans uppercase tracking-wider text-[8.5px] text-emerald-700 font-bold">Short (CEFTS):</span>
+                                        <span>{grpShortBankRef}</span>
+                                        {copiedBankRefKey === grpShortKey ? (
+                                          <Check className="w-3 h-3 text-emerald-600" />
+                                        ) : (
+                                          <Copy className="w-3 h-3 text-emerald-700/70" />
+                                        )}
+                                      </button>
+                                    </div>
                                   </div>
                                   <div className="flex items-center gap-2">
                                     <span className="font-mono font-bold text-neutral-800 mr-1">
@@ -20978,6 +21994,55 @@ ${amendTargetPo
                                           {ex.payment_reference ? ` · Ref: ${ex.payment_reference}` : ''}
                                           {ex.notes ? ` · ${ex.notes}` : ''}
                                         </div>
+                                        {(() => {
+                                          const tCode = (tourCode || (tourId ? `TR-${String(tourId).slice(0, 6).toUpperCase()}` : '')).trim();
+                                          const expShortId = String(ex.id || '').slice(0, 8).toUpperCase();
+                                          const expCode = expShortId ? `EXP-${expShortId}` : 'EXP';
+                                          const fullBankRef = [tCode, expCode].filter(Boolean).join(' ');
+                                          const tMatch = tCode.match(/^TR-(?:20)?(\d{2})-(\d+)$/i);
+                                          const shortTour = tMatch ? `TR${tMatch[1]}${tMatch[2]}` : tCode.replace(/[^A-Za-z0-9]/g, '').slice(0, 8).toUpperCase();
+                                          const shortBankRef = [shortTour, `EXP${expShortId.slice(0, 5)}`].filter(Boolean).join('-').slice(0, 20);
+                                          const fullKey = `exp-${ex.id}-full`;
+                                          const shortKey = `exp-${ex.id}-short`;
+                                          const copyRef = (val: string, key: string) => {
+                                            if (!val) return;
+                                            navigator.clipboard?.writeText(val).catch(() => {});
+                                            setCopiedBankRefKey(key);
+                                            setTimeout(() => setCopiedBankRefKey((curr) => (curr === key ? null : curr)), 1500);
+                                          };
+                                          return (
+                                            <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
+                                              <button
+                                                type="button"
+                                                onClick={() => copyRef(fullBankRef, fullKey)}
+                                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-neutral-50 hover:bg-emerald-50 border border-neutral-200 hover:border-emerald-300 text-[9px] font-mono font-bold text-neutral-700 hover:text-emerald-900 transition-colors cursor-pointer"
+                                                title="Click to copy standard Bank Transfer Reference (Tour Code + Expense ID)"
+                                              >
+                                                <span className="font-sans uppercase tracking-wider text-[8px] text-emerald-700 font-extrabold">Bank Ref:</span>
+                                                <span>{fullBankRef}</span>
+                                                {copiedBankRefKey === fullKey ? (
+                                                  <Check className="w-2.5 h-2.5 text-emerald-600" />
+                                                ) : (
+                                                  <Copy className="w-2.5 h-2.5 text-neutral-400" />
+                                                )}
+                                              </button>
+                                              <button
+                                                type="button"
+                                                onClick={() => copyRef(shortBankRef, shortKey)}
+                                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-50/60 hover:bg-emerald-100/70 border border-emerald-200 text-[9px] font-mono font-semibold text-emerald-900 transition-colors cursor-pointer"
+                                                title="Click to copy compact <=20-char reference for strict Sri Lankan bank apps (CEFTS / SLIPS)"
+                                              >
+                                                <span className="font-sans uppercase tracking-wider text-[8px] text-emerald-700 font-bold">Short (CEFTS):</span>
+                                                <span>{shortBankRef}</span>
+                                                {copiedBankRefKey === shortKey ? (
+                                                  <Check className="w-2.5 h-2.5 text-emerald-600" />
+                                                ) : (
+                                                  <Copy className="w-2.5 h-2.5 text-emerald-700/70" />
+                                                )}
+                                              </button>
+                                            </div>
+                                          );
+                                        })()}
                                       </div>
                                       <div className="flex items-center gap-3">
                                         {ex.signed_document_url && (
@@ -22410,154 +23475,240 @@ ${amendTargetPo
                       </div>
                     </div>
 
-                    {/* Top Summary Cards */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 w-full">
-                      {/* Guest Revenue */}
-                      <div className="bg-emerald-50/20 border border-emerald-100 rounded-2xl p-5 shadow-sm space-y-3">
-                        <div className="flex items-center justify-between">
-                          <span className="text-[10px] uppercase font-bold tracking-wider text-emerald-800">Guest Revenue</span>
-                          <CircleDollarSign className="w-4 h-4 text-emerald-700" />
-                        </div>
-                        <div className="space-y-1">
-                          <span className="text-xs text-neutral-400 block">Actual Invoiced</span>
-                          <span className="text-2xl font-extrabold text-neutral-800 font-mono block">
-                            ${profitLossReport.plSummary.totalCustomerInvoiced.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                          </span>
-                          <span className="text-xs text-emerald-800 font-bold font-mono block">
-                            ≈ {formatLkr(profitLossReport.plSummary.totalCustomerInvoiced)}
-                          </span>
-                        </div>
-                        <div className="text-[10px] text-neutral-500 space-y-1.5 border-t border-emerald-100/50 pt-2 flex flex-col font-mono">
-                          <div className="flex flex-col">
-                            <div className="flex justify-between">
-                              <span>Contracted Total:</span>
-                              <span className="font-bold">${profitLossReport.plSummary.totalSupplierAgreed.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                            </div>
-                            <span className="text-[9px] text-neutral-450 text-right">≈ {formatLkr(profitLossReport.plSummary.totalSupplierAgreed)}</span>
-                          </div>
-                          <div className="flex flex-col">
-                            <div className="flex justify-between">
-                              <span>Charged Total:</span>
-                              <span className="font-bold">${profitLossReport.plSummary.totalCustomerAgreed.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                            </div>
-                            <span className="text-[9px] text-neutral-450 text-right">≈ {formatLkr(profitLossReport.plSummary.totalCustomerAgreed)}</span>
-                          </div>
-                          <div className="flex flex-col">
-                            <div className="flex justify-between">
-                              <span>Actual Payments:</span>
-                              <span className="font-bold text-emerald-700">${profitLossReport.plSummary.totalCustomerPaid.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                            </div>
-                            <span className="text-[9px] text-emerald-700/80 font-bold text-right">≈ LKR {profitLossReport.plSummary.totalCustomerPaidLkr.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                          </div>
-                        </div>
-                      </div>
+                    {/* True Cash-Flow Summary: Earned from Guest vs. Paid to Suppliers & Misc = Net Profit */}
+                    {(() => {
+                      const allCustPays = [
+                        ...(customerInvoices || []).filter((inv: any) => inv.status !== 'Cancelled').flatMap((inv: any) => inv.payments || []),
+                        ...(customerAdvancePayments || []),
+                      ];
+                      const grossGuestUsd = allCustPays.reduce((s: number, p: any) => {
+                        const v = getPaymentAmountInUSD(p);
+                        return v > 0 ? s + v : s;
+                      }, 0);
+                      const grossGuestLkr = allCustPays.reduce((s: number, p: any) => {
+                        const v = getPaymentAmountInLKR(p);
+                        return v > 0 ? s + v : s;
+                      }, 0);
+                      const refundedGuestUsd = allCustPays.reduce((s: number, p: any) => {
+                        const v = getPaymentAmountInUSD(p);
+                        return v < 0 ? s + Math.abs(v) : s;
+                      }, 0);
+                      const refundedGuestLkr = allCustPays.reduce((s: number, p: any) => {
+                        const v = getPaymentAmountInLKR(p);
+                        return v < 0 ? s + Math.abs(v) : s;
+                      }, 0);
 
-                      {/* Supplier Procurement */}
-                      <div className="bg-amber-50/15 border border-amber-100 rounded-2xl p-5 shadow-sm space-y-3">
-                        <div className="flex items-center justify-between">
-                          <span className="text-[10px] uppercase font-bold tracking-wider text-amber-800">Supplier Expenses</span>
-                          <Receipt className="w-4 h-4 text-amber-700" />
-                        </div>
-                        <div className="space-y-1">
-                          <span className="text-xs text-neutral-400 block">Actual Invoiced</span>
-                          <span className="text-2xl font-extrabold text-neutral-800 font-mono block">
-                            ${profitLossReport.plSummary.totalSupplierInvoiced.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                          </span>
-                          <span className="text-xs text-amber-800 font-bold font-mono block">
-                            ≈ {formatLkr(profitLossReport.plSummary.totalSupplierInvoiced)}
-                          </span>
-                        </div>
-                        <div className="text-[10px] text-neutral-500 space-y-1.5 border-t border-amber-100/50 pt-2 flex flex-col font-mono">
-                          <div className="flex flex-col">
-                            <div className="flex justify-between">
-                              <span>Agreed Cost:</span>
-                              <span className="font-bold">${profitLossReport.plSummary.totalSupplierAgreed.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
-                            </div>
-                            <span className="text-[9px] text-neutral-450 text-right">≈ {formatLkr(profitLossReport.plSummary.totalSupplierAgreed)}</span>
-                          </div>
-                          <div className="flex flex-col">
-                            <div className="flex justify-between">
-                              <span>Actual Disbursements:</span>
-                              <span className="font-bold text-amber-700">${profitLossReport.plSummary.totalSupplierPaid.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
-                            </div>
-                            <span className="text-[9px] text-amber-700/80 font-bold text-right">≈ LKR {profitLossReport.plSummary.totalSupplierPaidLkr.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                          </div>
-                          <div className="flex flex-col">
-                            <div className="flex justify-between">
-                              <span>Misc. Expenses:</span>
-                              <span className="font-bold text-amber-700">${profitLossReport.plSummary.totalMiscExpenses.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
-                            </div>
-                            <span className="text-[9px] text-amber-700/80 font-bold text-right">≈ {formatLkr(profitLossReport.plSummary.totalMiscExpenses)}</span>
-                          </div>
-                        </div>
-                      </div>
+                      const netGuestUsd = profitLossReport.plSummary.totalCustomerPaid;
+                      const netGuestLkr = profitLossReport.plSummary.totalCustomerPaidLkr;
 
-                      {/* Net Margins */}
-                      <div className="bg-blue-50/15 border border-blue-100 rounded-2xl p-5 shadow-sm space-y-3">
-                        <div className="flex items-center justify-between">
-                          <span className="text-[10px] uppercase font-bold tracking-wider text-blue-800">Net Profit</span>
-                          <TrendingUp className="w-4 h-4 text-blue-700" />
-                        </div>
-                        <div className="space-y-1">
-                          <span className="text-xs text-neutral-400 block">Actual Net Profit</span>
-                          <span className={`text-2xl font-extrabold font-mono block ${profitLossReport.plSummary.netActualProfit >= 0 ? 'text-green-700' : 'text-red-750'}`}>
-                            ${profitLossReport.plSummary.netActualProfit.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                          </span>
-                          <span className={`text-xs font-bold font-mono block ${profitLossReport.plSummary.netActualProfit >= 0 ? 'text-green-800' : 'text-red-700'}`}>
-                            ≈ {formatLkr(profitLossReport.plSummary.netActualProfit)}
-                          </span>
-                        </div>
-                        <div className="text-[10px] text-neutral-500 space-y-1.5 border-t border-blue-100/50 pt-2 flex flex-col font-mono">
-                          <div className="flex flex-col">
-                            <div className="flex justify-between">
-                              <span>Agreed Net Profit:</span>
-                              <span className="font-bold">${profitLossReport.plSummary.netAgreedProfit.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                      const supplierPaidRows = (purchaseOrders || [])
+                        .filter((po: any) => po.status !== 'Cancelled')
+                        .map((po: any) => {
+                          const advPays = (po.advance_payments || []).filter((p: any) => !p.supplier_invoice_id);
+                          const invPays = (po.invoices || []).flatMap((inv: any) => inv.payments || []);
+                          const allPoPays = [...advPays, ...invPays];
+                          const paidLkr = allPoPays.reduce((s: number, p: any) => s + getPaymentAmountInLKR(p), 0);
+                          const paidUsd = allPoPays.reduce((s: number, p: any) => s + getPaymentAmountInUSD(p), 0);
+                          const activeInvs = (po.invoices || []).filter((inv: any) => inv.status !== 'Superseded');
+                          const invoicedLkr = activeInvs.reduce((s: number, inv: any) => {
+                            const amt = Number(inv.amount) || 0;
+                            if (inv.currency === 'LKR') return s + amt;
+                            const r = Number(inv.exchange_rate) > 1.0 ? Number(inv.exchange_rate) : plRate;
+                            return s + (amt * r);
+                          }, 0);
+                          return {
+                            id: po.id,
+                            poNumber: po.po_number,
+                            vendorName: po.vendor_name || 'Supplier',
+                            vendorType: po.vendor_type,
+                            paidLkr,
+                            paidUsd,
+                            invoicedLkr,
+                            remainingLkr: invoicedLkr > 0 ? Math.max(0, invoicedLkr - paidLkr) : 0,
+                          };
+                        })
+                        .filter((r: any) => Math.abs(r.paidLkr) > 0.01 || Math.abs(r.invoicedLkr) > 0.01);
+
+                      const totalSupplierPaidLkr = profitLossReport.plSummary.totalSupplierPaidLkr;
+                      const totalSupplierPaidUsd = profitLossReport.plSummary.totalSupplierPaid;
+                      const totalMiscLkr = (tourExpenses || []).reduce((s: number, e: any) => {
+                        const amt = Number(e.amount) || 0;
+                        if (e.currency === 'LKR') return s + amt;
+                        const r = Number(e.exchange_rate) > 1.0 ? Number(e.exchange_rate) : plRate;
+                        return s + (amt * r);
+                      }, 0);
+                      const totalMiscUsd = profitLossReport.plSummary.totalMiscExpenses;
+
+                      const totalPaidOutLkr = totalSupplierPaidLkr + totalMiscLkr;
+                      const totalPaidOutUsd = totalSupplierPaidUsd + totalMiscUsd;
+
+                      const trueNetProfitLkr = netGuestLkr - totalPaidOutLkr;
+                      const trueNetProfitUsd = netGuestUsd - totalPaidOutUsd;
+                      const trueMarginPct = netGuestUsd > 0 ? (trueNetProfitUsd / netGuestUsd) * 100 : 0;
+                      const totalUnpaidSuppliersLkr = supplierPaidRows.reduce((s: number, r: any) => s + r.remainingLkr, 0);
+
+                      const fmtUsd = (n: number) => `$${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+                      const fmtLkr = (n: number) => `LKR ${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+                      return (
+                        <div className="rounded-3xl border-2 border-emerald-900/15 bg-gradient-to-br from-[#0A251D] via-[#0E3126] to-[#123D30] text-white p-5 sm:p-6 shadow-lg space-y-5">
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
+                            <div>
+                              <span className="text-[10px] font-extrabold uppercase tracking-[0.18em] text-[#E8C868] block">
+                                True Tour Cash-Flow Statement
+                              </span>
+                              <h4 className="text-base sm:text-lg font-serif font-bold text-white">
+                                Earned from Guest vs. Paid Out to Suppliers &amp; Expenses
+                              </h4>
                             </div>
-                            <span className="text-[9px] text-neutral-450 text-right">≈ {formatLkr(profitLossReport.plSummary.netAgreedProfit)}</span>
-                          </div>
-                          <div className="flex justify-between">
-                            <span>Yield Rate (Actual):</span>
-                            <span className="font-bold text-blue-700">
-                              {profitLossReport.plSummary.totalCustomerPaid > 0
-                                ? ((profitLossReport.plSummary.netActualProfit / profitLossReport.plSummary.totalCustomerPaid) * 100).toFixed(1) + '%'
-                                : '0.0%'}
+                            <span className={`px-3 py-1 rounded-full text-[10px] font-extrabold uppercase tracking-wider border ${totalUnpaidSuppliersLkr > 50 ? 'bg-amber-400/20 text-amber-200 border-amber-300/40' : 'bg-emerald-400/20 text-emerald-200 border-emerald-300/40'}`}>
+                              {totalUnpaidSuppliersLkr > 50
+                                ? `Pending Supplier Payable: ${fmtLkr(totalUnpaidSuppliersLkr)}`
+                                : 'All Invoiced Suppliers Settled'}
                             </span>
                           </div>
-                        </div>
-                      </div>
 
-                      {/* Audit Status */}
-                      {(() => {
-                        const supplierDiscrepancyCount = profitLossReport.supplierPLItems.filter(item => item.hasDiscrepancy).length;
-                        const customerDiscrepancyCount = profitLossReport.customerPLItems.filter(item => item.hasDiscrepancy).length;
-                        const totalAudits = supplierDiscrepancyCount + customerDiscrepancyCount;
+                          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                            {/* 1. Earned from Guest */}
+                            <div className="rounded-2xl bg-white/10 border border-white/15 p-4 space-y-2.5">
+                              <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-200 block">
+                                1. Net Earned from Guest (Cash In)
+                              </span>
+                              <div>
+                                <div className="text-2xl font-extrabold font-mono text-white">
+                                  {fmtUsd(netGuestUsd)}
+                                </div>
+                                <div className="text-xs font-mono font-bold text-emerald-200">
+                                  {fmtLkr(netGuestLkr)}
+                                </div>
+                              </div>
+                              <div className="pt-2 border-t border-white/10 space-y-1 text-[11px] font-mono text-white/80">
+                                <div className="flex justify-between">
+                                  <span className="font-sans text-white/70">Collected from Guest:</span>
+                                  <span>{fmtUsd(grossGuestUsd)}</span>
+                                </div>
+                                {refundedGuestUsd > 0.01 && (
+                                  <div className="flex justify-between text-rose-200">
+                                    <span className="font-sans">Less: Refunded to Guest:</span>
+                                    <span>−{fmtUsd(refundedGuestUsd)} ({fmtLkr(refundedGuestLkr)})</span>
+                                  </div>
+                                )}
+                              </div>
+                            </div>
 
-                        return (
-                          <div className={`border rounded-2xl p-5 shadow-sm space-y-3 ${totalAudits > 0 ? 'bg-red-50/15 border-red-100' : 'bg-green-50/15 border-green-100'}`}>
-                            <div className="flex items-center justify-between">
-                              <span className={`text-[10px] uppercase font-bold tracking-wider ${totalAudits > 0 ? 'text-red-800' : 'text-green-800'}`}>Reconciliation Audit</span>
-                              {totalAudits > 0 ? <AlertCircle className="w-4 h-4 text-red-700" /> : <CheckCircle2 className="w-4 h-4 text-green-700" />}
+                            {/* 2. Paid Out (Suppliers + Misc) */}
+                            <div className="rounded-2xl bg-white/10 border border-white/15 p-4 space-y-2.5">
+                              <span className="text-[10px] font-bold uppercase tracking-wider text-amber-200 block">
+                                2. Total Paid Out (Cash Out)
+                              </span>
+                              <div>
+                                <div className="text-2xl font-extrabold font-mono text-amber-200">
+                                  {fmtLkr(totalPaidOutLkr)}
+                                </div>
+                                <div className="text-xs font-mono font-bold text-white/80">
+                                  ≈ {fmtUsd(totalPaidOutUsd)}
+                                </div>
+                              </div>
+                              <div className="pt-2 border-t border-white/10 space-y-1 text-[11px] font-mono text-white/80">
+                                <div className="flex justify-between">
+                                  <span className="font-sans text-white/70">Suppliers Paid ({supplierPaidRows.length} POs):</span>
+                                  <span>{fmtLkr(totalSupplierPaidLkr)}</span>
+                                </div>
+                                <div className="flex justify-between">
+                                  <span className="font-sans text-white/70">Misc. Tour Expenses ({(tourExpenses || []).length}):</span>
+                                  <span>{fmtLkr(totalMiscLkr)}</span>
+                                </div>
+                              </div>
                             </div>
-                            <div className="space-y-1">
-                              <span className="text-xs text-neutral-400 block">Open Discrepancies</span>
-                              <span className={`text-2xl font-extrabold font-mono ${totalAudits > 0 ? 'text-red-800' : 'text-green-800'}`}>
-                                {totalAudits}
-                              </span>
-                            </div>
-                            <div className="text-[10px] text-neutral-500 space-y-1 border-t pt-2 flex flex-col border-neutral-100">
-                              <span className="flex justify-between">
-                                <span>Supplier Inconsistencies:</span>
-                                <span className="font-bold">{supplierDiscrepancyCount}</span>
-                              </span>
-                              <span className="flex justify-between">
-                                <span>Guest Billing Gaps:</span>
-                                <span className="font-bold">{customerDiscrepancyCount}</span>
-                              </span>
+
+                            {/* 3. Difference / True Net Profit */}
+                            <div className={`rounded-2xl border p-4 space-y-2.5 ${trueNetProfitLkr >= 0 ? 'bg-emerald-500/20 border-emerald-300/40' : 'bg-rose-500/25 border-rose-300/40'}`}>
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-[#E8C868]">
+                                  3. True Net Profit (Difference)
+                                </span>
+                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold font-mono ${trueNetProfitLkr >= 0 ? 'bg-emerald-400/25 text-emerald-100' : 'bg-rose-400/30 text-rose-100'}`}>
+                                  {trueMarginPct.toFixed(1)}% Margin
+                                </span>
+                              </div>
+                              <div>
+                                <div className={`text-2xl font-extrabold font-mono ${trueNetProfitLkr >= 0 ? 'text-emerald-200' : 'text-rose-200'}`}>
+                                  {trueNetProfitUsd >= 0 ? '+' : '−'}{fmtUsd(Math.abs(trueNetProfitUsd))}
+                                </div>
+                                <div className="text-sm font-mono font-extrabold text-white">
+                                  {trueNetProfitLkr >= 0 ? '+' : '−'}{fmtLkr(Math.abs(trueNetProfitLkr))}
+                                </div>
+                              </div>
+                              <div className="pt-2 border-t border-white/15 text-[10.5px] text-white/75 font-sans">
+                                Earned ({fmtLkr(netGuestLkr)}) − Paid Out ({fmtLkr(totalPaidOutLkr)})
+                              </div>
                             </div>
                           </div>
-                        );
-                      })()}
-                    </div>
+
+                          {/* Per-Supplier & Miscellaneous Expenses Cash Paid Breakdown */}
+                          {(supplierPaidRows.length > 0 || (tourExpenses || []).length > 0) && (() => {
+                            const miscGroups = Object.values(
+                              (tourExpenses || []).reduce((acc: Record<string, { key: string; voucherNo: string; payee: string; count: number; totalLkr: number; totalUsd: number }>, ex: any) => {
+                                const rawPayee = String(ex.paid_to || '').trim();
+                                const key = rawPayee ? rawPayee.toLowerCase() : '__unspecified__';
+                                const amt = Number(ex.amount) || 0;
+                                const lkr = ex.currency === 'LKR' ? amt : amt * (Number(ex.exchange_rate) > 1.0 ? Number(ex.exchange_rate) : plRate);
+                                const usd = ex.currency === 'USD' ? amt : (plRate > 0 ? lkr / plRate : 0);
+                                if (!acc[key]) {
+                                  acc[key] = {
+                                    key,
+                                    voucherNo: `EXP-${String(ex.id || '').slice(0, 8).toUpperCase() || 'MISC'}`,
+                                    payee: rawPayee || 'Unspecified Payee',
+                                    count: 0,
+                                    totalLkr: 0,
+                                    totalUsd: 0,
+                                  };
+                                }
+                                acc[key].count += 1;
+                                acc[key].totalLkr += lkr;
+                                acc[key].totalUsd += usd;
+                                return acc;
+                              }, {})
+                            );
+                            return (
+                              <div className="rounded-2xl bg-black/20 border border-white/10 p-3.5 space-y-3">
+                                <div className="text-[10px] font-bold uppercase tracking-wider text-white/60">
+                                  Supplier &amp; Miscellaneous Expenses Breakdown (Actual Cash Disbursed)
+                                </div>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                                  {supplierPaidRows.map((row: any) => (
+                                    <div key={row.id} className="rounded-xl bg-white/5 border border-white/10 px-3 py-2 text-[11px]">
+                                      <div className="flex items-center justify-between gap-1">
+                                        <span className="font-mono text-[9.5px] text-[#E8C868] font-bold">{row.poNumber}</span>
+                                        {row.remainingLkr > 50 ? (
+                                          <span className="text-[9px] text-amber-300 font-bold">Due: {fmtLkr(row.remainingLkr)}</span>
+                                        ) : (
+                                          <span className="text-[9px] text-emerald-300 font-bold">Settled ✓</span>
+                                        )}
+                                      </div>
+                                      <div className="font-semibold text-white truncate mt-0.5">{row.vendorName}</div>
+                                      <div className="font-mono font-bold text-amber-200 mt-1">{fmtLkr(row.paidLkr)}</div>
+                                      <div className="font-mono text-[10px] text-white/60">≈ {fmtUsd(row.paidUsd)}</div>
+                                    </div>
+                                  ))}
+                                  {miscGroups.map((mg) => (
+                                    <div key={`misc-${mg.key}`} className="rounded-xl bg-amber-400/10 border border-amber-300/25 px-3 py-2 text-[11px]">
+                                      <div className="flex items-center justify-between gap-1">
+                                        <span className="font-mono text-[9.5px] text-amber-200 font-bold">{mg.voucherNo}</span>
+                                        <span className="text-[9px] text-amber-200/80 font-bold">Misc · {mg.count} {mg.count === 1 ? 'item' : 'items'}</span>
+                                      </div>
+                                      <div className="font-semibold text-white truncate mt-0.5">{mg.payee}</div>
+                                      <div className="font-mono font-bold text-amber-200 mt-1">{fmtLkr(mg.totalLkr)}</div>
+                                      <div className="font-mono text-[10px] text-white/60">≈ {fmtUsd(mg.totalUsd)}</div>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            );
+                          })()}
+                        </div>
+                      );
+                    })()}
 
                     {/* Supplier Section */}
                     <div className="space-y-4">
@@ -26847,6 +27998,7 @@ ${amendTargetPo
             stays={cancelHotelPoContext.stays}
             candidatePos={cancelHotelPoContext.candidatePos}
             initialPoId={cancelHotelPoContext.initialPoId}
+            vendorType={cancelHotelPoContext.vendorType || 'hotel'}
             touristName={[touristData?.profile?.first_name, touristData?.profile?.last_name].filter(Boolean).join(' ')}
             agentName="Nilathra Collection Reservations"
             onCancelled={() => loadProcurementData(tourId)}

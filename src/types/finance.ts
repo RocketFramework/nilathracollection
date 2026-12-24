@@ -160,7 +160,8 @@ export interface DBSupplierInvoice {
     amount: number;
     status: 'Pending' | 'Received' | 'Partial Paid' | 'Paid' | 'Confirmed';
     attachment_url?: string;
-    invoice_type?: 'Pro Forma' | 'Final' | 'Signed Voucher';
+    invoice_type?: 'Pro Forma' | 'Final' | 'Signed Voucher' | 'Credit Note' | 'Debit Note';
+    superseded_reason?: string | null;
     is_tallied?: boolean;
     discrepancy_amount?: number;
     approved_by?: string | null;

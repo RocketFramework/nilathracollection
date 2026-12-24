@@ -63,6 +63,7 @@ export interface WorkflowAlertEvalContext {
     dbActivities: any[];
     rfqEmails: any[];
     rfpEmails: any[];
+    tourExpenses?: any[];
     touristData?: any;
     activeUsdLkrRate: number;
     getPaymentAmountInUSD: (payment: any) => number;

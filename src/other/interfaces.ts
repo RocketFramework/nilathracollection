@@ -586,6 +586,7 @@ export interface ProfitLossSummary {
     totalSupplierPaidLkr: number; // sum of each supplier payment converted to LKR with its own saved rate
     totalSupplierAgreed: number;
     totalSupplierInvoiced: number;
+    totalSupplierInvoicedLkr?: number; // exact active supplier invoices in LKR (excluding Superseded)
     totalSupplierPaid: number;
     totalMiscExpenses: number;
     netAgreedProfit: number;

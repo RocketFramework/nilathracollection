@@ -228,13 +228,17 @@ export class FinanceService {
         const { id, payments: _, items, ...invData } = invoice as any;
 
         let invoiceId = id;
+        const formatTypeConstraintError = (err: any, invType?: string) => {
+            if (err?.code === '23514' && (invType === 'Signed Voucher' || invType === 'Credit Note' || invType === 'Debit Note')) {
+                return new Error(`Database constraint rejected '${invType}'. Please run data/migrations/add_credit_debit_notes_to_supplier_invoices_type.sql in Supabase SQL Editor.`);
+            }
+            return err;
+        };
+
         if (id) {
             const { error } = await supabase.from('supplier_invoices').update(invData).eq('id', id);
             if (error) {
-                if (error.code === '23514' && invData.invoice_type === 'Signed Voucher') {
-                    throw new Error("Database constraint rejected 'Signed Voucher'. Please run data/migrations/add_signed_voucher_to_supplier_invoices_type.sql in Supabase SQL Editor.");
-                }
-                throw error;
+                throw formatTypeConstraintError(error, invData.invoice_type);
             }
             
             const { error: delError } = await supabase
@@ -245,10 +249,7 @@ export class FinanceService {
         } else {
             const { data, error } = await supabase.from('supplier_invoices').insert([invData]).select().single();
             if (error) {
-                if (error.code === '23514' && invData.invoice_type === 'Signed Voucher') {
-                    throw new Error("Database constraint rejected 'Signed Voucher'. Please run data/migrations/add_signed_voucher_to_supplier_invoices_type.sql in Supabase SQL Editor.");
-                }
-                throw error;
+                throw formatTypeConstraintError(error, invData.invoice_type);
             }
             invoiceId = data.id;
         }
@@ -305,15 +306,15 @@ export class FinanceService {
      * Updates the invoice_type of a supplier invoice (e.g. promoting a Pro Forma invoice to Final)
      * without modifying its line items or payments.
      */
-    static async updateSupplierInvoiceType(id: string, invoiceType: 'Pro Forma' | 'Final' | 'Signed Voucher'): Promise<boolean> {
+    static async updateSupplierInvoiceType(id: string, invoiceType: 'Pro Forma' | 'Final' | 'Signed Voucher' | 'Credit Note' | 'Debit Note'): Promise<boolean> {
         const supabase = createAdminClient();
         const { error } = await supabase
             .from('supplier_invoices')
             .update({ invoice_type: invoiceType })
             .eq('id', id);
         if (error) {
-            if (error.code === '23514' && invoiceType === 'Signed Voucher') {
-                throw new Error("Database constraint rejected 'Signed Voucher'. Please run data/migrations/add_signed_voucher_to_supplier_invoices_type.sql in Supabase SQL Editor.");
+            if (error.code === '23514' && (invoiceType === 'Signed Voucher' || invoiceType === 'Credit Note' || invoiceType === 'Debit Note')) {
+                throw new Error(`Database constraint rejected '${invoiceType}'. Please run data/migrations/add_credit_debit_notes_to_supplier_invoices_type.sql in Supabase SQL Editor.`);
             }
             throw error;
         }
@@ -323,13 +324,41 @@ export class FinanceService {
     /**
      * Marks a supplier invoice as 'Superseded' (preserving PDF & payment audit trail while
      * excluding its amount from Total Invoiced) or restores it to 'Confirmed'.
+     * Optionally records (or clears on restore) a superseded_reason audit note.
      */
-    static async updateSupplierInvoiceStatus(id: string, status: 'Superseded' | 'Confirmed'): Promise<boolean> {
+    static async updateSupplierInvoiceStatus(
+        id: string,
+        status: 'Superseded' | 'Confirmed',
+        supersededReason?: string | null
+    ): Promise<boolean> {
         const supabase = createAdminClient();
-        const { error } = await supabase
+        const payload: Record<string, any> = {
+            status,
+            updated_at: new Date().toISOString(),
+        };
+        if (status === 'Superseded' && supersededReason !== undefined) {
+            payload.superseded_reason = supersededReason && supersededReason.trim() ? supersededReason.trim() : null;
+        } else if (status === 'Confirmed') {
+            payload.superseded_reason = null;
+        }
+
+        let { error } = await supabase
             .from('supplier_invoices')
-            .update({ status, updated_at: new Date().toISOString() })
+            .update(payload)
             .eq('id', id);
+
+        if (error && (error.code === '42703' || error.code === 'PGRST204') && String(error.message || '').includes('superseded_reason')) {
+            if (status === 'Superseded' && supersededReason && supersededReason.trim()) {
+                throw new Error("Column 'superseded_reason' is missing. Please run data/migrations/add_superseded_reason_to_supplier_invoices.sql in Supabase SQL Editor.");
+            }
+            // Retry without superseded_reason if no reason was provided
+            const retry = await supabase
+                .from('supplier_invoices')
+                .update({ status, updated_at: payload.updated_at })
+                .eq('id', id);
+            error = retry.error;
+        }
+
         if (error) {
             if (error.code === '23514' && status === 'Superseded') {
                 throw new Error("Database constraint rejected 'Superseded'. Please run data/migrations/add_superseded_to_supplier_invoices_status.sql in Supabase SQL Editor.");
@@ -572,6 +601,195 @@ export class FinanceService {
             newTotalAmount: newTotal,
             supplementaryInvoice,
         };
+    }
+
+    /**
+     * Global AP Control: returns active (non-Superseded) supplier invoice numbers linked to a PO item.
+     */
+    private static async getActiveInvoiceNumbersForPoItem(poItemId: string): Promise<string[]> {
+        const supabase = createAdminClient();
+        const { data: links, error } = await supabase
+            .from('supplier_invoice_items')
+            .select('supplier_invoice_id')
+            .eq('purchase_order_item_id', poItemId);
+        if (error || !links || links.length === 0) return [];
+
+        const invIds = Array.from(new Set(links.map((l: any) => l.supplier_invoice_id).filter(Boolean)));
+        if (invIds.length === 0) return [];
+
+        const { data: invs } = await supabase
+            .from('supplier_invoices')
+            .select('invoice_number, status')
+            .in('id', invIds);
+
+        return (invs || [])
+            .filter((i: any) => i.status !== 'Superseded')
+            .map((i: any) => i.invoice_number || 'Active Invoice');
+    }
+
+    /**
+     * Edits an uninvoiced PO Variation line item (only allowed while not matched to any active supplier invoice).
+     * Automatically updates PO subtotal/total_amount and appends an audit trail entry to internal_notes.
+     */
+    static async updatePoVariationLine(params: {
+        poId: string;
+        itemId: string;
+        description: string;
+        supplierAmount: number;
+        supplierCurrency: 'USD' | 'LKR';
+        fxRate?: number;
+        notes?: string;
+    }): Promise<{ poId: string; newTotalAmount: number }> {
+        const supabase = createAdminClient();
+        const desc = (params.description || '').trim();
+        if (!desc) throw new Error('Description is required.');
+        const supplierAmt = Number(params.supplierAmount);
+        if (!Number.isFinite(supplierAmt) || supplierAmt === 0) {
+            throw new Error('Amount must be a non-zero number.');
+        }
+
+        const activeInvNums = await this.getActiveInvoiceNumbersForPoItem(params.itemId);
+        if (activeInvNums.length > 0) {
+            throw new Error(
+                `Cannot edit: this variation is already matched to active invoice ${activeInvNums.join(', ')}. Under AP controls, mark that invoice Superseded first or add an offsetting Credit/Debit variation.`
+            );
+        }
+
+        const [{ data: po, error: poErr }, { data: item, error: itemErr }] = await Promise.all([
+            supabase
+                .from('purchase_orders')
+                .select('id, currency, subtotal, total_amount, status, internal_notes')
+                .eq('id', params.poId)
+                .single(),
+            supabase
+                .from('purchase_order_items')
+                .select('id, purchase_order_id, description, quantity, unit_price, fx_rate, unit_price_lkr, total_price_lkr, special_notes')
+                .eq('id', params.itemId)
+                .single(),
+        ]);
+
+        if (poErr || !po) throw new Error('Purchase order not found.');
+        if (itemErr || !item || item.purchase_order_id !== po.id) {
+            throw new Error('Variation line item not found on this PO.');
+        }
+        if (po.status === 'Cancelled' || po.status === 'Completed') {
+            throw new Error(`Cannot edit a variation on a ${po.status} PO.`);
+        }
+
+        const poCurrency = (po.currency || 'USD').toUpperCase();
+        const fx = Number(params.fxRate) > 0 ? Number(params.fxRate) : (Number(item.fx_rate) || 300);
+
+        let newInPoCurrency = supplierAmt;
+        let newLkr = supplierAmt;
+        if (params.supplierCurrency === 'LKR') {
+            newLkr = supplierAmt;
+            newInPoCurrency = poCurrency === 'LKR' ? supplierAmt : Number((supplierAmt / fx).toFixed(2));
+        } else {
+            newLkr = Number((supplierAmt * fx).toFixed(2));
+            newInPoCurrency = poCurrency === 'LKR' ? newLkr : supplierAmt;
+        }
+
+        const oldInPoCurrency = Number(item.unit_price || 0) * Number(item.quantity || 1);
+        const delta = Number((newInPoCurrency - oldInPoCurrency).toFixed(2));
+        const formattedDesc = desc.startsWith('[Post-Tour Extra]') ? desc : `[Post-Tour Extra] ${desc}`;
+
+        const { error: updItemErr } = await supabase
+            .from('purchase_order_items')
+            .update({
+                description: formattedDesc,
+                quantity: 1,
+                unit_price: newInPoCurrency,
+                fx_rate: fx,
+                unit_price_lkr: newLkr,
+                total_price_lkr: newLkr,
+                special_notes: params.notes !== undefined ? (params.notes.trim() || null) : item.special_notes,
+            })
+            .eq('id', item.id);
+
+        if (updItemErr) throw new Error(updItemErr.message);
+
+        const newSubtotal = Number((Number(po.subtotal || 0) + delta).toFixed(2));
+        const newTotal = Number((Number(po.total_amount || 0) + delta).toFixed(2));
+        const stamp = new Date().toISOString().slice(0, 10);
+        const auditNote = `[Variation Edited ${stamp}]: ${desc} (${poCurrency} ${oldInPoCurrency.toFixed(2)} -> ${newInPoCurrency.toFixed(2)})`;
+        const combinedNotes = po.internal_notes ? `${po.internal_notes}\n${auditNote}` : auditNote;
+
+        const { error: updPoErr } = await supabase
+            .from('purchase_orders')
+            .update({
+                subtotal: newSubtotal,
+                total_amount: newTotal,
+                internal_notes: combinedNotes,
+                updated_at: new Date().toISOString(),
+            })
+            .eq('id', po.id);
+
+        if (updPoErr) throw new Error(updPoErr.message);
+
+        return { poId: po.id, newTotalAmount: newTotal };
+    }
+
+    /**
+     * Deletes an uninvoiced PO Variation line item (only allowed while not matched to any active supplier invoice).
+     * Automatically reverses its amount from PO subtotal/total_amount and records an audit note.
+     */
+    static async deletePoVariationLine(poId: string, itemId: string): Promise<{ poId: string; newTotalAmount: number }> {
+        const supabase = createAdminClient();
+        const activeInvNums = await this.getActiveInvoiceNumbersForPoItem(itemId);
+        if (activeInvNums.length > 0) {
+            throw new Error(
+                `Cannot delete: this variation is already matched to active invoice ${activeInvNums.join(', ')}. Under AP controls, mark that invoice Superseded first or add an offsetting Credit variation.`
+            );
+        }
+
+        const [{ data: po, error: poErr }, { data: item, error: itemErr }] = await Promise.all([
+            supabase
+                .from('purchase_orders')
+                .select('id, currency, subtotal, total_amount, status, internal_notes')
+                .eq('id', poId)
+                .single(),
+            supabase
+                .from('purchase_order_items')
+                .select('id, purchase_order_id, description, quantity, unit_price')
+                .eq('id', itemId)
+                .single(),
+        ]);
+
+        if (poErr || !po) throw new Error('Purchase order not found.');
+        if (itemErr || !item || item.purchase_order_id !== po.id) {
+            throw new Error('Variation line item not found on this PO.');
+        }
+        if (po.status === 'Cancelled' || po.status === 'Completed') {
+            throw new Error(`Cannot delete a variation on a ${po.status} PO.`);
+        }
+
+        const oldInPoCurrency = Number(item.unit_price || 0) * Number(item.quantity || 1);
+        const { error: delErr } = await supabase
+            .from('purchase_order_items')
+            .delete()
+            .eq('id', item.id);
+        if (delErr) throw new Error(delErr.message);
+
+        const newSubtotal = Number((Number(po.subtotal || 0) - oldInPoCurrency).toFixed(2));
+        const newTotal = Number((Number(po.total_amount || 0) - oldInPoCurrency).toFixed(2));
+        const stamp = new Date().toISOString().slice(0, 10);
+        const poCurrency = (po.currency || 'USD').toUpperCase();
+        const auditNote = `[Variation Removed ${stamp}]: ${item.description} (-${poCurrency} ${oldInPoCurrency.toFixed(2)})`;
+        const combinedNotes = po.internal_notes ? `${po.internal_notes}\n${auditNote}` : auditNote;
+
+        const { error: updPoErr } = await supabase
+            .from('purchase_orders')
+            .update({
+                subtotal: newSubtotal,
+                total_amount: newTotal,
+                internal_notes: combinedNotes,
+                updated_at: new Date().toISOString(),
+            })
+            .eq('id', po.id);
+
+        if (updPoErr) throw new Error(updPoErr.message);
+
+        return { poId: po.id, newTotalAmount: newTotal };
     }
 
     /**

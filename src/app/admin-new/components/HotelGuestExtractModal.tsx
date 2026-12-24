@@ -36,6 +36,7 @@ export interface HotelStayPreset {
   mealPlan: string;
   roomsSummary: string;
   sourceLabel?: string;
+  vendorType?: 'hotel' | 'vendor' | 'transport_provider' | 'tour_guide';
 }
 
 interface HotelGuestExtractModalProps {
@@ -380,7 +381,15 @@ export function HotelGuestExtractModal({
     const dateRange = preset.checkIn
       ? ` (${preset.checkIn}${preset.checkOut ? ` to ${preset.checkOut}` : ''})`
       : '';
-    setSubject(`Guest Details & Rooming List — ${leadFullName}${dateRange}`);
+    setSubject(
+      preset.vendorType === 'tour_guide'
+        ? `Guest Details & Tour Group Profile — ${leadFullName}${dateRange}`
+        : preset.vendorType === 'transport_provider'
+          ? `Guest Details & Passenger Manifest — ${leadFullName}${dateRange}`
+          : preset.vendorType === 'vendor'
+            ? `Guest Details & Participant List — ${leadFullName}${dateRange}`
+            : `Guest Details & Rooming List — ${leadFullName}${dateRange}`
+    );
   };
 
   // Initialize whenever modal opens
@@ -698,7 +707,15 @@ export function HotelGuestExtractModal({
       const res = await sendHotelGuestListEmailAction({
         to: toEmail.trim(),
         cc: ccEmail.trim() || undefined,
-        subject: subject.trim() || `Guest Details & Rooming List — ${leadFullName}`,
+        subject: subject.trim() || (
+          initialStay?.vendorType === 'tour_guide'
+            ? `Guest Details & Tour Group Profile — ${leadFullName}`
+            : initialStay?.vendorType === 'transport_provider'
+              ? `Guest Details & Passenger Manifest — ${leadFullName}`
+              : initialStay?.vendorType === 'vendor'
+                ? `Guest Details & Participant List — ${leadFullName}`
+                : `Guest Details & Rooming List — ${leadFullName}`
+        ),
         htmlBody: buildEmailHtmlBody(),
         xlsxBase64,
         xlsxFilename,
@@ -706,6 +723,7 @@ export function HotelGuestExtractModal({
         poBlockId: resolvedBlockId || undefined,
         vendorId: selectedHotelId || undefined,
         vendorName: hotelName.trim() || undefined,
+        vendorType: initialStay?.vendorType || 'hotel',
       });
 
       if (res.success) {

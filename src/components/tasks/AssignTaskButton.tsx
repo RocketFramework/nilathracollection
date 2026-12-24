@@ -22,11 +22,24 @@ export default function AssignTaskButton({ tourId, plannerStepId, onTasksChanged
     useEffect(() => {
         if (!tourId) return;
         let alive = true;
+        const refresh = () => {
+            listTasksAction({ tourId, stepKey })
+                .then(t => { if (alive) { setExisting(t); setOpenCountLive(t.length); } })
+                .catch(() => {});
+        };
         ensureStepTasksAction(tourId, stepKey)
-            .then(() => listTasksAction({ tourId, stepKey }))
-            .then(t => { if (alive) { setExisting(t); setOpenCountLive(t.length); } })
+            .then(refresh)
             .catch(() => {});
-        return () => { alive = false; };
+
+        const onFocus = () => refresh();
+        const onVis = () => { if (document.visibilityState === 'visible') refresh(); };
+        window.addEventListener('focus', onFocus);
+        document.addEventListener('visibilitychange', onVis);
+        return () => {
+            alive = false;
+            window.removeEventListener('focus', onFocus);
+            document.removeEventListener('visibilitychange', onVis);
+        };
     }, [tourId, stepKey]);
 
     const load = async () => {
@@ -35,6 +48,7 @@ export default function AssignTaskButton({ tourId, plannerStepId, onTasksChanged
             tourId ? listTasksAction({ tourId, stepKey }) : Promise.resolve([] as TaskDTO[]),
         ]);
         setUsers(u); setTemplates(t); setExisting(e);
+        onTasksChanged?.();
     };
     const openPanel = () => { setOpen(true); setError(''); load(); };
     const openCount = existing.filter(t => t.status !== 'completed' && t.status !== 'cancelled').length;

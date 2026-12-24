@@ -17,6 +17,35 @@ const num = (v: any): number | null => (v === null || v === undefined ? null : N
 
 export class FinanceReportService {
     /**
+     * Returns the set of tour IDs whose own status OR linked tour request status is Cancelled.
+     * Active, Completed, Assigned, and other non-cancelled tours remain included.
+     */
+    private static async getCancelledTourIds(): Promise<Set<string>> {
+        const supabase = createAdminClient();
+        const [toursRes, reqsRes] = await Promise.all([
+            supabase.from('tours').select('id, status, request_id'),
+            supabase.from('requests').select('id, status'),
+        ]);
+        const reqStatusById = new Map<string, string>(
+            (reqsRes.data || []).map((r: any) => [r.id, String(r.status || '').toLowerCase()])
+        );
+        const cancelled = new Set<string>();
+        for (const t of toursRes.data || []) {
+            const tStatus = String(t.status || '').toLowerCase();
+            const rStatus = t.request_id ? (reqStatusById.get(t.request_id) || '') : '';
+            if (
+                tStatus === 'cancelled' ||
+                tStatus === 'canceled' ||
+                rStatus === 'cancelled' ||
+                rStatus === 'canceled'
+            ) {
+                cancelled.add(t.id);
+            }
+        }
+        return cancelled;
+    }
+
+    /**
      * Reads the read-only v_finance_po_report view (one row per PO) and enriches each row
      * with its PO header metadata, PO line items, supplier invoices (with line items & bill copies),
      * and supplier payment vouchers (with bank slips).
@@ -31,6 +60,7 @@ export class FinanceReportService {
             supInvRes,
             supInvItemsRes,
             supPayRes,
+            cancelledTourIds,
         ] = await Promise.all([
             supabase
                 .from('v_finance_po_report')
@@ -47,7 +77,7 @@ export class FinanceReportService {
                 .order('day_number', { ascending: true, nullsFirst: false }),
             supabase
                 .from('supplier_invoices')
-                .select('id, purchase_order_id, invoice_number, invoice_type, invoice_date, due_date, currency, exchange_rate, amount, status, attachment_url, is_tallied, discrepancy_amount, approved_by, approved_at')
+                .select('*')
                 .order('invoice_date', { ascending: false, nullsFirst: false }),
             supabase
                 .from('supplier_invoice_items')
@@ -56,6 +86,7 @@ export class FinanceReportService {
                 .from('supplier_payments')
                 .select('id, purchase_order_id, supplier_invoice_id, payment_date, created_at, amount, currency, exchange_rate, payment_method, payment_reference, notes, attachment_url, is_refund, refund_reason, refund_description')
                 .order('payment_date', { ascending: false, nullsFirst: false }),
+            this.getCancelledTourIds(),
         ]);
 
         if (viewRes.error) throw viewRes.error;
@@ -130,6 +161,7 @@ export class FinanceReportService {
                 amount: amt,
                 amount_lkr: amtLkr,
                 status: inv.status || null,
+                superseded_reason: inv.superseded_reason || null,
                 attachment_url: inv.attachment_url || null,
                 is_tallied: !!inv.is_tallied,
                 discrepancy_amount: num(inv.discrepancy_amount),
@@ -174,20 +206,49 @@ export class FinanceReportService {
             supPayByPo.set(poId, list);
         }
 
-        return (viewRes.data || []).map((r: any) => {
+        return (viewRes.data || [])
+            .filter((r: any) => !(r.tour_id && cancelledTourIds.has(r.tour_id)))
+            .map((r: any) => {
             const meta = poMetaById.get(r.purchase_order_id);
+            const allSupInvs = supInvByPo.get(r.purchase_order_id) || [];
+            const activeSupInvs = allSupInvs.filter((inv) => inv.status !== 'Superseded');
+            const hasSuperseded = allSupInvs.length !== activeSupInvs.length;
+
+            const poValLkr = num(r.po_value_lkr);
+            const paidLkrNet = num(r.paid_lkr_net);
+
+            const invoicedLkr = hasSuperseded
+                ? (activeSupInvs.length > 0
+                    ? activeSupInvs.reduce((s, inv) => s + (inv.amount_lkr ?? 0), 0)
+                    : null)
+                : num(r.invoiced_lkr);
+
+            const invoicedOwnCcy = hasSuperseded
+                ? (activeSupInvs.length > 0
+                    ? activeSupInvs.reduce((s, inv) => s + (inv.amount ?? 0), 0)
+                    : null)
+                : num(r.invoiced_amount_own_ccy);
+
+            const invoiceVsPoGapLkr = hasSuperseded
+                ? (invoicedLkr !== null && poValLkr !== null ? invoicedLkr - poValLkr : null)
+                : num(r.invoice_vs_po_gap_lkr);
+
+            const invoiceBalanceLkr = hasSuperseded
+                ? (invoicedLkr !== null ? invoicedLkr - (paidLkrNet ?? 0) : null)
+                : num(r.invoice_balance_lkr);
+
             return {
                 ...r,
                 po_value_own_ccy: num(r.po_value_own_ccy),
-                po_value_lkr: num(r.po_value_lkr),
+                po_value_lkr: poValLkr,
                 po_rate_used: num(r.po_rate_used),
-                invoice_count: Number(r.invoice_count) || 0,
-                invoiced_amount_own_ccy: num(r.invoiced_amount_own_ccy),
-                invoiced_lkr: num(r.invoiced_lkr),
-                invoice_vs_po_gap_lkr: num(r.invoice_vs_po_gap_lkr),
-                paid_lkr_net: num(r.paid_lkr_net),
+                invoice_count: activeSupInvs.length,
+                invoiced_amount_own_ccy: invoicedOwnCcy,
+                invoiced_lkr: invoicedLkr,
+                invoice_vs_po_gap_lkr: invoiceVsPoGapLkr,
+                paid_lkr_net: paidLkrNet,
                 refunded_lkr: num(r.refunded_lkr),
-                invoice_balance_lkr: num(r.invoice_balance_lkr),
+                invoice_balance_lkr: invoiceBalanceLkr,
                 vendor_address: meta?.vendor_address || null,
                 vendor_phone: meta?.vendor_phone || null,
                 vendor_email: meta?.vendor_email || null,
@@ -202,7 +263,7 @@ export class FinanceReportService {
                 settled_date: meta?.settled_date || null,
                 settlement_notes: meta?.settlement_notes || null,
                 items: poItemsByPo.get(r.purchase_order_id) || [],
-                supplier_invoices: supInvByPo.get(r.purchase_order_id) || [],
+                supplier_invoices: allSupInvs,
                 supplier_payments: supPayByPo.get(r.purchase_order_id) || [],
             };
         }) as FinancePoReportRowDTO[];
@@ -230,6 +291,7 @@ export class FinanceReportService {
             supInv,
             supInvItems,
             expenses,
+            cancelledTourIds,
         ] = await Promise.all([
             supabase.from('customer_payments').select('id, invoice_id, tour_id, amount, currency, exchange_rate, payment_date, created_at, payment_method, payment_status, transaction_id, attachment_url, is_advance'),
             supabase.from('supplier_payments').select('id, supplier_invoice_id, purchase_order_id, amount, currency, exchange_rate, payment_date, created_at, payment_method, payment_reference, notes, attachment_url, is_refund, refund_reason, refund_description'),
@@ -242,6 +304,7 @@ export class FinanceReportService {
             supabase.from('supplier_invoices').select('id, purchase_order_id, invoice_number, currency'),
             supabase.from('supplier_invoice_items').select('id, supplier_invoice_id, description, quantity, unit_price, total_price'),
             supabase.from('tour_expenses').select('*').order('expense_date', { ascending: false, nullsFirst: false }),
+            this.getCancelledTourIds(),
         ]);
 
         for (const r of [custPay, supPay, custInv, custInvItems, tours, touristProfiles, pos, poItems, supInv, supInvItems, expenses]) {
@@ -296,6 +359,7 @@ export class FinanceReportService {
             const rate = p.exchange_rate != null ? Number(p.exchange_rate) : null;
             const linkedInv = p.invoice_id ? invById.get(p.invoice_id) : null;
             const tourId = p.tour_id || linkedInv?.tour_id || null;
+            if (tourId && cancelledTourIds.has(tourId)) continue;
             const tCode = tourId ? (tourCode.get(tourId) ?? null) : null;
             const rateOk = rate !== null && rate > 1;
             const amountUsd = currency === 'USD' ? amount : (currency === 'LKR' && rateOk ? amount / (rate as number) : null);
@@ -366,6 +430,7 @@ export class FinanceReportService {
             const poId = p.purchase_order_id || (p.supplier_invoice_id ? supInvPo.get(p.supplier_invoice_id) : null) || null;
             const po: any = poId ? poById.get(poId) : null;
             const tourId = po?.tour_id || null;
+            if (tourId && cancelledTourIds.has(tourId)) continue;
             const rateOk = rate !== null && rate > 1;
 
             const sItems = p.supplier_invoice_id ? (supInvItemsByInv.get(p.supplier_invoice_id) || []) : [];
@@ -409,6 +474,7 @@ export class FinanceReportService {
         const expensesByTour = new Map<string, FinanceTourExpenseDetailDTO[]>();
 
         for (const e of expenses.data || []) {
+            if (e.tour_id && cancelledTourIds.has(e.tour_id)) continue;
             const amount = Number(e.amount) || 0;
             const currency = e.currency || 'LKR';
             const rate = e.exchange_rate != null ? Number(e.exchange_rate) : null;
@@ -474,7 +540,9 @@ export class FinanceReportService {
         rows.sort((a, b) => (a.payment_date || '').localeCompare(b.payment_date || ''));
 
         const invoicesByTour = new Map<string, FinanceLedgerInvoiceDTO[]>();
-        const invoices: FinanceLedgerInvoiceDTO[] = (custInv.data || []).map((i: any) => {
+        const invoices: FinanceLedgerInvoiceDTO[] = (custInv.data || [])
+            .filter((i: any) => !(i.tour_id && cancelledTourIds.has(i.tour_id)))
+            .map((i: any) => {
             const tour = i.tour_id ? tourById.get(i.tour_id) : null;
             const profile = (i.tourist_id && profileById.get(i.tourist_id)) || (tour?.tourist_id && profileById.get(tour.tourist_id)) || null;
             const items = custInvItemsByInv.get(i.id) || [];
@@ -530,7 +598,9 @@ export class FinanceReportService {
         });
 
         // Build Tour Accounting Dossiers
-        const poList = poReportRows || await this.getPoReport();
+        const poList = (poReportRows || await this.getPoReport()).filter(
+            (po) => !(po.tour_id && cancelledTourIds.has(po.tour_id))
+        );
         const posByTour = new Map<string, FinancePoReportRowDTO[]>();
         for (const po of poList) {
             if (!po.tour_id) continue;
@@ -541,6 +611,7 @@ export class FinanceReportService {
 
         const tourDossiers: FinanceTourDossierDTO[] = [];
         for (const t of tours.data || []) {
+            if (cancelledTourIds.has(t.id)) continue;
             const tInvoices = invoicesByTour.get(t.id) || [];
             const tUnassignedPays = unassignedCustPayByTour.get(t.id) || [];
             const tPos = posByTour.get(t.id) || [];

@@ -422,6 +422,53 @@ export const WORKFLOW_ALERT_RULES: WorkflowAlertRuleDefinition[] = [
             };
         },
     },
+    {
+        ruleKey: 'finance.misc_expense_docs_missing',
+        stepId: 'finance-controlling',
+        stepLabel: 'Finance Controlling',
+        name: 'Miscellaneous Expenses Missing Signed Voucher / Bill or Receipt / Slip',
+        description: 'Alerts on Finance Controlling when any Miscellaneous Expense item is missing an uploaded Signed Voucher / Direct Bill or Payment Receipt / Bank Slip.',
+        defaultEnabled: true,
+        hasThresholdDays: false,
+        defaultThresholdDays: null,
+        severityLabel: 'Warning (Amber)',
+        evaluate: (ctx) => {
+            const expenses = ctx.tourExpenses || [];
+            if (expenses.length === 0) return null;
+
+            const missingItems: Array<{ label: string; subtext: string }> = [];
+            for (const ex of expenses) {
+                const hasVoucher = Boolean(String(ex?.signed_document_url || '').trim());
+                const hasReceipt = Boolean(String(ex?.receipt_url || '').trim());
+                if (hasVoucher && hasReceipt) continue;
+
+                const missingParts: string[] = [];
+                if (!hasVoucher) missingParts.push('Signed Voucher / Bill');
+                if (!hasReceipt) missingParts.push('Receipt / Slip');
+
+                const expCode = `EXP-${String(ex?.id || '').slice(0, 8).toUpperCase()}`;
+                const payee = String(ex?.paid_to || '').trim();
+                const desc = String(ex?.description || ex?.category || 'Expense').trim();
+                const label = payee ? `${expCode} · ${payee} (${desc})` : `${expCode} · ${desc}`;
+                missingItems.push({
+                    label,
+                    subtext: `Missing ${missingParts.join(' & ')}`,
+                });
+            }
+
+            if (missingItems.length === 0) return null;
+
+            return {
+                ruleKey: 'finance.misc_expense_docs_missing',
+                stepId: 'finance-controlling',
+                severity: 'warning',
+                title: 'Miscellaneous Expenses Missing Proof Documents',
+                message: `${missingItems.length} miscellaneous expense item${missingItems.length > 1 ? 's are' : ' is'} missing a Signed Voucher / Bill or Receipt / Payment Slip.`,
+                count: missingItems.length,
+                details: missingItems,
+            };
+        },
+    },
 
     // ── Hotel Selection ──────────────────────────────────────────────────────
     {

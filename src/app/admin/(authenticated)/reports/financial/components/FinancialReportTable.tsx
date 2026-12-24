@@ -576,23 +576,41 @@ export default function FinancialReportTable({
                                                                     </tr>
                                                                 </thead>
                                                                 <tbody className="divide-y divide-blue-100">
-                                                                    {(r.supplier_invoices || []).map(sinv => (
+                                                                    {(r.supplier_invoices || []).map(sinv => {
+                                                                        const isSuperseded = sinv.status === "Superseded";
+                                                                        const isCreditNote = sinv.invoice_type === "Credit Note" || (sinv.amount ?? 0) < 0;
+                                                                        return (
                                                                         <React.Fragment key={sinv.id}>
-                                                                            <tr>
+                                                                            <tr className={isSuperseded ? "bg-neutral-50/90 text-neutral-500" : isCreditNote ? "bg-rose-50/30" : ""}>
                                                                                 <td className="p-1.5 font-mono font-bold">
-                                                                                    {sinv.invoice_number}
+                                                                                    <span className={isSuperseded ? "line-through text-neutral-400" : ""}>{sinv.invoice_number}</span>
                                                                                     <span className="block text-[10px] font-normal text-[#6B7280]">
                                                                                         {fmtDate(sinv.invoice_date)} · {sinv.invoice_type || "Final"}
                                                                                     </span>
                                                                                 </td>
-                                                                                <td className="p-1.5">{sinv.status}</td>
-                                                                                <td className="p-1.5 text-right font-mono">
+                                                                                <td className="p-1.5">
+                                                                                    {isSuperseded ? (
+                                                                                        <div className="space-y-0.5">
+                                                                                            <span className="inline-block px-1.5 py-0.5 rounded bg-neutral-200 text-neutral-700 text-[10px] font-bold">
+                                                                                                Superseded (Excluded)
+                                                                                            </span>
+                                                                                            {sinv.superseded_reason && (
+                                                                                                <span className="block text-[10px] text-neutral-600 italic">
+                                                                                                    Reason: {sinv.superseded_reason}
+                                                                                                </span>
+                                                                                            )}
+                                                                                        </div>
+                                                                                    ) : (
+                                                                                        sinv.status
+                                                                                    )}
+                                                                                </td>
+                                                                                <td className={`p-1.5 text-right font-mono ${isSuperseded ? "line-through text-neutral-400" : ""}`}>
                                                                                     {sinv.currency} {fmt(sinv.amount)}
                                                                                     {sinv.exchange_rate && sinv.currency !== "LKR" && (
                                                                                         <span className="block text-[9px] text-[#6B7280]">@ {sinv.exchange_rate}</span>
                                                                                     )}
                                                                                 </td>
-                                                                                <td className="p-1.5 text-right font-mono">{fmt(sinv.amount_lkr)}</td>
+                                                                                <td className={`p-1.5 text-right font-mono ${isSuperseded ? "line-through text-neutral-400" : ""}`}>{fmt(sinv.amount_lkr)}</td>
                                                                                 <td className="p-1.5 text-right space-x-1 print:hidden">
                                                                                     {sinv.attachment_url ? (
                                                                                         <>
@@ -634,7 +652,8 @@ export default function FinancialReportTable({
                                                                                 </tr>
                                                                             )}
                                                                         </React.Fragment>
-                                                                    ))}
+                                                                        );
+                                                                    })}
                                                                     {(!r.supplier_invoices || r.supplier_invoices.length === 0) && (
                                                                         <tr>
                                                                             <td colSpan={5} className="p-3 text-center text-[#9CA3AF]">No supplier invoices recorded.</td>
@@ -704,6 +723,30 @@ export default function FinancialReportTable({
                                                                         </tr>
                                                                     )}
                                                                 </tbody>
+                                                                {r.supplier_payments && r.supplier_payments.length > 0 && (() => {
+                                                                    const totalLkr = r.supplier_payments.reduce((s, p) => s + (p.amount_lkr ?? 0), 0);
+                                                                    const currencies = Array.from(new Set(r.supplier_payments.map(p => p.currency || "LKR")));
+                                                                    const singleCcy = currencies.length === 1 ? currencies[0] : null;
+                                                                    const totalOrig = singleCcy
+                                                                        ? r.supplier_payments.reduce((s, p) => s + (p.amount ?? 0), 0)
+                                                                        : null;
+                                                                    return (
+                                                                        <tfoot className="bg-amber-100/70 border-t-2 border-amber-300 font-bold text-amber-950">
+                                                                            <tr>
+                                                                                <td colSpan={2} className="p-1.5 text-left text-[10px] uppercase tracking-wider">
+                                                                                    Total Paid (Net)
+                                                                                </td>
+                                                                                <td className="p-1.5 text-right font-mono">
+                                                                                    {singleCcy && totalOrig !== null ? `${singleCcy} ${fmt(totalOrig)}` : "—"}
+                                                                                </td>
+                                                                                <td className="p-1.5 text-right font-mono">
+                                                                                    LKR {fmt(totalLkr)}
+                                                                                </td>
+                                                                                <td className="p-1.5 print:hidden" />
+                                                                            </tr>
+                                                                        </tfoot>
+                                                                    );
+                                                                })()}
                                                             </table>
                                                         </div>
                                                     </div>

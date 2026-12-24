@@ -46,6 +46,7 @@ export interface FinanceSupplierInvoiceDetailDTO {
     amount: number;
     amount_lkr: number | null;
     status: string | null;
+    superseded_reason?: string | null;
     attachment_url: string | null;
     is_tallied: boolean;
     discrepancy_amount: number | null;

@@ -285,7 +285,7 @@ export default function TourAccountingDossierTab({ tours }: { tours: FinanceTour
                     sinv.invoice_number,
                     sinv.invoice_date || "",
                     po.vendor_name || "",
-                    `${isVoucher ? "Signed Settlement Voucher" : "Supplier Bill"} against ${po.po_number}`,
+                    `${isVoucher ? "Signed Settlement Voucher" : "Supplier Bill"} against ${po.po_number}${sinv.status === "Superseded" && sinv.superseded_reason ? ` [Superseded Reason: ${sinv.superseded_reason}]` : ""}`,
                     "1",
                     sinv.currency,
                     String(sinv.amount),
@@ -999,24 +999,42 @@ export default function TourAccountingDossierTab({ tours }: { tours: FinanceTour
                                                 )
                                             ) : (
                                                 <div className="space-y-3">
-                                                    {(po.supplier_invoices || []).map(sinv => (
-                                                        <div key={sinv.id} className="border border-blue-200 rounded-xl p-3 bg-blue-50/20 space-y-2">
+                                                    {(po.supplier_invoices || []).map(sinv => {
+                                                        const isSuperseded = sinv.status === "Superseded";
+                                                        const isCreditNote = sinv.invoice_type === "Credit Note" || (sinv.amount ?? 0) < 0;
+                                                        const isDebitNote = sinv.invoice_type === "Debit Note";
+                                                        return (
+                                                        <div key={sinv.id} className={`rounded-xl p-3 space-y-2 ${
+                                                            isSuperseded
+                                                                ? "border border-dashed border-neutral-300 bg-neutral-50/90 opacity-80"
+                                                                : isCreditNote
+                                                                    ? "border border-rose-200 bg-rose-50/30"
+                                                                    : isDebitNote
+                                                                        ? "border border-sky-200 bg-sky-50/30"
+                                                                        : "border border-blue-200 bg-blue-50/20"
+                                                        }`}>
                                                             <div className="flex flex-wrap items-center justify-between gap-2">
-                                                                <div className="flex items-center gap-2">
-                                                                    <span className="font-mono font-bold text-xs text-[#2B2B2B]">{sinv.invoice_number}</span>
+                                                                <div className="flex items-center gap-2 flex-wrap">
+                                                                    <span className={`font-mono font-bold text-xs ${isSuperseded ? "line-through text-neutral-500" : "text-[#2B2B2B]"}`}>{sinv.invoice_number}</span>
                                                                     <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                                                                        sinv.invoice_type === "Signed Voucher"
-                                                                            ? "bg-amber-100 text-amber-900 border border-amber-200"
-                                                                            : "bg-blue-100 text-blue-900"
+                                                                        isSuperseded
+                                                                            ? "bg-neutral-200 text-neutral-700 border border-neutral-300"
+                                                                            : isCreditNote
+                                                                                ? "bg-rose-100 text-rose-800 border border-rose-200"
+                                                                                : isDebitNote
+                                                                                    ? "bg-sky-100 text-sky-900 border border-sky-200"
+                                                                                    : sinv.invoice_type === "Signed Voucher"
+                                                                                        ? "bg-amber-100 text-amber-900 border border-amber-200"
+                                                                                        : "bg-blue-100 text-blue-900"
                                                                     }`}>
-                                                                        {sinv.invoice_type || "Final"} &middot; {sinv.status}
+                                                                        {sinv.invoice_type || "Final"} &middot; {isSuperseded ? "Superseded (Excluded from Totals)" : sinv.status}
                                                                     </span>
                                                                     <span className="text-xs text-[#6B7280]">
                                                                         Date: {fmtDate(sinv.invoice_date)} &middot; Due: {fmtDate(sinv.due_date)}
                                                                     </span>
                                                                 </div>
                                                                 <div className="flex flex-wrap items-center gap-2">
-                                                                    <span className="font-mono font-bold text-xs">
+                                                                    <span className={`font-mono font-bold text-xs ${isSuperseded ? "line-through text-neutral-500" : ""}`}>
                                                                         {sinv.currency} {fmt(sinv.amount)}
                                                                         {sinv.exchange_rate && sinv.currency !== "LKR" ? ` @ ${sinv.exchange_rate}` : ""} = LKR {fmt(sinv.amount_lkr)}
                                                                     </span>
@@ -1058,6 +1076,13 @@ export default function TourAccountingDossierTab({ tours }: { tours: FinanceTour
                                                                 </div>
                                                             </div>
 
+                                                            {isSuperseded && sinv.superseded_reason && (
+                                                                <div className="px-3 py-1.5 rounded-lg bg-neutral-200/70 border border-neutral-300 text-[11px] text-neutral-700">
+                                                                    <span className="font-bold uppercase tracking-wider text-[9px] text-neutral-600 mr-1.5">Superseded Reason:</span>
+                                                                    <span className="italic">{sinv.superseded_reason}</span>
+                                                                </div>
+                                                            )}
+
                                                             {sinv.items && sinv.items.length > 0 && (
                                                                 <table className="w-full text-[11px] border border-blue-200 rounded-lg overflow-hidden bg-white">
                                                                     <thead className="bg-blue-50 text-blue-900 uppercase text-[9px]">
@@ -1088,7 +1113,8 @@ export default function TourAccountingDossierTab({ tours }: { tours: FinanceTour
                                                                 </table>
                                                             )}
                                                         </div>
-                                                    ))}
+                                                        );
+                                                    })}
                                                 </div>
                                             )}
                                         </div>
@@ -1159,6 +1185,31 @@ export default function TourAccountingDossierTab({ tours }: { tours: FinanceTour
                                                         </tr>
                                                     )}
                                                 </tbody>
+                                                {po.supplier_payments && po.supplier_payments.length > 0 && (() => {
+                                                    const totalLkr = po.supplier_payments.reduce((s, p) => s + (p.amount_lkr ?? 0), 0);
+                                                    const currencies = Array.from(new Set(po.supplier_payments.map(p => p.currency || "LKR")));
+                                                    const singleCcy = currencies.length === 1 ? currencies[0] : null;
+                                                    const totalOrig = singleCcy
+                                                        ? po.supplier_payments.reduce((s, p) => s + (p.amount ?? 0), 0)
+                                                        : null;
+                                                    return (
+                                                        <tfoot className="bg-amber-100/70 border-t-2 border-amber-300 font-bold text-amber-950">
+                                                            <tr>
+                                                                <td colSpan={3} className="p-2 text-left text-[11px] uppercase tracking-wider">
+                                                                    Total Paid (Net)
+                                                                </td>
+                                                                <td className="p-2 text-right font-mono">
+                                                                    {singleCcy && totalOrig !== null ? `${singleCcy} ${fmt(totalOrig)}` : "—"}
+                                                                </td>
+                                                                <td className="p-2 text-right font-mono">—</td>
+                                                                <td className="p-2 text-right font-mono">
+                                                                    LKR {fmt(totalLkr)}
+                                                                </td>
+                                                                <td className="p-2 print:hidden" />
+                                                            </tr>
+                                                        </tfoot>
+                                                    );
+                                                })()}
                                             </table>
                                         </div>
                                     </div>

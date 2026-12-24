@@ -27,6 +27,7 @@ inv AS (
     SUM(s.amount)                                                              AS invoiced_amount_own_ccy,
     SUM(s.amount * CASE WHEN s.currency = 'LKR' THEN 1 ELSE s.exchange_rate END) AS invoiced_lkr
   FROM public.supplier_invoices s
+  WHERE COALESCE(s.status, '') <> 'Superseded'
   GROUP BY s.purchase_order_id
 ),
 pay AS (

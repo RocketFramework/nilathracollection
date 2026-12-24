@@ -109,7 +109,17 @@ export class TaskService {
         let rows = rawRows;
         if (f.excludePastTours && !f.tourId) {
             const reqStatuses = await this.fetchRequestStatuses(rawRows.map((r: any) => r.tour?.request_id));
-            rows = rawRows.filter((r: any) => !r.tour_id || this.isTourActiveOrFuture(r.tour, reqStatuses));
+            rows = rawRows.filter((r: any) => {
+                if (!r.tour_id) return true;
+                if (this.isTourActiveOrFuture(r.tour, reqStatuses)) return true;
+                // Keep still-open tasks visible for non-cancelled past tours so post-tour
+                // settlement/accounting tasks can still be seen and completed on /admin/tasks.
+                const isOpen = r.status !== 'completed' && r.status !== 'cancelled';
+                const isTourCancelled =
+                    this.isCancelledStatus(r.tour?.status) ||
+                    Boolean(r.tour?.request_id && this.isCancelledStatus(reqStatuses[r.tour.request_id]));
+                return isOpen && !isTourCancelled;
+            });
         }
         return this.hydrate(rows);
     }
