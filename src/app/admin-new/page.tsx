@@ -5004,10 +5004,25 @@ function PlannerWizardWorkspace() {
     workflowRuleConfigMap,
   ]);
 
+  const isWorkflowAlertEffectivelyDismissed = (
+    alert: { ruleKey: string; latestItemAt?: string | null },
+    dismissal?: TourWorkflowAlertDismissalDTO | null
+  ) => {
+    if (!dismissal) return false;
+    if (alert.latestItemAt && dismissal.dismissedAt) {
+      const itemTs = new Date(alert.latestItemAt).getTime();
+      const dismTs = new Date(dismissal.dismissedAt).getTime();
+      if (!Number.isNaN(itemTs) && !Number.isNaN(dismTs) && itemTs > dismTs) {
+        return false;
+      }
+    }
+    return true;
+  };
+
   const workflowAlertsByStep = useMemo(() => {
     const activeByStep: typeof rawWorkflowAlertsByStep = {};
     Object.entries(rawWorkflowAlertsByStep).forEach(([stepId, alerts]) => {
-      const active = alerts.filter((a) => !dismissedWorkflowAlerts[a.ruleKey]);
+      const active = alerts.filter((a) => !isWorkflowAlertEffectivelyDismissed(a, dismissedWorkflowAlerts[a.ruleKey]));
       if (active.length > 0) activeByStep[stepId] = active;
     });
     return activeByStep;
@@ -5017,7 +5032,7 @@ function PlannerWizardWorkspace() {
     const byStep: Record<string, Array<{ alert: (typeof rawWorkflowAlertsByStep)[string][number]; dismissal: TourWorkflowAlertDismissalDTO }>> = {};
     Object.entries(rawWorkflowAlertsByStep).forEach(([stepId, alerts]) => {
       const list = alerts
-        .filter((a) => Boolean(dismissedWorkflowAlerts[a.ruleKey]))
+        .filter((a) => isWorkflowAlertEffectivelyDismissed(a, dismissedWorkflowAlerts[a.ruleKey]))
         .map((a) => ({ alert: a, dismissal: dismissedWorkflowAlerts[a.ruleKey] }));
       if (list.length > 0) byStep[stepId] = list;
     });

@@ -437,10 +437,16 @@ export const WORKFLOW_ALERT_RULES: WorkflowAlertRuleDefinition[] = [
             if (expenses.length === 0) return null;
 
             const missingItems: Array<{ label: string; subtext: string }> = [];
+            let latestMissingCreatedAt: string | null = null;
             for (const ex of expenses) {
                 const hasVoucher = Boolean(String(ex?.signed_document_url || '').trim());
                 const hasReceipt = Boolean(String(ex?.receipt_url || '').trim());
                 if (hasVoucher && hasReceipt) continue;
+
+                const exTs = ex?.created_at || ex?.updated_at || null;
+                if (exTs && (!latestMissingCreatedAt || new Date(exTs).getTime() > new Date(latestMissingCreatedAt).getTime())) {
+                    latestMissingCreatedAt = String(exTs);
+                }
 
                 const missingParts: string[] = [];
                 if (!hasVoucher) missingParts.push('Signed Voucher / Bill');
@@ -466,6 +472,7 @@ export const WORKFLOW_ALERT_RULES: WorkflowAlertRuleDefinition[] = [
                 message: `${missingItems.length} miscellaneous expense item${missingItems.length > 1 ? 's are' : ' is'} missing a Signed Voucher / Bill or Receipt / Payment Slip.`,
                 count: missingItems.length,
                 details: missingItems,
+                latestItemAt: latestMissingCreatedAt,
             };
         },
     },

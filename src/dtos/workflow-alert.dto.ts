@@ -41,6 +41,8 @@ export interface WorkflowAlertResultDTO {
     message: string;
     count?: number;
     details?: WorkflowAlertItemDetail[];
+    /** ISO timestamp of the newest underlying item triggering this alert; if newer than a dismissal's dismissedAt, the alert automatically re-surfaces. */
+    latestItemAt?: string | null;
 }
 
 export interface TourWorkflowAlertDismissalDTO {
