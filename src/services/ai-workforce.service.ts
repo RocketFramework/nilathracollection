@@ -41,6 +41,35 @@ function slugify(text: string): string {
     .slice(0, 90);
 }
 
+function sanitizeUnicode(input: string): string {
+  const str = String(input || '').replace(/\u0000/g, '');
+  if (typeof (str as any).toWellFormed === 'function') {
+    return (str as any).toWellFormed();
+  }
+  // Fallback: replace lone high/low UTF-16 surrogates so PostgreSQL JSONB never rejects them
+  return str.replace(
+    /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:[^\uD800-\uDBFF]|^)[\uDC00-\uDFFF]/g,
+    (m) => (m.length === 2 ? m[0] : '')
+  );
+}
+
+function safeSlice(input: string, maxChars: number): string {
+  return Array.from(sanitizeUnicode(input)).slice(0, maxChars).join('');
+}
+
+function sanitizeJsonValue<T>(value: T): T {
+  if (typeof value === 'string') return sanitizeUnicode(value) as unknown as T;
+  if (Array.isArray(value)) return value.map((item) => sanitizeJsonValue(item)) as unknown as T;
+  if (value && typeof value === 'object') {
+    const out: Record<string, any> = {};
+    for (const [k, v] of Object.entries(value as Record<string, any>)) {
+      if (v !== undefined) out[k] = sanitizeJsonValue(v);
+    }
+    return out as T;
+  }
+  return value;
+}
+
 function extractJsonObject(raw: string): any {
   const trimmed = raw.trim();
   // Strip optional markdown code fences
@@ -1266,8 +1295,8 @@ export class AiWorkforceService {
     heroImageUrl?: string;
   }> {
     const db = createAdminClient();
-    const cleanPostId = String(params.postId || '').trim();
-    const cleanMessage = String(params.message || '').trim();
+    const cleanPostId = sanitizeUnicode(String(params.postId || '')).trim();
+    const cleanMessage = sanitizeUnicode(String(params.message || '')).trim();
 
     if (!cleanMessage && !params.imageUrl) {
       throw new Error('Facebook post must include a caption message or image.');
@@ -1367,17 +1396,17 @@ Expand this Facebook post into a rich, magazine-caliber Nilathra Journal article
     });
 
     const parsed = extractJsonObject(llmRes.text);
-    const draft: BlogDraftOutputDTO = {
-      title: String(parsed.title || cleanMessage.slice(0, 80) || 'Nilathra Collection Journal').trim(),
+    const draft: BlogDraftOutputDTO = sanitizeJsonValue({
+      title: String(parsed.title || safeSlice(cleanMessage, 80) || 'Nilathra Collection Journal').trim(),
       slug: slugify(parsed.slug || parsed.title || `nilathra-${Date.now()}`),
       category: String(parsed.category || 'Luxury Travel'),
-      excerpt: String(parsed.excerpt || cleanMessage.slice(0, 160)).trim(),
+      excerpt: String(parsed.excerpt || safeSlice(cleanMessage, 160)).trim(),
       content: String(parsed.content || '').trim(),
       image: permanentHeroImage,
       readingTime: String(parsed.readingTime || '6 min read'),
       keywords: Array.isArray(parsed.keywords) ? parsed.keywords.map(String) : ['Sri Lanka Luxury Travel', 'Nilathra Collection'],
       faq: Array.isArray(parsed.faq) ? parsed.faq : [],
-    };
+    });
 
     if (!draft.content) {
       throw new Error('Aria returned empty blog content for the Facebook post.');
@@ -1391,10 +1420,10 @@ Expand this Facebook post into a rich, magazine-caliber Nilathra Journal article
     const nowIso = new Date().toISOString();
     const costUsd = estimateCostUsd(agent.model_name || 'gemini-2.5-flash', llmRes.promptTokens, llmRes.completionTokens);
 
-    const messages: AiAgentRunMessageDTO[] = [
+    const messages: AiAgentRunMessageDTO[] = sanitizeJsonValue([
       {
         role: 'user',
-        content: `Imported from Nilathra Collection Facebook Page (${cleanPostId || 'post'}): ${cleanMessage.slice(0, 300)}`,
+        content: `Imported from Nilathra Collection Facebook Page (${cleanPostId || 'post'}): ${safeSlice(cleanMessage, 300)}`,
         timestamp: nowIso,
       },
       {
@@ -1402,28 +1431,30 @@ Expand this Facebook post into a rich, magazine-caliber Nilathra Journal article
         content: `Drafted "${draft.title}" from your Facebook post with permanently hosted hero image.`,
         timestamp: nowIso,
       },
-    ];
+    ]);
 
     const { data: runRow, error: insertErr } = await db
       .from('ai_agent_runs')
-      .insert({
-        agent_id: agent.id,
-        title: draft.title,
-        brief_json: {
-          source: 'facebook_page',
-          facebookPostId: cleanPostId || null,
-          permalink: params.permalink || null,
-          originalMessage: cleanMessage,
-          originalImageUrl: params.imageUrl || null,
-        },
-        messages_json: messages,
-        output_json: draft,
-        status: shouldAutoPublish ? 'published' : 'awaiting_approval',
-        model_used: `${agent.model_provider}:${agent.model_name}`,
-        prompt_tokens: llmRes.promptTokens,
-        completion_tokens: llmRes.completionTokens,
-        estimated_cost_usd: costUsd,
-      })
+      .insert(
+        sanitizeJsonValue({
+          agent_id: agent.id,
+          title: draft.title,
+          brief_json: {
+            source: 'facebook_page',
+            facebookPostId: cleanPostId || null,
+            permalink: params.permalink || null,
+            originalMessage: cleanMessage,
+            originalImageUrl: params.imageUrl || null,
+          },
+          messages_json: messages,
+          output_json: draft,
+          status: shouldAutoPublish ? 'published' : 'awaiting_approval',
+          model_used: `${agent.model_provider}:${agent.model_name}`,
+          prompt_tokens: llmRes.promptTokens,
+          completion_tokens: llmRes.completionTokens,
+          estimated_cost_usd: costUsd,
+        })
+      )
       .select('*')
       .single();
 
