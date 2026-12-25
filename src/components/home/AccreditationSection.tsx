@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import { motion } from "framer-motion";
-import { ShieldCheck, Award, Building2, CheckCircle2, Plane } from "lucide-react";
+import { ShieldCheck, Award, Building2, CheckCircle2, Plane, ExternalLink } from "lucide-react";
 import { useTranslation } from "@/components/I18nProvider";
 
 export default function AccreditationSection() {
@@ -32,7 +32,7 @@ export default function AccreditationSection() {
         </div>
 
         {/* Accreditation Cards Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-8 max-w-5xl mx-auto">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-7 max-w-7xl mx-auto">
           {/* Card 1: Sri Lanka Tourist Board Authority Registered Agency */}
           <motion.div
             initial={{ opacity: 0, y: 20 }}
@@ -40,20 +40,20 @@ export default function AccreditationSection() {
             viewport={{ once: true }}
             transition={{ duration: 0.5 }}
             id="accreditation-card-sltda"
-            className="bg-white/80 backdrop-blur-sm border border-brand-gold/20 p-8 md:p-10 rounded-lg shadow-xl hover:shadow-2xl hover:border-brand-gold/50 transition-all duration-300 flex flex-col sm:flex-row items-center sm:items-start gap-8 group"
+            className="bg-white/80 backdrop-blur-sm border border-brand-gold/20 p-8 rounded-xl shadow-xl hover:shadow-2xl hover:border-brand-gold/50 transition-all duration-300 flex flex-col items-center text-center gap-6 group"
           >
-            <div className="relative shrink-0 w-36 h-36 md:w-40 md:h-40 flex items-center justify-center p-3 bg-neutral-50 rounded-full border border-neutral-100 shadow-inner group-hover:scale-105 transition-transform duration-300">
+            <div className="relative shrink-0 w-32 h-32 md:w-36 md:h-36 flex items-center justify-center p-3 bg-neutral-50 rounded-full border border-neutral-100 shadow-inner group-hover:scale-105 transition-transform duration-300">
               <Image
                 src="/images/accreditation/sltda_registered_agency.png"
                 alt={acc.sltda_title || "Sri Lanka Tourism Development Authority Registered Agency"}
-                width={160}
-                height={160}
+                width={144}
+                height={144}
                 className="object-contain max-h-full"
                 priority
               />
             </div>
 
-            <div className="space-y-4 text-center sm:text-left flex-1 min-w-0">
+            <div className="space-y-3.5 flex-1 flex flex-col items-center w-full min-w-0">
               <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-brand-gold/10 border border-brand-gold/30 text-brand-gold text-[11px] font-bold uppercase tracking-wider">
                 <Award size={14} />
                 <span>{acc.sltda_badge || "SLTDA Registered Agency"}</span>
@@ -61,11 +61,7 @@ export default function AccreditationSection() {
               <h3 className="font-serif text-xl md:text-2xl text-brand-green font-bold">
                 {acc.sltda_title || "Sri Lanka Tourism Development Authority"}
               </h3>
-              <p className="text-brand-charcoal/70 text-xs md:text-sm font-light leading-relaxed">
-                {acc.sltda_desc || "Officially licensed Inbound Tour Operator registered under the Sri Lanka Tourism Development Authority (SLTDA)."}
-              </p>
-
-              <div className="inline-flex flex-col items-center sm:items-start gap-0.5 px-3 py-1.5 rounded-lg bg-[#FAF9F6] border border-brand-gold/30 max-w-full">
+              <div className="inline-flex flex-col items-center gap-0.5 px-3 py-1.5 rounded-lg bg-[#FAF9F6] border border-brand-gold/30 max-w-full">
                 <span className="text-[9px] font-bold uppercase tracking-wider text-brand-charcoal/60">
                   {acc.sltda_license_label || "SLTDA License No."}
                 </span>
@@ -73,14 +69,17 @@ export default function AccreditationSection() {
                   SLTDA/SQA/PRO/TA/01274
                 </span>
               </div>
+              <p className="text-brand-charcoal/70 text-xs md:text-sm font-light leading-relaxed">
+                {acc.sltda_desc || "Officially licensed Inbound Tour Operator registered under the Sri Lanka Tourism Development Authority (SLTDA)."}
+              </p>
 
-              <ul className="space-y-2 pt-2 border-t border-neutral-100 text-xs text-brand-charcoal/80">
-                <li className="flex items-center gap-2 justify-center sm:justify-start">
-                  <CheckCircle2 size={14} className="text-brand-gold shrink-0" />
+              <ul className="space-y-2 pt-4 mt-auto border-t border-neutral-100 text-xs text-brand-charcoal/80 w-full text-left">
+                <li className="flex items-start gap-2">
+                  <CheckCircle2 size={14} className="text-brand-gold shrink-0 mt-0.5" />
                   <span>{acc.sltda_bullet1 || "Licensed Destination Management Company"}</span>
                 </li>
-                <li className="flex items-center gap-2 justify-center sm:justify-start">
-                  <CheckCircle2 size={14} className="text-brand-gold shrink-0" />
+                <li className="flex items-start gap-2">
+                  <CheckCircle2 size={14} className="text-brand-gold shrink-0 mt-0.5" />
                   <span>{acc.sltda_bullet2 || "Certified High Safety & Service Standards"}</span>
                 </li>
               </ul>
@@ -92,22 +91,22 @@ export default function AccreditationSection() {
             initial={{ opacity: 0, y: 20 }}
             whileInView={{ opacity: 1, y: 0 }}
             viewport={{ once: true }}
-            transition={{ duration: 0.5, delay: 0.15 }}
+            transition={{ duration: 0.5, delay: 0.12 }}
             id="accreditation-card-gov"
-            className="bg-white/80 backdrop-blur-sm border border-brand-gold/20 p-8 md:p-10 rounded-lg shadow-xl hover:shadow-2xl hover:border-brand-gold/50 transition-all duration-300 flex flex-col sm:flex-row items-center sm:items-start gap-8 group"
+            className="bg-white/80 backdrop-blur-sm border border-brand-gold/20 p-8 rounded-xl shadow-xl hover:shadow-2xl hover:border-brand-gold/50 transition-all duration-300 flex flex-col items-center text-center gap-6 group"
           >
-            <div className="relative shrink-0 w-36 h-36 md:w-40 md:h-40 flex items-center justify-center p-3 bg-neutral-50 rounded-full border border-neutral-100 shadow-inner group-hover:scale-105 transition-transform duration-300">
+            <div className="relative shrink-0 w-32 h-32 md:w-36 md:h-36 flex items-center justify-center p-3 bg-neutral-50 rounded-full border border-neutral-100 shadow-inner group-hover:scale-105 transition-transform duration-300">
               <Image
                 src="/images/accreditation/sl_gov_registered_company.png"
                 alt={acc.gov_title || "Sri Lanka Government Registered Company"}
-                width={160}
-                height={160}
+                width={144}
+                height={144}
                 className="object-contain max-h-full"
                 priority
               />
             </div>
 
-            <div className="space-y-4 text-center sm:text-left flex-1">
+            <div className="space-y-3.5 flex-1 flex flex-col items-center w-full min-w-0">
               <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-brand-green/10 border border-brand-green/30 text-brand-green text-[11px] font-bold uppercase tracking-wider">
                 <Building2 size={14} />
                 <span>{acc.gov_badge || "Government Registered Company"}</span>
@@ -123,20 +122,90 @@ export default function AccreditationSection() {
                 {acc.gov_desc || "Officially incorporated Private Limited Company (Pvt Ltd) registered under the Registrar General of Companies of Sri Lanka (Reg. No: PV 00367667)."}
               </p>
 
-              <ul className="space-y-2 pt-2 border-t border-neutral-100 text-xs text-brand-charcoal/80">
-                <li className="flex items-center gap-2 justify-center sm:justify-start">
-                  <ShieldCheck size={14} className="text-brand-green shrink-0" />
+              <ul className="space-y-2 pt-4 mt-auto border-t border-neutral-100 text-xs text-brand-charcoal/80 w-full text-left">
+                <li className="flex items-start gap-2">
+                  <ShieldCheck size={14} className="text-brand-green shrink-0 mt-0.5" />
                   <span>{acc.gov_bullet1 || "Full Corporate Legal Sovereignty"}</span>
                 </li>
-                <li className="flex items-center gap-2 justify-center sm:justify-start">
-                  <ShieldCheck size={14} className="text-brand-green shrink-0" />
+                <li className="flex items-start gap-2">
+                  <ShieldCheck size={14} className="text-brand-green shrink-0 mt-0.5" />
                   <span>{acc.gov_bullet2 || "Financial Guarantee & Consumer Security"}</span>
                 </li>
-                <li className="flex items-center gap-2 justify-center sm:justify-start">
-                  <ShieldCheck size={14} className="text-brand-green shrink-0" />
+                <li className="flex items-start gap-2">
+                  <ShieldCheck size={14} className="text-brand-green shrink-0 mt-0.5" />
                   <span>{acc.gov_bullet3 || "Corporate Banking: Commercial Bank of Ceylon PLC (USD, EUR & LKR)"}</span>
                 </li>
               </ul>
+            </div>
+          </motion.div>
+
+          {/* Card 3: Tourist.com Verified Trusted Partner 2026 */}
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true }}
+            transition={{ duration: 0.5, delay: 0.24 }}
+            id="accreditation-card-tourist-com"
+            className="bg-white/80 backdrop-blur-sm border border-brand-gold/20 p-8 rounded-xl shadow-xl hover:shadow-2xl hover:border-brand-gold/50 transition-all duration-300 flex flex-col items-center text-center gap-6 group"
+          >
+            <a
+              href="https://tourist.com/vendor/89985?p=144356"
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={acc.tourist_com_title || "Tourist.com Verified Partner 2026"}
+              className="relative shrink-0 w-32 h-32 md:w-36 md:h-36 flex items-center justify-center p-2 group-hover:scale-105 transition-transform duration-300"
+            >
+              <Image
+                src="/images/accreditation/tourist_com_verified_partner_2026.webp"
+                alt={acc.tourist_com_title || "Tourist.com Verified Partner 2026"}
+                width={132}
+                height={156}
+                className="object-contain max-h-full drop-shadow-md"
+                priority
+              />
+            </a>
+
+            <div className="space-y-3.5 flex-1 flex flex-col items-center w-full min-w-0">
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-800 text-[11px] font-bold uppercase tracking-wider">
+                <CheckCircle2 size={14} />
+                <span>{acc.tourist_com_badge || "Verified Partner 2026"}</span>
+              </div>
+              <h3 className="font-serif text-xl md:text-2xl text-brand-green font-bold">
+                {acc.tourist_com_title || "Tourist.com Trusted Partner"}
+              </h3>
+              <a
+                href="https://tourist.com/vendor/89985?p=144356"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-[#0F1B2B]/5 hover:bg-emerald-50 border border-[#0F1B2B]/15 hover:border-emerald-400/50 text-[#0F1B2B] hover:text-emerald-800 text-xs font-mono font-semibold tracking-wide transition-colors"
+              >
+                <span>{acc.tourist_com_year_label || "Tourist Friendly · 2026"}</span>
+                <ExternalLink size={12} className="shrink-0" />
+              </a>
+              <p className="text-brand-charcoal/70 text-xs md:text-sm font-light leading-relaxed">
+                {acc.tourist_com_desc || "Recognized as a Tourist Friendly 2026 Verified Partner on Tourist.com, independently vetted for traveler trust, responsiveness, and authentic Sri Lankan hospitality."}
+              </p>
+
+              <ul className="space-y-2 pt-4 mt-auto border-t border-neutral-100 text-xs text-brand-charcoal/80 w-full text-left">
+                <li className="flex items-start gap-2">
+                  <CheckCircle2 size={14} className="text-emerald-600 shrink-0 mt-0.5" />
+                  <span>{acc.tourist_com_bullet1 || "Independently Vetted Global Travel Partner"}</span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <CheckCircle2 size={14} className="text-emerald-600 shrink-0 mt-0.5" />
+                  <span>{acc.tourist_com_bullet2 || "Verified 2026 Tourist Friendly Distinction"}</span>
+                </li>
+              </ul>
+
+              <a
+                href="https://tourist.com/vendor/89985?p=144356"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mt-2 inline-flex items-center justify-center gap-1.5 w-full px-4 py-2 rounded-lg bg-[#0F1B2B] hover:bg-brand-green text-white text-[11px] font-bold uppercase tracking-wider transition-colors"
+              >
+                <span>{acc.tourist_com_cta || "Verify on Tourist.com"}</span>
+                <ExternalLink size={12} />
+              </a>
             </div>
           </motion.div>
         </div>
