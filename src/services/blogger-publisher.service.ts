@@ -90,12 +90,11 @@ export class BloggerPublisherService {
     blogUrl?: string | null;
   }): Promise<void> {
     const db = createAdminClient();
-    const nowIso = new Date().toISOString();
     const rows = [
-      { setting_key: SETTING_KEYS.REFRESH_TOKEN, setting_value: params.refreshToken, updated_at: nowIso },
-      { setting_key: SETTING_KEYS.BLOG_ID, setting_value: params.blogId, updated_at: nowIso },
-      { setting_key: SETTING_KEYS.BLOG_NAME, setting_value: params.blogName || '', updated_at: nowIso },
-      { setting_key: SETTING_KEYS.BLOG_URL, setting_value: params.blogUrl || '', updated_at: nowIso },
+      { setting_key: SETTING_KEYS.REFRESH_TOKEN, setting_value: params.refreshToken },
+      { setting_key: SETTING_KEYS.BLOG_ID, setting_value: params.blogId },
+      { setting_key: SETTING_KEYS.BLOG_NAME, setting_value: params.blogName || '' },
+      { setting_key: SETTING_KEYS.BLOG_URL, setting_value: params.blogUrl || '' },
     ];
     const { error } = await db
       .from('app_settings')
