@@ -137,16 +137,20 @@ export default function BlogContent({
                         {/* Bottom Metadata Section */}
                         <div className="mt-16 pt-12 border-t border-neutral-100 not-prose">
                             <div className="grid grid-cols-1 md:grid-cols-3 gap-12 items-start">
-                                {/* Author info */}
-                                <div className="flex items-center gap-4 p-6 bg-[#FAF9F6] rounded-2xl border border-neutral-100">
+                                {/* Author info (E-E-A-T link to Executive Leadership) */}
+                                <Link
+                                    href="/about/leadership"
+                                    className="flex items-center gap-4 p-6 bg-[#FAF9F6] rounded-2xl border border-neutral-100 hover:border-brand-gold/40 transition-colors group"
+                                >
                                     <div className="w-14 h-14 rounded-full bg-brand-sand flex items-center justify-center border-2 border-white shadow-sm shrink-0">
                                         <User size={24} className="text-logo-blue" />
                                     </div>
                                     <div>
-                                        <p className="text-[9px] uppercase tracking-widest text-neutral-400 font-black mb-0.5">Written by</p>
-                                        <h4 className="text-logo-blue font-serif text-base">{post.author}</h4>
+                                        <p className="text-[9px] uppercase tracking-widest text-neutral-400 font-black mb-0.5">Curated &amp; Reviewed by</p>
+                                        <h4 className="text-logo-blue font-serif text-base group-hover:text-brand-gold transition-colors">{post.author}</h4>
+                                        <p className="text-[10px] text-neutral-500 mt-0.5">Nilathra Executive Leadership →</p>
                                     </div>
-                                </div>
+                                </Link>
 
                                 {/* Share actions */}
                                 <div className="space-y-4">

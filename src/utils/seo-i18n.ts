@@ -106,3 +106,110 @@ export async function withLocalizedCanonical(path: string, base: Metadata): Prom
             : undefined,
     };
 }
+
+export const NILATHRA_SAME_AS = [
+    "https://www.facebook.com/nilathracollection/",
+    "https://www.instagram.com/nilathracollection/",
+    "https://x.com/nilathraC",
+    "https://www.linkedin.com/company/nilathra-travels/",
+    "https://www.youtube.com/@nilathratravels",
+];
+
+export const NILATHRA_ORGANIZATION_SCHEMA = {
+    "@type": "TravelAgency",
+    "@id": `${BASE_URL}/#organization`,
+    name: "Nilathra Collection",
+    url: BASE_URL,
+    telephone: "+94777278282",
+    priceRange: "$$$$$",
+    logo: {
+        "@type": "ImageObject",
+        url: `${BASE_URL}/images/nilathra-logo.webp`,
+    },
+    sameAs: NILATHRA_SAME_AS,
+    address: {
+        "@type": "PostalAddress",
+        streetAddress: "2nd Floor, No, Lotus Tower, 275 Nawala Rd",
+        addressLocality: "Sri Jayawardenepura Kotte",
+        addressRegion: "Western Province",
+        postalCode: "10250",
+        addressCountry: "LK",
+    },
+};
+
+export const NILATHRA_LEADERSHIP_PEOPLE = [
+    {
+        "@type": "Person",
+        "@id": `${BASE_URL}/about/leadership#nirosh-li`,
+        name: "Nirosh Li",
+        jobTitle: "Managing Director & Chief Editorial Curator",
+        url: `${BASE_URL}/about/leadership`,
+        image: `${BASE_URL}/images/team/nirosh-li-v2.webp`,
+        sameAs: ["https://lk.linkedin.com/in/nirosh"],
+        worksFor: { "@id": `${BASE_URL}/#organization` },
+    },
+    {
+        "@type": "Person",
+        "@id": `${BASE_URL}/about/leadership#saliya-vi`,
+        name: "Saliya Vi",
+        jobTitle: "Head of Marketing & Head of Maldives Office",
+        url: `${BASE_URL}/about/leadership`,
+        image: `${BASE_URL}/images/team/saliya-vi-marketing-v2.webp`,
+        worksFor: { "@id": `${BASE_URL}/#organization` },
+    },
+    {
+        "@type": "Person",
+        "@id": `${BASE_URL}/about/leadership#nimali-ra`,
+        name: "Nimali Ra",
+        jobTitle: "Head of Sales & Bespoke Itinerary Curation",
+        url: `${BASE_URL}/about/leadership`,
+        image: `${BASE_URL}/images/team/nimali-ra-v2.webp`,
+        worksFor: { "@id": `${BASE_URL}/#organization` },
+    },
+    {
+        "@type": "Person",
+        "@id": `${BASE_URL}/about/leadership#wajira-di`,
+        name: "Wajira Di",
+        jobTitle: "Chief Financial Officer",
+        url: `${BASE_URL}/about/leadership`,
+        image: `${BASE_URL}/images/team/wajira-di-cfo-v2.webp`,
+        worksFor: { "@id": `${BASE_URL}/#organization` },
+    },
+    {
+        "@type": "Person",
+        "@id": `${BASE_URL}/about/leadership#janaka-cha`,
+        name: "Janaka Cha",
+        jobTitle: "Manager Operations",
+        url: `${BASE_URL}/about/leadership`,
+        image: `${BASE_URL}/images/team/janaka-cha-ops-v2.webp`,
+        worksFor: { "@id": `${BASE_URL}/#organization` },
+    },
+    {
+        "@type": "Person",
+        "@id": `${BASE_URL}/about/leadership#mahasen-ka`,
+        name: "Mahasen Ka",
+        jobTitle: "Senior Manager Human Resource",
+        url: `${BASE_URL}/about/leadership`,
+        image: `${BASE_URL}/images/team/mahasen-ka.webp`,
+        worksFor: { "@id": `${BASE_URL}/#organization` },
+    },
+];
+
+/**
+ * Resolves a blog post author string into a Named Person E-E-A-T schema object
+ * linked to /about/leadership and the Nilathra Collection organization entity.
+ */
+export function resolveBlogAuthorSchema(authorName?: string | null) {
+    const raw = String(authorName || "").trim();
+    const lower = raw.toLowerCase();
+    const matched = NILATHRA_LEADERSHIP_PEOPLE.find((p) =>
+        lower.includes(p.name.toLowerCase().split(" ")[0])
+    );
+    if (matched) return matched;
+
+    // Default editorial posts ("Nilathra Editorial", "Aria", etc.) to Chief Editorial Curator (Nirosh Li)
+    return {
+        ...NILATHRA_LEADERSHIP_PEOPLE[0],
+        alternateName: raw || "Nilathra Editorial",
+    };
+}

@@ -2,7 +2,11 @@ import { BlogService } from "@/services/blog.service";
 import { notFound } from "next/navigation";
 import BlogContent from "./BlogContent";
 import { Metadata } from "next";
-import { BASE_URL, getRequestLocale, languageAlternates, localizedUrl, ogLocale } from "@/utils/seo-i18n";
+import {
+    BASE_URL,
+    NILATHRA_ORGANIZATION_SCHEMA,
+    resolveBlogAuthorSchema,
+} from "@/utils/seo-i18n";
 
 export const dynamicParams = true;
 
@@ -160,20 +164,8 @@ export default async function BlogPostPage({ params }: Props) {
             keywords: post.keywords?.join(", "),
             url: canonicalUrl,
             isAccessibleForFree: true,
-            author: {
-                "@type": "Organization",
-                name: post.author,
-                url: BASE_URL,
-            },
-            publisher: {
-                "@type": "Organization",
-                name: "Nilathra Collection",
-                url: BASE_URL,
-                logo: {
-                    "@type": "ImageObject",
-                    url: `${BASE_URL}/images/nilathra-logo.webp`,
-                },
-            },
+            author: resolveBlogAuthorSchema(post.author),
+            publisher: NILATHRA_ORGANIZATION_SCHEMA,
             mainEntityOfPage: {
                 "@type": "WebPage",
                 "@id": canonicalUrl,

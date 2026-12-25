@@ -5,6 +5,7 @@ import { UserService } from '@/services/user.service';
 import { blogPosts as staticBlogPosts, BlogPost } from '@/data/blog-posts';
 import { BlogDraftOutputDTO } from '@/dtos/ai-workforce.dto';
 import { AdminBlogPostDTO, BlogLibraryImageDTO } from '@/dtos/blog.dto';
+import { IndexNowService } from '@/services/indexnow.service';
 
 function formatBlogDate(isoOrDate?: string | null): string {
   const d = isoOrDate ? new Date(isoOrDate) : new Date();
@@ -126,6 +127,13 @@ export class BlogService {
     );
     const urlsToMark = Array.from(new Set([payload.image, ...inlineImgUrls]));
     await Promise.all(urlsToMark.map((u) => this.markLibraryImageUsedByUrl(u).catch(() => {})));
+
+    // Fire-and-forget IndexNow ping so Bing / ChatGPT Search discover the new article within minutes
+    IndexNowService.submitUrls([
+      `https://www.nilathra.com/blog/${slug}`,
+      'https://www.nilathra.com/blog',
+      'https://www.nilathra.com/llms-full.txt',
+    ]).catch(() => {});
 
     return { id: data.id, slug: data.slug };
   }

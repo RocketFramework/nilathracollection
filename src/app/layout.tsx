@@ -3,6 +3,7 @@ import "./globals.css";
 import { Analytics } from "@vercel/analytics/next";
 import Script from "next/script";
 import { Outfit, Playfair_Display } from "next/font/google";
+import { BASE_URL, NILATHRA_ORGANIZATION_SCHEMA } from "@/utils/seo-i18n";
 
 const outfit = Outfit({
   subsets: ["latin"],
@@ -77,6 +78,27 @@ export default function RootLayout({
       <head>
         <meta name="ahrefs-site-verification" content="22fc30d51e6331979f27c2c228517f2c5970fd11f1da7bcf396ddc32b41d4e56"></meta>
         <meta name="p:domain_verify" content="a18c2d8576047907e4c901efe87026a8" />
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{
+            __html: JSON.stringify({
+              "@context": "https://schema.org",
+              "@graph": [
+                {
+                  "@type": "WebSite",
+                  "@id": `${BASE_URL}/#website`,
+                  url: BASE_URL,
+                  name: "Nilathra Collection",
+                  description:
+                    "Sri Lanka's premier independent ultra-luxury Destination Management Company (DMC) & bespoke travel curator.",
+                  publisher: { "@id": `${BASE_URL}/#organization` },
+                  inLanguage: ["en", "de", "fr"],
+                },
+                NILATHRA_ORGANIZATION_SCHEMA,
+              ],
+            }),
+          }}
+        />
       </head>
       <body className="antialiased min-h-screen bg-[#F5F3EF] text-[#2B2B2B] font-sans">
         {/* Google tag (gtag.js) */}

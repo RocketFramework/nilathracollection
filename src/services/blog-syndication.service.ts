@@ -1,6 +1,7 @@
 import { BlogDraftOutputDTO } from '@/dtos/ai-workforce.dto';
 import { BloggerPublisherService } from '@/services/blogger-publisher.service';
 import { PinterestPublisherService } from '@/services/pinterest-publisher.service';
+import { IndexNowService } from '@/services/indexnow.service';
 
 const SITE_ORIGIN = 'https://www.nilathra.com';
 
@@ -17,6 +18,7 @@ export interface BlogSyndicationResult {
   pinterestPinUrl?: string;
   pinterestBoardName?: string | null;
   pinterestError?: string;
+  indexNowSubmitted?: boolean;
   webhookTarget?: 'BLOG_SYNDICATION_WEBHOOK_URL' | 'LINKEDIN_WEBHOOK_URL';
 }
 
@@ -128,7 +130,19 @@ export class BlogSyndicationService {
       .filter(Boolean)
       .join('\n');
 
-    // 1. Direct Google Blogger API v3 publish (when connected)
+    // 1. Direct Google Blogger API v3 publish (when connected) + IndexNow instant ping (Bing / ChatGPT Search)
+    let indexNowSubmitted = false;
+    try {
+      const idxRes = await IndexNowService.submitUrls([
+        canonicalUrl,
+        `${SITE_ORIGIN}/blog`,
+        `${SITE_ORIGIN}/llms-full.txt`,
+      ]);
+      indexNowSubmitted = idxRes.submitted;
+    } catch {
+      // non-fatal
+    }
+
     let bloggerPublished = false;
     let bloggerPostUrl: string | undefined;
     let bloggerBlogName: string | null | undefined;
@@ -243,6 +257,7 @@ export class BlogSyndicationService {
       pinterestPinUrl,
       pinterestBoardName,
       pinterestError,
+      indexNowSubmitted,
       webhookTarget,
     };
   }
