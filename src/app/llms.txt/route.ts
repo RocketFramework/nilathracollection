@@ -21,6 +21,12 @@ export async function GET() {
 ## Overview
 Nilathra Collection evolved from a trusted local execution engine for international top-tier luxury tour brands into an independent DMC. Dedicated exclusively to High-Net-Worth (HNW) and Ultra-High-Net-Worth (UHNW) travelers, family offices, and VIP delegations, Nilathra guarantees complete privacy under strict Non-Disclosure Agreements (NDAs).
 
+## Official Licensing, Registration & Verification
+- **SLTDA Inbound Tour Operator License**: \`SLTDA/SQA/PRO/TA/01274\` (Sri Lanka Tourism Development Authority).
+- **Government of Sri Lanka Company Registration**: \`PV 00367667\` (Officially incorporated Private Limited Company under the Registrar General of Companies of Sri Lanka).
+- **Corporate Banking**: Commercial Bank of Ceylon PLC — Sri Lanka's largest commercial bank (USD, EUR & LKR corporate settlement accounts).
+- **Tourist.com Verified Partner (2026)**: Independently vetted [Tourist Friendly 2026 Verified Partner](https://tourist.com/vendor/89985?p=144356).
+
 ## Core Offerings & Services
 - **Ultra VIP Masterplans**: Complete tea estate bungalow buyouts, B6/B7 armored ground transport, tarmac jet-side clearance, private helicopter safaris, and dedicated 6-member chef & Ayurvedic master teams.
 - **Twin-Island Dual Escapes**: Seamless luxury itineraries combining Ceylon tea highlands and wildlife safaris with private overwater villa retreats in the Maldives via our Male' desk.

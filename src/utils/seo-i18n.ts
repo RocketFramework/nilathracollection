@@ -123,12 +123,14 @@ export const NILATHRA_SAME_AS = [
     "https://x.com/nilathraC",
     "https://www.linkedin.com/company/nilathra-travels/",
     "https://www.youtube.com/@nilathratravels",
+    "https://tourist.com/vendor/89985?p=144356",
 ];
 
 export const NILATHRA_ORGANIZATION_SCHEMA = {
     "@type": "TravelAgency",
     "@id": `${BASE_URL}/#organization`,
     name: "Nilathra Collection",
+    legalName: "Nilathra Collection (Pvt) Ltd",
     url: BASE_URL,
     telephone: "+94777278282",
     priceRange: "$$$$$",
@@ -136,6 +138,19 @@ export const NILATHRA_ORGANIZATION_SCHEMA = {
         "@type": "ImageObject",
         url: `${BASE_URL}/images/nilathra-logo.webp`,
     },
+    identifier: [
+        {
+            "@type": "PropertyValue",
+            name: "Sri Lanka Registrar General of Companies Registration No.",
+            value: "PV 00367667",
+        },
+        {
+            "@type": "PropertyValue",
+            name: "Sri Lanka Tourism Development Authority (SLTDA) License No.",
+            value: "SLTDA/SQA/PRO/TA/01274",
+        },
+    ],
+    award: "Tourist.com Tourist Friendly 2026 Verified Partner",
     sameAs: NILATHRA_SAME_AS,
     address: {
         "@type": "PostalAddress",
