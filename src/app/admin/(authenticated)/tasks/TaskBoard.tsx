@@ -22,6 +22,7 @@ import {
     Columns3,
     Filter,
     List,
+    Loader2,
     Pencil,
     Plus,
     RefreshCw,
@@ -108,6 +109,8 @@ export default function TaskBoard({
     const [detail, setDetail] = useState<TaskDTO | null>(null);
     const [error, setError] = useState('');
     const [pending, start] = useTransition();
+    const [busyKey, setBusyKey] = useState<string | null>(null);
+    const isBusy = pending || busyKey !== null;
     const [form, setForm] = useState({
         title: '',
         description: '',
@@ -277,36 +280,46 @@ export default function TaskBoard({
     };
 
     const move = (t: TaskDTO, status: TaskStatus) => {
+        if (busyKey) return;
         let note: string | undefined;
         if (status === 'on_hold') {
             note = prompt('Why is this task on hold? (required)') || undefined;
             if (!note) return;
         }
+        setBusyKey(`${t.id}:${status}`);
         start(async () => {
             try {
                 await updateTaskStatusAction(t.id, status, note);
                 await reload();
             } catch (e: any) {
                 alert(e.message);
+            } finally {
+                setBusyKey(null);
             }
         });
     };
 
     const handleReopen = (t: TaskDTO) => {
+        if (busyKey) return;
         const reason = prompt(`Re-open completed task "#${t.taskNo} ${t.title}"? Optional note:`);
         if (reason === null) return;
+        setBusyKey(`${t.id}:reopen`);
         start(async () => {
             try {
                 await reopenTaskAction(t.id, reason || undefined, 'pending');
                 await reload();
             } catch (e: any) {
                 alert(e.message);
+            } finally {
+                setBusyKey(null);
             }
         });
     };
 
     const remove = (t: TaskDTO) => {
+        if (busyKey) return;
         if (!confirm(`Delete task "${t.title}"? This also removes its comments and history.`)) return;
+        setBusyKey(`${t.id}:delete`);
         start(async () => {
             try {
                 await deleteTaskAction(t.id);
@@ -318,16 +331,19 @@ export default function TaskBoard({
                 await reload();
             } catch (e: any) {
                 alert(e.message);
+            } finally {
+                setBusyKey(null);
             }
         });
     };
 
     const applyBulkAction = () => {
-        if (selectedIds.size === 0) return;
+        if (busyKey || selectedIds.size === 0) return;
         if (!bulkAssignee && !bulkStatus && !bulkPriority) {
             alert('Choose at least one bulk change (Reassign, Status, or Priority).');
             return;
         }
+        setBusyKey('bulk');
         start(async () => {
             try {
                 await bulkUpdateTasksAction(Array.from(selectedIds), {
@@ -342,6 +358,8 @@ export default function TaskBoard({
                 await reload();
             } catch (e: any) {
                 alert(e.message);
+            } finally {
+                setBusyKey(null);
             }
         });
     };
@@ -364,7 +382,9 @@ export default function TaskBoard({
         );
     };
 
-    const create = () =>
+    const create = () => {
+        if (busyKey) return;
+        setBusyKey('create');
         start(async () => {
             try {
                 setError('');
@@ -397,8 +417,11 @@ export default function TaskBoard({
                 await reload();
             } catch (e: any) {
                 setError(e.message);
+            } finally {
+                setBusyKey(null);
             }
         });
+    };
 
     const hasActiveFilters = Boolean(searchQuery || tourFilter || (isAdmin && userFilter) || roleFilter || stepFilter || priorityFilter);
     const clearAllFilters = () => {
@@ -718,11 +741,11 @@ export default function TaskBoard({
                     </select>
                     <button
                         type="button"
-                        disabled={pending}
+                        disabled={isBusy}
                         onClick={applyBulkAction}
-                        className="px-4 py-2 rounded-xl bg-[#D4AF37] hover:bg-[#c6a02e] text-[#0F2421] text-xs font-bold cursor-pointer disabled:opacity-50"
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#D4AF37] hover:bg-[#c6a02e] active:scale-95 text-[#0F2421] text-xs font-bold cursor-pointer disabled:opacity-60 transition-all"
                     >
-                        Apply to {selectedIds.size}
+                        {busyKey === 'bulk' ? <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Applying…</> : `Apply to ${selectedIds.size}`}
                     </button>
                     <button
                         type="button"
@@ -853,21 +876,21 @@ export default function TaskBoard({
                                                                 {t.status !== 'in_progress' && (
                                                                     <button
                                                                         type="button"
-                                                                        disabled={pending}
+                                                                        disabled={isBusy}
                                                                         onClick={() => move(t, 'in_progress')}
-                                                                        className="px-2 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 font-semibold text-[11px] cursor-pointer"
+                                                                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 active:scale-95 text-blue-700 font-semibold text-[11px] cursor-pointer disabled:opacity-60 transition-all"
                                                                     >
-                                                                        Start
+                                                                        {busyKey === `${t.id}:in_progress` ? <><Loader2 className="w-3 h-3 animate-spin" /> Starting…</> : 'Start'}
                                                                     </button>
                                                                 )}
                                                                 {(!t.requiresReview || t.status === 'in_review') && (
                                                                     <button
                                                                         type="button"
-                                                                        disabled={pending}
+                                                                        disabled={isBusy}
                                                                         onClick={() => move(t, 'completed')}
-                                                                        className="px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-semibold text-[11px] cursor-pointer"
+                                                                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 active:scale-95 text-emerald-700 font-semibold text-[11px] cursor-pointer disabled:opacity-60 transition-all"
                                                                     >
-                                                                        Done
+                                                                        {busyKey === `${t.id}:completed` ? <><Loader2 className="w-3 h-3 animate-spin" /> Saving…</> : 'Done'}
                                                                     </button>
                                                                 )}
                                                             </>
@@ -875,19 +898,19 @@ export default function TaskBoard({
                                                             isAdmin && (
                                                                 <button
                                                                     type="button"
-                                                                    disabled={pending}
+                                                                    disabled={isBusy}
                                                                     onClick={() => handleReopen(t)}
-                                                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-semibold text-[11px] cursor-pointer"
+                                                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 active:scale-95 text-amber-800 border border-amber-200 font-semibold text-[11px] cursor-pointer disabled:opacity-60 transition-all"
                                                                     title="Re-open this completed task"
                                                                 >
-                                                                    <RotateCcw className="w-3 h-3" /> Re-open
+                                                                    {busyKey === `${t.id}:reopen` ? <><Loader2 className="w-3 h-3 animate-spin" /> Re-opening…</> : <><RotateCcw className="w-3 h-3" /> Re-open</>}
                                                                 </button>
                                                             )
                                                         )}
                                                         <button
                                                             type="button"
                                                             onClick={() => setDetail(t)}
-                                                            className="p-1.5 rounded-lg hover:bg-neutral-100 text-neutral-600 cursor-pointer"
+                                                            className="p-1.5 rounded-lg hover:bg-neutral-100 active:scale-95 text-neutral-600 cursor-pointer transition-all"
                                                             title={isAdmin ? 'View / Edit / Reassign' : 'View Details'}
                                                         >
                                                             <Pencil className="w-3.5 h-3.5" />
@@ -895,12 +918,12 @@ export default function TaskBoard({
                                                         {isAdmin && (
                                                             <button
                                                                 type="button"
-                                                                disabled={pending}
+                                                                disabled={isBusy}
                                                                 onClick={() => remove(t)}
-                                                                className="p-1.5 rounded-lg hover:bg-rose-50 text-rose-500 cursor-pointer"
+                                                                className="p-1.5 rounded-lg hover:bg-rose-50 active:scale-95 text-rose-500 cursor-pointer disabled:opacity-60 transition-all"
                                                                 title="Delete task"
                                                             >
-                                                                <Trash2 className="w-3.5 h-3.5" />
+                                                                {busyKey === `${t.id}:delete` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
                                                             </button>
                                                         )}
                                                     </div>
@@ -1017,23 +1040,23 @@ export default function TaskBoard({
                                                     {t.status !== 'completed' ? (
                                                         <>
                                                             {t.status !== 'in_progress' && (
-                                                                <button disabled={pending} onClick={() => move(t, 'in_progress')} className="text-[11px] px-2 py-0.5 rounded bg-blue-50 text-blue-700 font-medium cursor-pointer">
-                                                                    Start
+                                                                <button disabled={isBusy} onClick={() => move(t, 'in_progress')} className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded bg-blue-50 hover:bg-blue-100 active:scale-95 text-blue-700 font-medium cursor-pointer disabled:opacity-60 transition-all">
+                                                                    {busyKey === `${t.id}:in_progress` ? <><Loader2 className="w-3 h-3 animate-spin" /> Starting…</> : 'Start'}
                                                                 </button>
                                                             )}
                                                             {t.status !== 'on_hold' && (
-                                                                <button disabled={pending} onClick={() => move(t, 'on_hold')} className="text-[11px] px-2 py-0.5 rounded bg-amber-50 text-amber-700 font-medium cursor-pointer">
-                                                                    Hold
+                                                                <button disabled={isBusy} onClick={() => move(t, 'on_hold')} className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded bg-amber-50 hover:bg-amber-100 active:scale-95 text-amber-700 font-medium cursor-pointer disabled:opacity-60 transition-all">
+                                                                    {busyKey === `${t.id}:on_hold` ? <><Loader2 className="w-3 h-3 animate-spin" /> Holding…</> : 'Hold'}
                                                                 </button>
                                                             )}
                                                             {t.requiresReview && t.status !== 'in_review' && (
-                                                                <button disabled={pending} onClick={() => move(t, 'in_review')} className="text-[11px] px-2 py-0.5 rounded bg-purple-50 text-purple-700 font-medium cursor-pointer">
-                                                                    Review
+                                                                <button disabled={isBusy} onClick={() => move(t, 'in_review')} className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded bg-purple-50 hover:bg-purple-100 active:scale-95 text-purple-700 font-medium cursor-pointer disabled:opacity-60 transition-all">
+                                                                    {busyKey === `${t.id}:in_review` ? <><Loader2 className="w-3 h-3 animate-spin" /> Sending…</> : 'Review'}
                                                                 </button>
                                                             )}
                                                             {(!t.requiresReview || t.status === 'in_review') && (
-                                                                <button disabled={pending} onClick={() => move(t, 'completed')} className="text-[11px] px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 font-medium cursor-pointer">
-                                                                    Done
+                                                                <button disabled={isBusy} onClick={() => move(t, 'completed')} className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded bg-emerald-50 hover:bg-emerald-100 active:scale-95 text-emerald-700 font-medium cursor-pointer disabled:opacity-60 transition-all">
+                                                                    {busyKey === `${t.id}:completed` ? <><Loader2 className="w-3 h-3 animate-spin" /> Saving…</> : 'Done'}
                                                                 </button>
                                                             )}
                                                         </>
@@ -1041,11 +1064,11 @@ export default function TaskBoard({
                                                         isAdmin && (
                                                             <button
                                                                 type="button"
-                                                                disabled={pending}
+                                                                disabled={isBusy}
                                                                 onClick={() => handleReopen(t)}
-                                                                className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-semibold cursor-pointer"
+                                                                className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded bg-amber-50 hover:bg-amber-100 active:scale-95 text-amber-800 border border-amber-200 font-semibold cursor-pointer disabled:opacity-60 transition-all"
                                                             >
-                                                                <RotateCcw className="w-3 h-3" /> Re-open
+                                                                {busyKey === `${t.id}:reopen` ? <><Loader2 className="w-3 h-3 animate-spin" /> Re-opening…</> : <><RotateCcw className="w-3 h-3" /> Re-open</>}
                                                             </button>
                                                         )
                                                     )}
@@ -1053,14 +1076,14 @@ export default function TaskBoard({
                                                         <button
                                                             type="button"
                                                             onClick={() => setDetail(t)}
-                                                            className="ml-auto text-[11px] px-2 py-0.5 rounded bg-neutral-100 hover:bg-neutral-200 text-neutral-700 font-medium cursor-pointer"
+                                                            className="ml-auto text-[11px] px-2 py-0.5 rounded bg-neutral-100 hover:bg-neutral-200 active:scale-95 text-neutral-700 font-medium cursor-pointer transition-all"
                                                         >
                                                             Edit
                                                         </button>
                                                     )}
                                                     {isAdmin && (
-                                                        <button disabled={pending} onClick={() => remove(t)} className="text-[11px] text-rose-500 hover:underline px-1 cursor-pointer">
-                                                            Del
+                                                        <button disabled={isBusy} onClick={() => remove(t)} className="inline-flex items-center gap-1 text-[11px] text-rose-500 hover:underline active:scale-95 px-1 cursor-pointer disabled:opacity-60 transition-all">
+                                                            {busyKey === `${t.id}:delete` ? <><Loader2 className="w-3 h-3 animate-spin" /> Deleting…</> : 'Del'}
                                                         </button>
                                                     )}
                                                 </div>
@@ -1273,11 +1296,11 @@ export default function TaskBoard({
                             <button
                                 id="create-task-submit"
                                 type="button"
-                                disabled={pending || !form.title.trim() || !form.assignedTo}
+                                disabled={isBusy || !form.title.trim() || !form.assignedTo}
                                 onClick={create}
-                                className="bg-[#0F2421] hover:bg-black text-[#E8C868] px-5 py-2 rounded-xl text-xs font-bold disabled:opacity-50 cursor-pointer"
+                                className="inline-flex items-center gap-1.5 bg-[#0F2421] hover:bg-black active:scale-95 text-[#E8C868] px-5 py-2 rounded-xl text-xs font-bold disabled:opacity-60 cursor-pointer transition-all"
                             >
-                                Create Task
+                                {busyKey === 'create' ? <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Creating…</> : 'Create Task'}
                             </button>
                         </div>
                     </div>

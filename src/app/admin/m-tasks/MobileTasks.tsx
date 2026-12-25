@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState, useTransition } from 'react';
+import { Loader2 } from 'lucide-react';
 import { listMyTasksAction, updateTaskStatusAction, savePushSubscriptionAction } from '@/actions/task.actions';
 import { logoutAction } from '@/app/actions/auth';
 import TaskDetailPanel from '@/components/tasks/TaskDetailPanel';
@@ -89,6 +90,8 @@ export default function MobileTasks({ initialTasks, tourOptions, userName }: { i
     const [note, setNote] = useState('');
     const [detail, setDetail] = useState<TaskDTO | null>(null);
     const [pending, start] = useTransition();
+    const [busyKey, setBusyKey] = useState<string | null>(null);
+    const isBusy = pending || busyKey !== null;
 
     useEffect(() => { if ('serviceWorker' in navigator) navigator.serviceWorker.register('/tasks-sw.js').catch(() => {}); }, []);
 
@@ -112,9 +115,23 @@ export default function MobileTasks({ initialTasks, tourOptions, userName }: { i
     };
 
     const reload = async () => setTasks(await listMyTasksAction());
-    const act = (t: TaskDTO, s: TaskStatus, n?: string) => start(async () => {
-        try { await updateTaskStatusAction(t.id, s, n); setHoldFor(null); setNote(''); await reload(); } catch (e: any) { alert(e.message); }
-    });
+    const act = (t: TaskDTO, s: TaskStatus, n?: string) => {
+        const key = `${t.id}:${s}`;
+        if (busyKey) return;
+        setBusyKey(key);
+        start(async () => {
+            try {
+                await updateTaskStatusAction(t.id, s, n);
+                setHoldFor(null);
+                setNote('');
+                await reload();
+            } catch (e: any) {
+                alert(e.message);
+            } finally {
+                setBusyKey(null);
+            }
+        });
+    };
 
     const inTour = tasks.filter(t => !tour || t.tourId === tour);
     const groups: Record<Tab, TaskDTO[]> = {
@@ -210,8 +227,10 @@ export default function MobileTasks({ initialTasks, tourOptions, userName }: { i
                         ? 'border-l-red-600 border-red-300 bg-red-50/50'
                         : statusStyle.accent;
 
+                    const isTaskBusy = busyKey?.startsWith(`${t.id}:`) ?? false;
+
                     return (
-                        <article key={t.id} className={`rounded-2xl p-4 shadow-sm border border-l-4 transition-shadow hover:shadow-md ${cardAccent}`}>
+                        <article key={t.id} className={`rounded-2xl p-4 shadow-sm border border-l-4 transition-all hover:shadow-md ${cardAccent} ${isTaskBusy ? 'ring-2 ring-emerald-500/40 opacity-90' : ''}`}>
                             <div className="flex items-start justify-between gap-2">
                                 <h2 className="font-semibold text-sm text-slate-900 leading-snug cursor-pointer hover:text-[#13302B]" onClick={() => setDetail(t)}>
                                     {t.title} <span className="text-xs text-[#B68F1E] ml-0.5">›</span>
@@ -250,29 +269,49 @@ export default function MobileTasks({ initialTasks, tourOptions, userName }: { i
                             {t.status !== 'completed' && (
                                 <div className="flex gap-2 mt-3.5">
                                     {t.status === 'pending' && (
-                                        <button disabled={pending} onClick={() => act(t, 'in_progress')} className="flex-1 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold shadow-sm transition-colors disabled:opacity-50">
-                                            Start
+                                        <button
+                                            disabled={isBusy}
+                                            onClick={() => act(t, 'in_progress')}
+                                            className="flex-1 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 active:scale-95 text-white text-xs font-semibold shadow-sm transition-all disabled:opacity-60 inline-flex items-center justify-center gap-1.5"
+                                        >
+                                            {busyKey === `${t.id}:in_progress` ? <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Starting…</> : 'Start'}
                                         </button>
                                     )}
                                     {t.status !== 'on_hold' && (
-                                        <button onClick={() => setHoldFor(t)} className="flex-1 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-semibold transition-colors">
+                                        <button
+                                            disabled={isBusy}
+                                            onClick={() => setHoldFor(t)}
+                                            className="flex-1 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 active:scale-95 text-amber-800 border border-amber-200 text-xs font-semibold transition-all disabled:opacity-60 inline-flex items-center justify-center gap-1.5"
+                                        >
                                             Hold
                                         </button>
                                     )}
                                     {t.status === 'on_hold' && (
-                                        <button disabled={pending} onClick={() => act(t, 'in_progress')} className="flex-1 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold shadow-sm transition-colors disabled:opacity-50">
-                                            Resume
+                                        <button
+                                            disabled={isBusy}
+                                            onClick={() => act(t, 'in_progress')}
+                                            className="flex-1 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 active:scale-95 text-white text-xs font-semibold shadow-sm transition-all disabled:opacity-60 inline-flex items-center justify-center gap-1.5"
+                                        >
+                                            {busyKey === `${t.id}:in_progress` ? <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Resuming…</> : 'Resume'}
                                         </button>
                                     )}
                                     {t.requiresReview && t.status !== 'in_review'
                                         ? (
-                                            <button disabled={pending} onClick={() => act(t, 'in_review')} className="flex-1 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold shadow-sm transition-colors disabled:opacity-50">
-                                                Send for review
+                                            <button
+                                                disabled={isBusy}
+                                                onClick={() => act(t, 'in_review')}
+                                                className="flex-1 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 active:scale-95 text-white text-xs font-semibold shadow-sm transition-all disabled:opacity-60 inline-flex items-center justify-center gap-1.5"
+                                            >
+                                                {busyKey === `${t.id}:in_review` ? <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Sending…</> : 'Send for review'}
                                             </button>
                                         )
                                         : !t.requiresReview && (
-                                            <button disabled={pending} onClick={() => act(t, 'completed')} className="flex-1 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-sm transition-colors disabled:opacity-50">
-                                                Done
+                                            <button
+                                                disabled={isBusy}
+                                                onClick={() => act(t, 'completed')}
+                                                className="flex-1 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white text-xs font-semibold shadow-sm transition-all disabled:opacity-60 inline-flex items-center justify-center gap-1.5"
+                                            >
+                                                {busyKey === `${t.id}:completed` ? <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Saving…</> : 'Done'}
                                             </button>
                                         )}
                                 </div>
@@ -318,11 +357,11 @@ export default function MobileTasks({ initialTasks, tourOptions, userName }: { i
                             onChange={e => setNote(e.target.value)}
                         />
                         <button
-                            disabled={pending || !note.trim()}
+                            disabled={isBusy || !note.trim()}
                             onClick={() => act(holdFor, 'on_hold', note)}
-                            className="w-full py-3 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-white text-sm font-semibold shadow-md transition-all disabled:opacity-50"
+                            className="w-full py-3 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 active:scale-[0.98] text-white text-sm font-semibold shadow-md transition-all disabled:opacity-60 inline-flex items-center justify-center gap-2"
                         >
-                            Confirm hold
+                            {busyKey === `${holdFor.id}:on_hold` ? <><Loader2 className="w-4 h-4 animate-spin" /> Saving hold…</> : 'Confirm hold'}
                         </button>
                     </div>
                 </div>
