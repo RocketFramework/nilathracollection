@@ -9,6 +9,7 @@ import ConciergeSpocStudioPanel from './ConciergeSpocStudioPanel';
 import CommunityGrowthStudioPanel from './CommunityGrowthStudioPanel';
 import FacebookPostPickerModal from './FacebookPostPickerModal';
 import GoogleTrendsBriefModal from './GoogleTrendsBriefModal';
+import TravellerPromptsBriefModal from './TravellerPromptsBriefModal';
 import BlogMediaLibraryModal from './BlogMediaLibraryModal';
 import { listBlogLibraryImagesAction } from '@/actions/blog.actions';
 import type { BlogLibraryImageDTO } from '@/dtos/blog.dto';
@@ -146,6 +147,7 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
   const [runningAutopilot, setRunningAutopilot] = useState(false);
   const [fbPickerOpen, setFbPickerOpen] = useState(false);
   const [trendsModalOpen, setTrendsModalOpen] = useState(false);
+  const [travellerPromptsModalOpen, setTravellerPromptsModalOpen] = useState(false);
   const [mediaLibraryOpen, setMediaLibraryOpen] = useState(false);
   const [blogLibraryImages, setBlogLibraryImages] = useState<BlogLibraryImageDTO[]>([]);
 
@@ -1046,6 +1048,14 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
                               </button>
                               <button
                                 type="button"
+                                onClick={() => setTravellerPromptsModalOpen(true)}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-violet-200 bg-violet-50 hover:bg-violet-100 text-violet-900 text-xs font-bold shadow-2xs cursor-pointer"
+                              >
+                                <Sparkles size={13} className="text-violet-700" />
+                                Traveller AI Prompts
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() => setFbPickerOpen(true)}
                                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-900 text-xs font-bold shadow-2xs cursor-pointer"
                               >
@@ -1743,14 +1753,24 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
                     </div>
                     <div className="flex items-center gap-2 flex-wrap">
                       {isBlogWriter && (
-                        <button
-                          type="button"
-                          onClick={() => setTrendsModalOpen(true)}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-bold cursor-pointer"
-                        >
-                          <Sparkles size={14} className="text-emerald-700" />
-                          Google Trends &amp; Source Countries
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setTrendsModalOpen(true)}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-bold cursor-pointer"
+                          >
+                            <Sparkles size={14} className="text-emerald-700" />
+                            Google Trends &amp; Source Countries
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setTravellerPromptsModalOpen(true)}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-violet-200 bg-violet-50 hover:bg-violet-100 text-violet-900 text-xs font-bold cursor-pointer"
+                          >
+                            <Sparkles size={14} className="text-violet-700" />
+                            Traveller AI Prompts
+                          </button>
+                        </>
                       )}
                       <button
                         type="button"
@@ -2319,6 +2339,46 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
             setRuns((prev) => [res.run!, ...prev.filter((r) => r.id !== res.run!.id)]);
             refreshAgents();
             notifySuccess('Aria drafted your Google Trends article — review and click Approve & Publish!');
+          } finally {
+            setGenerating(false);
+          }
+        }}
+      />
+
+      {/* Traveller AI Prompts & Real Questions Radar Modal */}
+      <TravellerPromptsBriefModal
+        isOpen={travellerPromptsModalOpen}
+        agentId={selectedAgent?.id || ''}
+        onClose={() => setTravellerPromptsModalOpen(false)}
+        onKnowledgeSaved={(msg) => {
+          notifySuccess(msg);
+          if (selectedAgent) {
+            getAgentWorkspaceDataAction(selectedAgent.id).then((res) => {
+              if (res.success) setKnowledge(res.knowledge);
+            });
+          }
+        }}
+        onApplyBrief={async (selectedBrief, autoRun) => {
+          setBrief(selectedBrief);
+          if (!autoRun || !selectedAgent) {
+            notifySuccess('Loaded Traveller Prompt brief into Aria’s form — tweak or click Generate Draft!');
+            return;
+          }
+          setGenerating(true);
+          setErrorBanner(null);
+          try {
+            const res = await runBlogWriterDraftAction(selectedAgent.id, selectedBrief);
+            if (!res.success || !res.run) {
+              setErrorBanner(res.error || 'Failed to generate traveller-prompt blog draft.');
+              return;
+            }
+            setActiveRun(res.run);
+            if (res.run.output_json && typeof res.run.output_json === 'object' && 'content' in res.run.output_json) {
+              setEditableDraft(res.run.output_json as BlogDraftOutputDTO);
+            }
+            setRuns((prev) => [res.run!, ...prev.filter((r) => r.id !== res.run!.id)]);
+            refreshAgents();
+            notifySuccess('Aria drafted your Traveller AI Prompt article — review and click Approve & Publish!');
           } finally {
             setGenerating(false);
           }

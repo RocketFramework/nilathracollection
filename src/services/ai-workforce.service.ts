@@ -7,6 +7,7 @@ import { BlogService } from '@/services/blog.service';
 import { LinkedInPublisherService } from '@/services/linkedin-publisher.service';
 import { BlogSyndicationService } from '@/services/blog-syndication.service';
 import { GoogleTrendsService, DEFAULT_TREND_COUNTRIES } from '@/services/google-trends.service';
+import { TravellerPromptsService } from '@/services/traveller-prompts.service';
 import {
   AI_MODEL_OPTIONS,
   AiAgentAuthorityLevel,
@@ -498,7 +499,7 @@ export class AiWorkforceService {
       '  "readingTime": "e.g. 9 min read",',
       '  "keywords": ["12 to 16 high-intent SEO keywords"],',
       '  "faq": [{ "question": "...", "answer": "..." }],',
-      '  "content": "Full Markdown article starting with # Title, clear ## H2 sections, bullet highlights, and 3-6 internal links to Nilathra routes like /custom-plan, /plans/ultra-vip, /destinations/yala, etc.",',
+      '  "content": "Full Markdown article starting with # Title, clear ## H2 sections (phrased to answer real traveller questions with crisp 2-3 sentence direct answer openings so ChatGPT/Gemini/Perplexity can cite Nilathra), at least one clean Markdown comparison table where helpful, bullet highlights, and 3-6 internal links to Nilathra routes like /custom-plan, /plans/ultra-vip, /destinations/yala, etc.",',
       '  "editorNotes": "Brief summary of SEO choices, internal links included, and positioning",',
       '  "suggestedImages": [{ "placement": "Hero or Section name", "prompt": "Art-direction prompt for photo selection or generation" }]',
       '}',
@@ -900,11 +901,15 @@ export class AiWorkforceService {
       ? `### Uploaded Blog Media Library (ALWAYS PREFER an UNUSED uploaded image that fits the topic!)\n${libraryCatalog}\n\n### Fallback Site Hero Images (only use if no uploaded photo fits)\n${fallbackCatalog}`
       : fallbackCatalog;
 
-    // Pull live Google search demand signals for the exact target source countries saved in Aria's Knowledge Base
+    // Pull live Google search demand signals + real traveller AI prompts for the target source countries saved in Aria's Knowledge Base
     let liveTrendBlock = '';
+    let liveTravellerPromptsBlock = '';
     try {
       const targetCountries = await GoogleTrendsService.getSavedTargetCountriesForAgent(agent.id);
-      const liveSignals = await GoogleTrendsService.fetchLiveSearchSignals(targetCountries);
+      const [liveSignals, promptSignalsBlock] = await Promise.all([
+        GoogleTrendsService.fetchLiveSearchSignals(targetCountries),
+        TravellerPromptsService.buildLivePromptSignalsBlockForAutopilot(targetCountries),
+      ]);
       if (liveSignals.length > 0) {
         const grouped = new Map<string, string[]>();
         for (const s of liveSignals) {
@@ -918,6 +923,7 @@ export class AiWorkforceService {
           .join('\n\n');
         liveTrendBlock = `## Live Google Search Demand (User-Selected Target Countries: ${targetCountries.join(', ')})\n${byMarket}\n`;
       }
+      liveTravellerPromptsBlock = promptSignalsBlock;
     } catch {
       // non-fatal
     }
@@ -925,12 +931,13 @@ export class AiWorkforceService {
     const systemPrompt = [
       'You are the Head of Editorial Strategy & Luxury Travel Trend Intelligence for Nilathra Collection (Sri Lanka & Maldives ultra-luxury DMC).',
       `Today's date is ${todayStr}.`,
-      'Your job is to sense current luxury travel trends, upcoming seasonal booking windows (next 30-90 days), wildlife/weather calendars in Sri Lanka, and specifically what German, French, and Middle Eastern (UAE/GCC) luxury tourists search on Google when selecting a luxury travel agency / private DMC in Sri Lanka — then pick ONE high-opportunity, non-duplicate blog article topic.',
+      'Your job is to sense current luxury travel trends, upcoming seasonal booking windows (next 30-90 days), wildlife/weather calendars in Sri Lanka, live Google search demand, AND real natural-language prompts/questions that luxury travellers ask AI assistants (ChatGPT, Gemini, Perplexity), travel communities, and Nilathra concierge — then pick ONE high-opportunity, non-duplicate blog article topic.',
       '',
       '## Brand Knowledge Base',
       knowledgeContext || '(None)',
       '',
       liveTrendBlock,
+      liveTravellerPromptsBlock,
       agent.autopilot_focus_notes ? `## Director Focus Guidance\n${agent.autopilot_focus_notes}\n` : '',
       '## Existing Published Articles (DO NOT DUPLICATE ANY OF THESE)',
       existingCatalog || '(None)',
@@ -1061,7 +1068,7 @@ export class AiWorkforceService {
       '  "readingTime": "e.g. 9 min read",',
       '  "keywords": ["12 to 16 high-intent SEO keywords"],',
       '  "faq": [{ "question": "...", "answer": "..." }],',
-      '  "content": "Full Markdown article starting with # Title, clear ## H2 sections, bullet highlights, and 3-6 internal links to Nilathra routes like /custom-plan, /plans/ultra-vip, /destinations/yala, etc.",',
+      '  "content": "Full Markdown article starting with # Title, clear ## H2 sections (phrased to answer real traveller questions with crisp 2-3 sentence direct answer openings so ChatGPT/Gemini/Perplexity can cite Nilathra), at least one clean Markdown comparison table where helpful, bullet highlights, and 3-6 internal links to Nilathra routes like /custom-plan, /plans/ultra-vip, /destinations/yala, etc.",',
       '  "editorNotes": "Brief summary of trend angle, SEO choices, and internal links included"',
       '}',
     ].join('\n');

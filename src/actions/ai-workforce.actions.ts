@@ -9,6 +9,11 @@ import { PinterestPublisherService } from '@/services/pinterest-publisher.servic
 import { FacebookPageService } from '@/services/facebook-page.service';
 import { GoogleTrendsService } from '@/services/google-trends.service';
 import { GoogleTrendsResearchResultDTO, TrendCountryCode } from '@/dtos/google-trends.dto';
+import { TravellerPromptsService } from '@/services/traveller-prompts.service';
+import {
+  TravellerPromptSourceId,
+  TravellerPromptsResearchResultDTO,
+} from '@/dtos/traveller-prompts.dto';
 import {
   BlogDraftOutputDTO,
   BlogWriterBriefDTO,
@@ -373,5 +378,33 @@ export async function saveGoogleTrendsToKnowledgeAction(
     return { success: true, saved };
   } catch (e: any) {
     return { success: false, error: e?.message || 'Failed to save Google Trends to Knowledge Base.' };
+  }
+}
+
+export async function researchTravellerPromptsForAriaAction(
+  countries: TrendCountryCode[],
+  sources: TravellerPromptSourceId[]
+) {
+  try {
+    const result = await TravellerPromptsService.researchTravellerPrompts(countries, sources);
+    return { success: true, result };
+  } catch (e: any) {
+    return { success: false, error: e?.message || 'Failed to scan Traveller AI Prompts.' };
+  }
+}
+
+export async function saveTravellerPromptsToKnowledgeAction(
+  agentId: string,
+  result: TravellerPromptsResearchResultDTO
+) {
+  try {
+    const saved = await TravellerPromptsService.savePromptsToAriaKnowledgeBase(agentId, result);
+    revalidatePath('/admin/ai-workforce');
+    return { success: true, saved };
+  } catch (e: any) {
+    return {
+      success: false,
+      error: e?.message || 'Failed to save Traveller AI Prompts to Knowledge Base.',
+    };
   }
 }
