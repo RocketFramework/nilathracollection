@@ -93,6 +93,7 @@ export default function AdminRequests() {
                             children: req.children || 0,
                             infants: req.infants || 0,
                             status: req.status,
+                            tourId: req.tour_id || null,
                             destinations: [],
                             assignedTo: req.admin_assigned_to ? 'Assigned' : 'Unassigned',
                             date: new Date(req.created_at).toLocaleDateString(),
@@ -425,14 +426,24 @@ export default function AdminRequests() {
                                                         </button>
                                                     )}
                                                     {(req.status === 'Assigned' || req.status === 'Active') && (
-                                                        <button
-                                                            disabled={isCreatingTour === req.id}
-                                                            className="text-[11px] font-bold uppercase tracking-wider bg-brand-green text-white px-4 py-2 rounded-lg shadow-sm hover:shadow hover:-translate-y-0.5 hover:bg-green-800 transition-all flex items-center gap-2 ml-auto disabled:opacity-70 disabled:cursor-not-allowed"
-                                                            onClick={(e) => { e.stopPropagation(); handleCreateTour(req.id); }}
-                                                        >
-                                                            {isCreatingTour === req.id ? <Loader2 className="w-3 h-3 animate-spin" /> : null}
-                                                            Open Trip Planner
-                                                        </button>
+                                                        req.tourId ? (
+                                                            <Link
+                                                                href={`/admin-new?tourId=${req.tourId}`}
+                                                                onClick={(e) => e.stopPropagation()}
+                                                                className="text-[11px] font-bold uppercase tracking-wider bg-brand-green text-white px-4 py-2 rounded-lg shadow-sm hover:shadow hover:-translate-y-0.5 hover:bg-green-800 transition-all inline-flex items-center gap-2 ml-auto"
+                                                            >
+                                                                Open Trip Planner
+                                                            </Link>
+                                                        ) : (
+                                                            <button
+                                                                disabled={isCreatingTour === req.id}
+                                                                className="text-[11px] font-bold uppercase tracking-wider bg-brand-green text-white px-4 py-2 rounded-lg shadow-sm hover:shadow hover:-translate-y-0.5 hover:bg-green-800 transition-all flex items-center gap-2 ml-auto disabled:opacity-70 disabled:cursor-not-allowed"
+                                                                onClick={(e) => { e.stopPropagation(); handleCreateTour(req.id); }}
+                                                            >
+                                                                {isCreatingTour === req.id ? <Loader2 className="w-3 h-3 animate-spin" /> : null}
+                                                                Open Trip Planner
+                                                            </button>
+                                                        )
                                                     )}
                                                     {(req.status !== 'Pending' && req.status !== 'Assigned' && req.status !== 'Active') && (
                                                         <button

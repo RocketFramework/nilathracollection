@@ -238,6 +238,26 @@ export class RequestService {
 
         const { data, count, error } = await query;
         if (error) throw error;
-        return { data, count };
+
+        // Attach existing tour_id in a single batched lookup so /admin/requests can link directly to /admin-new?tourId=...
+        const rows = (data || []) as any[];
+        if (rows.length > 0) {
+            const reqIds = rows.map((r) => r.id).filter(Boolean);
+            const { data: linkedTours } = await client
+                .from('tours')
+                .select('id, request_id')
+                .in('request_id', reqIds);
+            const tourByReqId = new Map<string, string>();
+            (linkedTours || []).forEach((t: any) => {
+                if (t.request_id && t.id && !tourByReqId.has(t.request_id)) {
+                    tourByReqId.set(t.request_id, t.id);
+                }
+            });
+            rows.forEach((r) => {
+                r.tour_id = tourByReqId.get(r.id) || null;
+            });
+        }
+
+        return { data: rows, count };
     }
 }

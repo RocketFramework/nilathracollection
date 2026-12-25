@@ -5,9 +5,10 @@ import OperationTaskButton, { buildOperationTaskMapKey } from '@/components/task
 import { listOperationTasksForTourAction, listTasksAction } from '@/actions/task.actions';
 import type { OperationTaskLinkDTO, TaskDTO } from '@/dtos/task.dto';
 import { PriceResolutionService, NOT_NEGOTIATED_LABEL } from '@/services/price-resolution.service';
-import React, { useState, useEffect, useMemo, startTransition } from 'react';
+import React, { useState, useEffect, useMemo, useRef, startTransition } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import {
   Users,
   Compass,
@@ -101,8 +102,10 @@ import { TourDailyDriverDTO } from '../../dtos/tour-daily-driver.dto';
 import { TourDailyTransportDTO } from '../../dtos/tour-daily-transport.dto';
 import { TourDailyVehicleDTO } from '@/dtos/tour-daily-vehicle.dto';
 import { TourDailyVehicle } from '@/interfaces/interfaces';
-import { generateCustomerInvoicePdf } from '../../utils/customer-invoice-pdf';
-import { generateCustomerPaymentReceiptPdf } from '../../utils/customer-payment-receipt-pdf';
+const generateCustomerInvoicePdf = async (...args: Parameters<typeof import('../../utils/customer-invoice-pdf').generateCustomerInvoicePdf>) =>
+  (await import('../../utils/customer-invoice-pdf')).generateCustomerInvoicePdf(...args);
+const generateCustomerPaymentReceiptPdf = async (...args: Parameters<typeof import('../../utils/customer-payment-receipt-pdf').generateCustomerPaymentReceiptPdf>) =>
+  (await import('../../utils/customer-payment-receipt-pdf')).generateCustomerPaymentReceiptPdf(...args);
 import {
   getTouristDataAction,
   saveTouristDataAction,
@@ -237,17 +240,19 @@ import { createClient } from '@/utils/supabase/client';
 import { generateAIRoutePlan } from '@/lib/ai-route-engine-new';
 import { GeoLocation } from '@/lib/route-engine-new';
 import { AIRule } from '@/types/ai';
-import { ItineraryPdfTemplateNew } from './components/ItineraryPdfTemplateNew';
-import { ItineraryPdfTemplateSimple } from './components/ItineraryPdfTemplateSimple';
-import { ItineraryPdfTemplateHotelsInvoice } from './components/ItineraryPdfTemplateHotelsInvoice';
-import CancelHotelPoModal from './components/CancelHotelPoModal';
-import HotelCourtesyHoldModal from './components/HotelCourtesyHoldModal';
-import HotelRoomUpgradeModal from './components/HotelRoomUpgradeModal';
-import { HotelGuestExtractModal, HotelStayPreset } from './components/HotelGuestExtractModal';
-import PoVariationModal from './components/PoVariationModal';
-import CustomerAdjustmentModal from './components/CustomerAdjustmentModal';
-import CustomerRefundModal from './components/CustomerRefundModal';
-import { generateCustomerRefundVoucherPdf } from '@/utils/customer-refund-voucher-pdf';
+import type { HotelStayPreset } from './components/HotelGuestExtractModal';
+const ItineraryPdfTemplateNew = dynamic(() => import('./components/ItineraryPdfTemplateNew').then(m => m.ItineraryPdfTemplateNew), { ssr: false });
+const ItineraryPdfTemplateSimple = dynamic(() => import('./components/ItineraryPdfTemplateSimple').then(m => m.ItineraryPdfTemplateSimple), { ssr: false });
+const ItineraryPdfTemplateHotelsInvoice = dynamic(() => import('./components/ItineraryPdfTemplateHotelsInvoice').then(m => m.ItineraryPdfTemplateHotelsInvoice), { ssr: false });
+const CancelHotelPoModal = dynamic(() => import('./components/CancelHotelPoModal'), { ssr: false });
+const HotelCourtesyHoldModal = dynamic(() => import('./components/HotelCourtesyHoldModal'), { ssr: false });
+const HotelRoomUpgradeModal = dynamic(() => import('./components/HotelRoomUpgradeModal'), { ssr: false });
+const HotelGuestExtractModal = dynamic(() => import('./components/HotelGuestExtractModal').then(m => m.HotelGuestExtractModal), { ssr: false });
+const PoVariationModal = dynamic(() => import('./components/PoVariationModal'), { ssr: false });
+const CustomerAdjustmentModal = dynamic(() => import('./components/CustomerAdjustmentModal'), { ssr: false });
+const CustomerRefundModal = dynamic(() => import('./components/CustomerRefundModal'), { ssr: false });
+const generateCustomerRefundVoucherPdf = async (...args: Parameters<typeof import('@/utils/customer-refund-voucher-pdf').generateCustomerRefundVoucherPdf>) =>
+  (await import('@/utils/customer-refund-voucher-pdf')).generateCustomerRefundVoucherPdf(...args);
 import { evaluateWorkflowAlerts, getHighestAlertSeverity, evaluateCompanionsStatus, hasSharedGuestDetailsForHotel } from '@/services/workflow-alerts.engine';
 import {
   getWorkflowNotificationRulesAction,
@@ -262,9 +267,18 @@ import ProposedHotelsStep from './components/ProposedHotelsStep';
 import { getTourPlanningScheduleAction, listAllHotelsForProposalAction, saveTourActivitySelectionsAction } from '../../actions/tour-planning.actions';
 import { bootstrapAdminNewAction, loadFinalTrackBundleAction } from '@/actions/admin-new-bootstrap.actions';
 import type { TourProposedHotelDTO, TourRouteStopDTO } from '../../dtos/tour-planning.dto';
-import { generateHotelRfqPdf } from '@/utils/rfq-pdf';
-import { generateHotelPoPdf, generateTransportPoPdf, generateDriverPoPdf } from '@/utils/po-pdf';
-import { generateSettlementVoucherPdf, generateExpenseVoucherPdf } from '@/utils/settlement-voucher-pdf';
+const generateHotelRfqPdf = async (...args: Parameters<typeof import('@/utils/rfq-pdf').generateHotelRfqPdf>) =>
+  (await import('@/utils/rfq-pdf')).generateHotelRfqPdf(...args);
+const generateHotelPoPdf = async (...args: Parameters<typeof import('@/utils/po-pdf').generateHotelPoPdf>) =>
+  (await import('@/utils/po-pdf')).generateHotelPoPdf(...args);
+const generateTransportPoPdf = async (...args: Parameters<typeof import('@/utils/po-pdf').generateTransportPoPdf>) =>
+  (await import('@/utils/po-pdf')).generateTransportPoPdf(...args);
+const generateDriverPoPdf = async (...args: Parameters<typeof import('@/utils/po-pdf').generateDriverPoPdf>) =>
+  (await import('@/utils/po-pdf')).generateDriverPoPdf(...args);
+const generateSettlementVoucherPdf = async (...args: Parameters<typeof import('@/utils/settlement-voucher-pdf').generateSettlementVoucherPdf>) =>
+  (await import('@/utils/settlement-voucher-pdf')).generateSettlementVoucherPdf(...args);
+const generateExpenseVoucherPdf = async (...args: Parameters<typeof import('@/utils/settlement-voucher-pdf').generateExpenseVoucherPdf>) =>
+  (await import('@/utils/settlement-voucher-pdf')).generateExpenseVoucherPdf(...args);
 
 interface StepItem {
   id: string;
@@ -3803,6 +3817,16 @@ function PlannerWizardWorkspace() {
               setActivityAverageSpeedKm(Number(settings[Settings.Activity_Average_Speed_Km]));
             }
           }
+          if (typeof (bootstrap.master as any).exchangeRate === 'number') {
+            setDefaultUsdLkrRate((bootstrap.master as any).exchangeRate);
+          }
+          if (Array.isArray((bootstrap.master as any).workflowRules)) {
+            const wMap: Record<string, { enabled: boolean; thresholdDays: number | null }> = {};
+            (bootstrap.master as any).workflowRules.forEach((r: any) => {
+              wMap[r.ruleKey] = { enabled: Boolean(r.enabled), thresholdDays: r.thresholdDays ?? null };
+            });
+            setWorkflowRuleConfigMap(wMap);
+          }
         }
 
         if (bootstrap.hasRealTour && bootstrap.tour) {
@@ -3826,8 +3850,43 @@ function PlannerWizardWorkspace() {
             concItemsRes,
             savedConcRes,
             itinDatesRes,
-            planningScheduleRes
-          } = bootstrap.tour;
+            planningScheduleRes,
+            tourExpensesRes,
+            tourCodeRes,
+            workflowDismissalsRes,
+            tourTasks,
+            operationTaskLinks
+          } = bootstrap.tour as any;
+
+          if (tourExpensesRes?.success && Array.isArray(tourExpensesRes.expenses)) {
+            setTourExpenses(tourExpensesRes.expenses);
+          }
+          if (tourCodeRes?.success) {
+            setTourCode(tourCodeRes.tourCode || null);
+          }
+          if (workflowDismissalsRes?.success && Array.isArray(workflowDismissalsRes.dismissals)) {
+            const dMap: Record<string, TourWorkflowAlertDismissalDTO> = {};
+            workflowDismissalsRes.dismissals.forEach((d: TourWorkflowAlertDismissalDTO) => {
+              dMap[d.ruleKey] = d;
+            });
+            setDismissedWorkflowAlerts(dMap);
+          }
+          if (Array.isArray(tourTasks)) {
+            setTourPendingTasks(
+              tourTasks.filter((t: TaskDTO) => {
+                const st = String(t.status || '').toLowerCase();
+                return st !== 'completed' && st !== 'cancelled';
+              })
+            );
+          }
+          if (Array.isArray(operationTaskLinks)) {
+            const opMap: Record<string, OperationTaskLinkDTO> = {};
+            operationTaskLinks.forEach((l: OperationTaskLinkDTO) => {
+              opMap[buildOperationTaskMapKey(l.entityType, l.entityId, l.operationKey)] = l;
+            });
+            setOperationTasksMap(opMap);
+          }
+          lastTaskRefreshAtRef.current = Date.now();
 
           if (planningScheduleRes?.success && planningScheduleRes.data) {
             setProposedHotels(planningScheduleRes.data.proposedHotels || []);
@@ -4518,10 +4577,7 @@ function PlannerWizardWorkspace() {
     if (res.success && res.expenses) setTourExpenses(res.expenses);
   };
 
-  useEffect(() => {
-    loadTourExpenses(tourId);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tourId]);
+  // Tour expenses are hydrated in bootstrapAdminNewAction on mount; loadTourExpenses() refreshes after edits.
 
   // Readable tour code (TR-YYYY-NNNN) printed on POs, invoices and vouchers
   const [tourCode, setTourCode] = useState<string | null>(null);
@@ -4540,25 +4596,31 @@ function PlannerWizardWorkspace() {
   } | null>(null);
   const [isSavingVariationEdit, setIsSavingVariationEdit] = useState<boolean>(false);
 
+  const loadedPaymentEmailsTourIdRef = useRef<string | null>(null);
+  const lastTaskRefreshAtRef = useRef<number>(0);
+
+  // Defer supplier payment email history fetch until the user opens Finance Controlling
   useEffect(() => {
     if (!tourId || tourId === 'draft-tour') {
       setSupplierPaymentEmails([]);
+      loadedPaymentEmailsTourIdRef.current = null;
       return;
     }
+    const activeStepId = (track === 'basic' ? basicSteps : finalSteps)[activeIndex]?.id;
+    if (activeStepId !== 'finance-controlling') return;
+    if (loadedPaymentEmailsTourIdRef.current === tourId) return;
     let active = true;
     getSupplierPaymentEmailsForTourAction(tourId)
       .then((res) => {
         if (active && res.success && Array.isArray(res.emails)) {
+          loadedPaymentEmailsTourIdRef.current = tourId;
           setSupplierPaymentEmails(res.emails);
         }
       })
       .catch(() => {});
     return () => { active = false; };
-  }, [tourId]);
-  useEffect(() => {
-    if (!tourId || tourId === 'draft-tour') { setTourCode(null); return; }
-    getTourCodeAction(tourId).then(res => setTourCode(res.success ? (res.tourCode || null) : null));
-  }, [tourId]);
+  }, [tourId, track, activeIndex]);
+  // tourCode is hydrated in bootstrapAdminNewAction on mount.
 
   // Supplier Refund states
   const [activePoForRefund, setActivePoForRefund] = useState<string | null>(null);
@@ -4606,11 +4668,22 @@ function PlannerWizardWorkspace() {
   };
 
   useEffect(() => {
-    reloadTourPendingTasks(tourId);
     if (!tourId || tourId === 'draft-tour') return;
-    const onFocus = () => reloadTourPendingTasks(tourId);
+    const now = Date.now();
+    // Skip if freshly hydrated by bootstrap or refreshed within the last 10s
+    if (now - lastTaskRefreshAtRef.current > 10_000) {
+      lastTaskRefreshAtRef.current = now;
+      reloadTourPendingTasks(tourId);
+    }
+    const onFocus = () => {
+      lastTaskRefreshAtRef.current = Date.now();
+      reloadTourPendingTasks(tourId);
+    };
     const onVis = () => {
-      if (document.visibilityState === 'visible') reloadTourPendingTasks(tourId);
+      if (document.visibilityState === 'visible') {
+        lastTaskRefreshAtRef.current = Date.now();
+        reloadTourPendingTasks(tourId);
+      }
     };
     window.addEventListener('focus', onFocus);
     document.addEventListener('visibilitychange', onVis);
@@ -4874,24 +4947,7 @@ function PlannerWizardWorkspace() {
   const [workflowRuleConfigMap, setWorkflowRuleConfigMap] = useState<Record<string, { enabled: boolean; thresholdDays: number | null }>>({});
   const [dismissedWorkflowAlerts, setDismissedWorkflowAlerts] = useState<Record<string, TourWorkflowAlertDismissalDTO>>({});
 
-  useEffect(() => {
-    if (!tourId || tourId === 'draft-tour') {
-      setDismissedWorkflowAlerts({});
-      return;
-    }
-    let active = true;
-    getTourWorkflowAlertDismissalsAction(tourId)
-      .then((res) => {
-        if (!active || !res.success || !Array.isArray(res.dismissals)) return;
-        const map: Record<string, TourWorkflowAlertDismissalDTO> = {};
-        res.dismissals.forEach((d) => {
-          map[d.ruleKey] = d;
-        });
-        setDismissedWorkflowAlerts(map);
-      })
-      .catch(() => {});
-    return () => { active = false; };
-  }, [tourId]);
+  // Workflow alert dismissals are hydrated in bootstrapAdminNewAction on mount.
 
   const handleDismissWorkflowAlert = async (ruleKey: string, reason: string) => {
     if (!tourId) return;
@@ -4917,20 +4973,7 @@ function PlannerWizardWorkspace() {
     }
   };
 
-  useEffect(() => {
-    let active = true;
-    getWorkflowNotificationRulesAction()
-      .then((res) => {
-        if (!active || !res.success || !Array.isArray(res.rules)) return;
-        const map: Record<string, { enabled: boolean; thresholdDays: number | null }> = {};
-        res.rules.forEach((r: any) => {
-          map[r.ruleKey] = { enabled: Boolean(r.enabled), thresholdDays: r.thresholdDays ?? null };
-        });
-        setWorkflowRuleConfigMap(map);
-      })
-      .catch(() => {});
-    return () => { active = false; };
-  }, []);
+  // Workflow notification rules are hydrated in bootstrapAdminNewAction on mount.
 
   // Scalable rule engine: evaluates all enabled step notifications grouped by stepId
   const rawWorkflowAlertsByStep = useMemo(() => {
@@ -6109,19 +6152,7 @@ function PlannerWizardWorkspace() {
     }
   };
 
-  useEffect(() => {
-    const fetchRate = async () => {
-      try {
-        const res = await getExchangeRateAction();
-        if (res.success && typeof res.rate === 'number') {
-          setDefaultUsdLkrRate(res.rate);
-        }
-      } catch (err) {
-        console.error("Error fetching exchange rate:", err);
-      }
-    };
-    fetchRate();
-  }, []);
+  // Exchange rate is hydrated in bootstrapAdminNewAction on mount.
 
   const handleOpenRfqModal = async (hotel: any, stays: any[], blockId?: string) => {
     const hasDriverMeal = stays.some(s => s.driver_meal_included || s.driverMealIncluded);
@@ -30269,8 +30300,9 @@ function AIItineraryBuilder({
     }
   }, [appSettingsProp]);
 
-  // Load app settings on mount
+  // Load app settings only if not already provided by parent bootstrap
   useEffect(() => {
+    if (appSettingsProp) return;
     async function loadSettings() {
       try {
         const res = await getAppMarkupsAction();
@@ -30282,7 +30314,7 @@ function AIItineraryBuilder({
       }
     }
     loadSettings();
-  }, []);
+  }, [appSettingsProp]);
 
   // Helper to calculate daily cost summary
   const calculateDayTotal = (dayNum: number) => {

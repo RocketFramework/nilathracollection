@@ -31,7 +31,18 @@ import {
   getCustomerInvoicesAction,
   getCustomerAdvancePaymentsAction,
   getGuideRfqDetailsAction,
+  getExchangeRateAction,
+  getTourExpensesAction,
+  getTourCodeAction,
 } from '@/actions/admin.actions';
+import {
+  getWorkflowNotificationRulesAction,
+  getTourWorkflowAlertDismissalsAction,
+} from '@/actions/workflow-notification.actions';
+import {
+  listTasksAction,
+  listOperationTasksForTourAction,
+} from '@/actions/task.actions';
 import {
   getPOBlocksAction,
   getTourPORebuildStatusAction,
@@ -48,7 +59,7 @@ import { AppStateService } from '@/services/app-state.service';
 export async function bootstrapAdminNewAction(activeTourId: string, storageKey: string) {
   const hasRealTour = Boolean(activeTourId && activeTourId !== 'draft-tour');
 
-  // Master data + user role always load in parallel
+  // Master data + user role + global config always load in parallel in this single round-trip
   const masterPromise = Promise.all([
     getVendorsAction(),
     getDriversAction(),
@@ -59,10 +70,12 @@ export async function bootstrapAdminNewAction(activeTourId: string, storageKey: 
     getAppMarkupsAction(),
     getTransportVehiclesAction(),
     getUserRoleAction().catch(() => null),
+    getExchangeRateAction().catch(() => ({ success: false, rate: null as number | null })),
+    getWorkflowNotificationRulesAction().catch(() => ({ success: false, rules: [] as any[] })),
   ]);
 
   if (!hasRealTour) {
-    const [v, d, g, r, tp, act, markupRes, vehiclesRes, roleRes] = await masterPromise;
+    const [v, d, g, r, tp, act, markupRes, vehiclesRes, roleRes, exchangeRateRes, workflowRulesRes] = await masterPromise;
     return {
       hasRealTour: false,
       roleRes,
@@ -76,13 +89,15 @@ export async function bootstrapAdminNewAction(activeTourId: string, storageKey: 
         transportVehicles: vehiclesRes.success ? vehiclesRes.vehicles : [],
         activities: act.success ? (act.data || (act as any).activities || []) : [],
         markups: markupRes?.success ? markupRes.markups : null,
+        exchangeRate: exchangeRateRes?.success && typeof (exchangeRateRes as any).rate === 'number' ? (exchangeRateRes as any).rate : null,
+        workflowRules: workflowRulesRes?.success && Array.isArray((workflowRulesRes as any).rules) ? (workflowRulesRes as any).rules : [],
       },
       tour: null,
     };
   }
 
   const [
-    [v, d, g, r, tp, act, markupRes, vehiclesRes, roleRes],
+    [v, d, g, r, tp, act, markupRes, vehiclesRes, roleRes, exchangeRateRes, workflowRulesRes],
     touristRes,
     tourRes,
     versionsRes,
@@ -103,6 +118,11 @@ export async function bootstrapAdminNewAction(activeTourId: string, storageKey: 
     savedConcRes,
     itinDatesRes,
     planningScheduleRes,
+    tourExpensesRes,
+    tourCodeRes,
+    workflowDismissalsRes,
+    tourTasks,
+    operationTaskLinks,
   ] = await Promise.all([
     masterPromise,
     getTouristDataAction(activeTourId),
@@ -125,6 +145,11 @@ export async function bootstrapAdminNewAction(activeTourId: string, storageKey: 
     getTourConciergesAction(activeTourId),
     getItineraryDatesAction(activeTourId),
     getTourPlanningScheduleAction(activeTourId),
+    getTourExpensesAction(activeTourId).catch(() => ({ success: false, expenses: [] as any[] })),
+    getTourCodeAction(activeTourId).catch(() => ({ success: false, tourCode: null as string | null })),
+    getTourWorkflowAlertDismissalsAction(activeTourId).catch(() => ({ success: false, dismissals: [] as any[] })),
+    listTasksAction({ tourId: activeTourId }).catch(() => [] as any[]),
+    listOperationTasksForTourAction(activeTourId).catch(() => [] as any[]),
   ]);
 
   // Resolve assigned hotels & restaurants right on the server to avoid a second client round-trip
@@ -170,6 +195,8 @@ export async function bootstrapAdminNewAction(activeTourId: string, storageKey: 
       transportVehicles: vehiclesRes.success ? vehiclesRes.vehicles : [],
       activities: act.success ? (act.data || (act as any).activities || []) : [],
       markups: markupRes?.success ? markupRes.markups : null,
+      exchangeRate: exchangeRateRes?.success && typeof (exchangeRateRes as any).rate === 'number' ? (exchangeRateRes as any).rate : null,
+      workflowRules: workflowRulesRes?.success && Array.isArray((workflowRulesRes as any).rules) ? (workflowRulesRes as any).rules : [],
     },
     tour: {
       touristRes,
@@ -192,6 +219,11 @@ export async function bootstrapAdminNewAction(activeTourId: string, storageKey: 
       savedConcRes,
       itinDatesRes,
       planningScheduleRes,
+      tourExpensesRes,
+      tourCodeRes,
+      workflowDismissalsRes,
+      tourTasks,
+      operationTaskLinks,
     },
   };
 }
