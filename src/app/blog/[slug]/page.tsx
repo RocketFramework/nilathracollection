@@ -9,6 +9,7 @@ import {
 } from "@/utils/seo-i18n";
 
 export const dynamicParams = true;
+export const revalidate = 300;
 
 interface Props {
     params: Promise<{ slug: string }>;
@@ -55,7 +56,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
     if (!post) {
         return {
-            title: "Post Not Found | Nilathra Collection",
+            title: { absolute: "Post Not Found | Nilathra Collection" },
             robots: { index: false, follow: false },
         };
     }
@@ -67,7 +68,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     const publishedIso = toIsoDate(post.date);
 
     return {
-        title: `${post.title} | Nilathra Collection Sri Lanka`,
+        title: { absolute: `${post.title} | Nilathra Collection` },
         description: post.excerpt,
         keywords: post.keywords ?? [post.category, "Sri Lanka travel", "Nilathra Collection", post.title],
         authors: [{ name: post.author }],

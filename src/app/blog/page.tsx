@@ -3,6 +3,8 @@ import { BlogService } from "@/services/blog.service";
 import { Metadata } from "next";
 import { BASE_URL, getRequestLocale, languageAlternates, localizedUrl, ogLocale, SupportedLocale } from "@/utils/seo-i18n";
 
+export const revalidate = 300;
+
 const BLOG_COPY: Record<SupportedLocale, { title: string; description: string; homeLabel: string; blogLabel: string }> = {
     en: {
         title: "Travel Blog | Travel to Sri Lanka Tips, Cuisine & Luxury Guides",
@@ -81,7 +83,7 @@ export async function generateMetadata({ searchParams }: BlogPageProps): Promise
         },
         alternates: {
             canonical,
-            languages: languageAlternates("/blog"),
+            languages: languageAlternates(relWithQuery),
             types: {
                 "application/rss+xml": `${BASE_URL}/blog/feed.xml`,
             },

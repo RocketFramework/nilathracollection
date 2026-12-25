@@ -3,7 +3,7 @@ import "./globals.css";
 import { Analytics } from "@vercel/analytics/next";
 import Script from "next/script";
 import { Outfit, Playfair_Display } from "next/font/google";
-import { BASE_URL, NILATHRA_ORGANIZATION_SCHEMA } from "@/utils/seo-i18n";
+import { BASE_URL, getRequestLocale, NILATHRA_ORGANIZATION_SCHEMA } from "@/utils/seo-i18n";
 
 const outfit = Outfit({
   subsets: ["latin"],
@@ -68,13 +68,14 @@ export const metadata: Metadata = {
   },
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const locale = await getRequestLocale();
   return (
-    <html lang="en" className={`scroll-smooth ${outfit.variable} ${playfair.variable}`}>
+    <html lang={locale} className={`scroll-smooth ${outfit.variable} ${playfair.variable}`}>
       <head>
         <meta name="ahrefs-site-verification" content="22fc30d51e6331979f27c2c228517f2c5970fd11f1da7bcf396ddc32b41d4e56"></meta>
         <meta name="p:domain_verify" content="a18c2d8576047907e4c901efe87026a8" />

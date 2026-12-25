@@ -64,8 +64,16 @@ export function isEnglishOnlyPath(path: string): boolean {
     return ENGLISH_ONLY_PREFIXES.some((prefix) => clean === prefix || clean.startsWith(`${prefix}/`));
 }
 
+function normalizeBrandTitle(title: Metadata["title"]): Metadata["title"] {
+    if (typeof title === "string" && /nilathra/i.test(title)) {
+        return { absolute: title };
+    }
+    return title;
+}
+
 export async function withLocalizedCanonical(path: string, base: Metadata): Promise<Metadata> {
     const clean = path.startsWith("/") ? path : `/${path}`;
+    const safeTitle = normalizeBrandTitle(base.title);
 
     // For English-only pages, always point canonical to the single English URL
     // so Google never flags /de/... or /fr/... as "Duplicate, Google chose different canonical than user".
@@ -73,6 +81,7 @@ export async function withLocalizedCanonical(path: string, base: Metadata): Prom
         const canonical = `${BASE_URL}${clean}`;
         return {
             ...base,
+            title: safeTitle,
             alternates: {
                 ...base.alternates,
                 canonical,
@@ -92,6 +101,7 @@ export async function withLocalizedCanonical(path: string, base: Metadata): Prom
     const canonical = localizedUrl(clean, locale);
     return {
         ...base,
+        title: safeTitle,
         alternates: {
             ...base.alternates,
             canonical,

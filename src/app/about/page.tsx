@@ -1,4 +1,4 @@
-import { withLocalizedCanonical } from "@/utils/seo-i18n";
+import { NILATHRA_ORGANIZATION_SCHEMA, withLocalizedCanonical } from "@/utils/seo-i18n";
 import MainLayout from "@/components/layout/MainLayout";
 import Image from "next/image";
 import Link from "next/link";
@@ -28,6 +28,12 @@ const baseMetadata: Metadata = {
             },
         ],
         type: "website",
+    },
+    twitter: {
+        card: "summary_large_image",
+        title: "About Us | Sri Lanka's Premier Travel Curator & Independent DMC",
+        description: "Learn about Nilathra Collection's evolution into Sri Lanka's premier independent ultra-luxury Destination Management Company.",
+        images: ["https://www.nilathra.com/images/hero_sigiriya_breakfast.avif"],
     },
 };
 
@@ -269,21 +275,8 @@ export default async function AboutPage() {
                             "url": "https://www.nilathra.com/about",
                             "description": "Learn about Nilathra Collection's evolution from a trusted local execution engine for international ultra-luxury tour operators into an independent Destination Management Company.",
                             "publisher": {
-                                "@type": "TravelAgency",
-                                "@id": "https://www.nilathra.com/#organization",
-                                "name": "Nilathra Collection",
-                                "url": "https://www.nilathra.com",
-                                "telephone": "+94777278282",
-                                "priceRange": "$$$$$",
+                                ...NILATHRA_ORGANIZATION_SCHEMA,
                                 "image": "https://www.nilathra.com/images/hero_sigiriya_breakfast.avif",
-                                "address": {
-                                    "@type": "PostalAddress",
-                                    "streetAddress": "2nd Floor, No, Lotus Tower, 275 Nawala Rd",
-                                    "addressLocality": "Sri Jayawardenepura Kotte",
-                                    "addressRegion": "Western Province",
-                                    "postalCode": "10250",
-                                    "addressCountry": "LK"
-                                }
                             }
                         }),
                     }}

@@ -1,4 +1,4 @@
-import { withLocalizedCanonical } from "@/utils/seo-i18n";
+import { BASE_URL, withLocalizedCanonical } from "@/utils/seo-i18n";
 import MainLayout from "@/components/layout/MainLayout";
 import ImperialHelicopterContent from "./ImperialHelicopterContent";
 import { Metadata } from "next";
@@ -44,8 +44,44 @@ export default async function ImperialHelicopterPage() {
     const locale = headersList.get('x-locale') || 'en';
     const dict = await getDictionary(locale);
 
+    const jsonLd = {
+        "@context": "https://schema.org",
+        "@graph": [
+            {
+                "@type": "TouristTrip",
+                "@id": `${BASE_URL}/imperial-helicopter#trip`,
+                name: "Imperial Helicopter Tour — 5-Night Private Aviation Journey in Sri Lanka",
+                description:
+                    "Exclusive 5-night / 6-day private helicopter itinerary seamlessly linking Colombo, Kandy, Ceylon Tea Country, and Weligama with helipad-to-resort transfers.",
+                url: `${BASE_URL}/imperial-helicopter`,
+                provider: { "@id": `${BASE_URL}/#organization` },
+                touristType: ["Private Aviation Travelers", "UHNW Families", "VIP Delegations"],
+                itinerary: {
+                    "@type": "ItemList",
+                    itemListElement: [
+                        { "@type": "ListItem", position: 1, name: "Colombo VIP Tarmac Arrival" },
+                        { "@type": "ListItem", position: 2, name: "Kandy Sacred Kingdom by Helicopter" },
+                        { "@type": "ListItem", position: 3, name: "Ceylon Tea Country Estate Helipad Landing" },
+                        { "@type": "ListItem", position: 4, name: "Weligama Southern Coast Luxury Sanctuary" },
+                    ],
+                },
+            },
+            {
+                "@type": "BreadcrumbList",
+                itemListElement: [
+                    { "@type": "ListItem", position: 1, name: "Home", item: BASE_URL },
+                    { "@type": "ListItem", position: 2, name: "Imperial Helicopter Tour", item: `${BASE_URL}/imperial-helicopter` },
+                ],
+            },
+        ],
+    };
+
     return (
         <I18nProvider dictionary={dict}>
+            <script
+                type="application/ld+json"
+                dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+            />
             <MainLayout>
                 <ImperialHelicopterContent />
             </MainLayout>

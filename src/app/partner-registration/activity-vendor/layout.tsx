@@ -39,7 +39,7 @@ export async function generateMetadata(): Promise<Metadata> {
     const canonical = localizedUrl(PATH, locale);
 
     return {
-        title: copy.title,
+        title: { absolute: copy.title },
         description: copy.description,
         keywords: copy.keywords,
         robots: { index: true, follow: true, googleBot: { index: true, follow: true, "max-image-preview": "large", "max-snippet": -1 } },

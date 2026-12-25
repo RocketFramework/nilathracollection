@@ -12,39 +12,34 @@ export async function middleware(request: NextRequest) {
     }
 
     // --- I18N LOGIC for Non-Admin Routes ---
-    const excludedPaths = ['/admin', '/api', '/_next'];
+    const excludedPaths = ['/admin', '/admin-new', '/api', '/_next'];
     const isI18nPath = !excludedPaths.some(path => pathname.startsWith(path)) && !pathname.includes('.');
 
     // Clone request headers early so we can pass them in NextResponse.next()
     const requestHeaders = new Headers(request.headers);
-    let locale = request.cookies.get('NEXT_LOCALE')?.value;
 
-    const supportedLocales = ['de', 'fr', 'en'];
     const segments = pathname.split('/').filter(Boolean);
     let targetPathname = pathname;
-    let pathLocale: string | null = null;
+    let pathLocale: 'de' | 'fr' | null = null;
 
-    if (segments.length > 0 && supportedLocales.includes(segments[0])) {
+    // 301 redirect redundant /en/... URLs to canonical root /... URLs
+    if (isI18nPath && segments.length > 0 && segments[0] === 'en') {
+        const cleanUrl = request.nextUrl.clone();
+        cleanUrl.pathname = '/' + segments.slice(1).join('/');
+        return NextResponse.redirect(cleanUrl, 301);
+    }
+
+    if (segments.length > 0 && (segments[0] === 'de' || segments[0] === 'fr')) {
         pathLocale = segments[0];
         targetPathname = '/' + segments.slice(1).join('/');
         if (targetPathname === '') targetPathname = '/';
     }
 
+    // Strict URL-based locale (Google International SEO best practice):
+    // /de/... -> 'de', /fr/... -> 'fr', all unprefixed URLs -> 'en' (never serve DE/FR HTML on English URLs)
+    const locale = pathLocale || 'en';
     if (isI18nPath) {
-        if (pathLocale) {
-            locale = pathLocale;
-        } else if (!locale) {
-            // Attempt to auto-detect language
-            const country = (request as any).geo?.country || '';
-            if (country === 'DE' || country === 'AT' || country === 'CH') {
-                locale = 'de';
-            } else if (country === 'FR' || country === 'BE' || country === 'MC' || country === 'LU') {
-                locale = 'fr';
-            } else {
-                locale = 'en';
-            }
-        }
-        requestHeaders.set('x-locale', locale || 'en');
+        requestHeaders.set('x-locale', locale);
     }
 
     let supabaseResponse: NextResponse;
@@ -63,10 +58,6 @@ export async function middleware(request: NextRequest) {
                 headers: requestHeaders,
             }
         });
-    }
-
-    if (isI18nPath && locale) {
-        supabaseResponse.cookies.set('NEXT_LOCALE', locale, { path: '/', maxAge: 60 * 60 * 24 * 365 });
     }
 
     // --- AUTH LOGIC for Admin Routes ---

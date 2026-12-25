@@ -26,7 +26,7 @@ export async function generateMetadata(): Promise<Metadata> {
     const canonical = localizedUrl("/partner-registration", locale);
 
     return {
-        title: copy.title,
+        title: { absolute: copy.title },
         description: copy.description,
         robots: {
             index: true,

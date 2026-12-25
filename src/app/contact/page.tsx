@@ -3,7 +3,7 @@ import { Metadata } from "next";
 import { headers } from "next/headers";
 import { getDictionary } from "@/dictionaries";
 import { I18nProvider } from "@/components/I18nProvider";
-import { getRequestLocale, languageAlternates, localizedUrl } from "@/utils/seo-i18n";
+import { BASE_URL, getRequestLocale, languageAlternates, localizedUrl, ogLocale } from "@/utils/seo-i18n";
 
 type SearchParams = Promise<{ [key: string]: string | string[] | undefined }>;
 
@@ -32,33 +32,47 @@ export async function generateMetadata({
 
     const locale = await getRequestLocale();
     const canonical = localizedUrl("/contact", locale);
-    const languages = languageAlternates("/contact");
-
-    if (planName) {
-        return {
-            title: `Contact Concierge - ${planName}`,
-            description: `Design your bespoke ${planName.toLowerCase()} in Sri Lanka. Reach out to our 24/7 concierge team for discrete and personalized luxury travel planning.`,
-            alternates: {
-                canonical,
-                languages,
-            },
-            robots: {
-                index: !hasParams,
-                follow: true,
-            },
-        };
-    }
+    const ogImage = `${BASE_URL}/images/luxury_resort_sunset.avif`;
+    const title = planName
+        ? `Contact Concierge - ${planName}`
+        : "Contact Concierge | Personalized Luxury Travel Assistance";
+    const description = planName
+        ? `Design your bespoke ${planName.toLowerCase()} in Sri Lanka. Reach out to our 24/7 concierge team for discrete and personalized luxury travel planning.`
+        : "Reach out to our 24/7 concierge team to design your legacy journey in Sri Lanka. Discrete and elegant service for discerning travelers.";
 
     return {
-        title: "Contact Concierge | Personalized Luxury Travel Assistance",
-        description: "Reach out to our 24/7 concierge team to design your legacy journey in Sri Lanka. Discrete and elegant service for discerning travelers.",
+        title,
+        description,
         alternates: {
             canonical,
-            languages,
+            // Omit hreflang on noindex parameterized URLs (?plan=...) to prevent non-self-referencing hreflang errors
+            ...(hasParams ? {} : { languages: languageAlternates("/contact") }),
         },
         robots: {
             index: !hasParams,
             follow: true,
+        },
+        openGraph: {
+            title: `${title} | Nilathra Collection`,
+            description,
+            url: canonical,
+            siteName: "Nilathra Collection",
+            locale: ogLocale(locale),
+            type: "website",
+            images: [
+                {
+                    url: ogImage,
+                    width: 1200,
+                    height: 630,
+                    alt: "Nilathra Collection 24/7 Luxury Concierge Sri Lanka",
+                },
+            ],
+        },
+        twitter: {
+            card: "summary_large_image",
+            title: `${title} | Nilathra Collection`,
+            description,
+            images: [ogImage],
         },
     };
 }

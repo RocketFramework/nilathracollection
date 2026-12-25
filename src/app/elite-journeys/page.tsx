@@ -1,4 +1,4 @@
-import { withLocalizedCanonical } from "@/utils/seo-i18n";
+import { BASE_URL, withLocalizedCanonical } from "@/utils/seo-i18n";
 import MainLayout from "@/components/layout/MainLayout";
 import EliteJourneysContent from "./EliteJourneysContent";
 import { Metadata } from "next";
@@ -37,9 +37,38 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default function EliteJourneysPage() {
+    const jsonLd = {
+        "@context": "https://schema.org",
+        "@graph": [
+            {
+                "@type": "TouristTrip",
+                "@id": `${BASE_URL}/elite-journeys#trip`,
+                name: "Elite Journeys — 7-Night Signature Luxury Sri Lanka Itinerary",
+                description:
+                    "Signature 7-night / 8-day private luxury Sri Lanka itinerary through Colombo, the Cultural Triangle, Kandy, Nuwara Eliya tea estates, and Galle Fort.",
+                url: `${BASE_URL}/elite-journeys`,
+                provider: { "@id": `${BASE_URL}/#organization` },
+                touristType: ["Luxury Couples", "Discerning Families", "Boutique Heritage Travelers"],
+            },
+            {
+                "@type": "BreadcrumbList",
+                itemListElement: [
+                    { "@type": "ListItem", position: 1, name: "Home", item: BASE_URL },
+                    { "@type": "ListItem", position: 2, name: "Elite Journeys", item: `${BASE_URL}/elite-journeys` },
+                ],
+            },
+        ],
+    };
+
     return (
-        <MainLayout>
-            <EliteJourneysContent />
-        </MainLayout>
+        <>
+            <script
+                type="application/ld+json"
+                dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+            />
+            <MainLayout>
+                <EliteJourneysContent />
+            </MainLayout>
+        </>
     );
 }

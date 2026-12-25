@@ -876,32 +876,6 @@ export default function HomeClient() {
           </div>
         </div>
       </section>
-
-      {/* Structured Data (Schema.org) */}
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{
-          __html: JSON.stringify({
-            "@context": "https://schema.org",
-            "@type": "TravelAgency",
-            "@id": "https://www.nilathra.com/#organization",
-            "name": "Nilathra Collection",
-            "description": "The best travel agency in Sri Lanka specializing in luxury, curated, and VIP travel experiences.",
-            "url": "https://www.nilathra.com",
-            "telephone": "+94777278282",
-            "address": {
-              "@type": "PostalAddress",
-              "streetAddress": "2nd Floor, No, Lotus Tower, 275 Nawala Rd",
-              "addressLocality": "Sri Jayawardenepura Kotte",
-              "addressRegion": "Western Province",
-              "postalCode": "10250",
-              "addressCountry": "LK"
-            },
-            "image": "https://www.nilathra.com/images/luxury_resort_sunset.avif",
-            "priceRange": "$$$$$"
-          }),
-        }}
-      />
     </MainLayout>
   );
 }

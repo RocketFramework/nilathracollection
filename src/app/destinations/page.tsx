@@ -1,4 +1,4 @@
-import { withLocalizedCanonical } from "@/utils/seo-i18n";
+import { BASE_URL, localizedUrl, SupportedLocale, withLocalizedCanonical } from "@/utils/seo-i18n";
 import MainLayout from "@/components/layout/MainLayout";
 import DestinationsContent from "./DestinationsContent";
 import { Metadata } from "next";
@@ -41,11 +41,62 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default async function DestinationsPage() {
     const headersList = await headers();
-    const locale = headersList.get('x-locale') || 'en';
+    const locale = (headersList.get('x-locale') || 'en') as SupportedLocale;
     const dict = await getDictionary(locale);
+    const canonical = localizedUrl("/destinations", locale);
+
+    const destinationItems = [
+        { slug: "sigiriya", name: "Sigiriya & Cultural Triangle" },
+        { slug: "galle", name: "Galle Fort & South Coast" },
+        { slug: "yala", name: "Yala Wildlife Sanctuary" },
+        { slug: "kandy", name: "Kandy Sacred Kingdom" },
+        { slug: "colombo", name: "Colombo Sovereign Capital" },
+        { slug: "ella", name: "Ella & Central Highlands" },
+        { slug: "weligama-mirissa", name: "Weligama & Mirissa" },
+        { slug: "nuwara-eliya", name: "Nuwara Eliya & Ceylon Tea Country" },
+        { slug: "trincomalee", name: "Trincomalee East Coast" },
+    ];
+
+    const jsonLd = {
+        "@context": "https://schema.org",
+        "@graph": [
+            {
+                "@type": "CollectionPage",
+                "@id": `${canonical}#collection`,
+                name: "Luxury Travel Destinations in Sri Lanka — Nilathra Collection",
+                url: canonical,
+                description:
+                    "Explore Sri Lanka's premier luxury destinations curated by Nilathra Collection: Sigiriya, Galle Fort, Yala, Kandy, Ella, Nuwara Eliya, Weligama & Mirissa, Trincomalee, and Colombo.",
+                isPartOf: { "@id": `${BASE_URL}/#website` },
+            },
+            {
+                "@type": "ItemList",
+                "@id": `${canonical}#itemlist`,
+                numberOfItems: destinationItems.length,
+                itemListElement: destinationItems.map((d, idx) => ({
+                    "@type": "ListItem",
+                    position: idx + 1,
+                    name: d.name,
+                    url: localizedUrl(`/destinations/${d.slug}`, locale),
+                })),
+            },
+            {
+                "@type": "BreadcrumbList",
+                "@id": `${canonical}#breadcrumb`,
+                itemListElement: [
+                    { "@type": "ListItem", position: 1, name: "Home", item: localizedUrl("/", locale) },
+                    { "@type": "ListItem", position: 2, name: "Destinations", item: canonical },
+                ],
+            },
+        ],
+    };
 
     return (
         <I18nProvider dictionary={dict}>
+            <script
+                type="application/ld+json"
+                dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+            />
             <MainLayout>
                 <DestinationsContent />
             </MainLayout>

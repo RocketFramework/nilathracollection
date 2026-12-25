@@ -85,7 +85,7 @@ export default function ThankYouPage() {
                         </Link>
                         <Link
                             id="btn-view-packages"
-                            href="/packages"
+                            href="/plans"
                             className="luxury-button-outline w-full sm:w-auto inline-flex items-center justify-center gap-2"
                         >
                             <Compass size={16} /> Explore Packages
