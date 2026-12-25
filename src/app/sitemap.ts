@@ -8,43 +8,57 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     const baseUrl = 'https://www.nilathra.com';
     const locales = ['en', 'de', 'fr'];
 
-    // Static routes with individual priorities & update frequencies
-    const staticRoutesConfig: Array<{ path: string; priority: number; changeFreq: 'daily' | 'weekly' | 'monthly' }> = [
-        { path: '', priority: 1.0, changeFreq: 'daily' },
-        { path: '/for-vip', priority: 0.95, changeFreq: 'weekly' },
-        { path: '/plans/ultra-vip', priority: 0.95, changeFreq: 'weekly' },
-        { path: '/custom-plan', priority: 0.95, changeFreq: 'weekly' },
-        { path: '/destinations', priority: 0.90, changeFreq: 'weekly' },
-        { path: '/plans', priority: 0.90, changeFreq: 'weekly' },
-        { path: '/about', priority: 0.85, changeFreq: 'monthly' },
-        { path: '/about/leadership', priority: 0.85, changeFreq: 'monthly' },
-        { path: '/elite-journeys', priority: 0.85, changeFreq: 'monthly' },
-        { path: '/imperial-helicopter', priority: 0.85, changeFreq: 'monthly' },
-        { path: '/wild-ceylon', priority: 0.85, changeFreq: 'monthly' },
-        { path: '/plans/luxury', priority: 0.80, changeFreq: 'monthly' },
-        { path: '/plans/premium', priority: 0.80, changeFreq: 'monthly' },
-        { path: '/plans/regular', priority: 0.80, changeFreq: 'monthly' },
-        { path: '/plans/compare', priority: 0.80, changeFreq: 'monthly' },
-        { path: '/contact', priority: 0.80, changeFreq: 'monthly' },
-        { path: '/blog', priority: 0.90, changeFreq: 'daily' },
-        { path: '/partner-registration', priority: 0.80, changeFreq: 'monthly' },
-        { path: '/partner-registration/transport-provider', priority: 0.75, changeFreq: 'monthly' },
-        { path: '/partner-registration/activity-vendor', priority: 0.75, changeFreq: 'monthly' },
-        { path: '/partner-registration/chauffeur', priority: 0.75, changeFreq: 'monthly' },
-        { path: '/partner-registration/tour-guide', priority: 0.75, changeFreq: 'monthly' },
-        { path: '/testimonials/david-montgomery', priority: 0.85, changeFreq: 'monthly' },
-        { path: '/testimonials/dr-julian-clara-von-berg', priority: 0.85, changeFreq: 'monthly' },
-        { path: '/testimonials/jean-luc-camille-laurent', priority: 0.85, changeFreq: 'monthly' },
-        { path: '/careers', priority: 0.50, changeFreq: 'monthly' },
-        { path: '/reference', priority: 0.50, changeFreq: 'monthly' },
-        { path: '/booking-conditions', priority: 0.40, changeFreq: 'monthly' },
-        { path: '/privacy', priority: 0.30, changeFreq: 'monthly' },
-        { path: '/terms', priority: 0.30, changeFreq: 'monthly' },
+    // Static routes: only emit /de and /fr alternates for pages with real DE/FR translations
+    const staticRoutesConfig: Array<{
+        path: string;
+        priority: number;
+        changeFreq: 'daily' | 'weekly' | 'monthly';
+        localized: boolean;
+    }> = [
+        { path: '', priority: 1.0, changeFreq: 'daily', localized: true },
+        { path: '/for-vip', priority: 0.95, changeFreq: 'weekly', localized: true },
+        { path: '/plans/ultra-vip', priority: 0.95, changeFreq: 'weekly', localized: true },
+        { path: '/custom-plan', priority: 0.95, changeFreq: 'weekly', localized: true },
+        { path: '/destinations', priority: 0.90, changeFreq: 'weekly', localized: true },
+        { path: '/plans', priority: 0.90, changeFreq: 'weekly', localized: true },
+        { path: '/about', priority: 0.85, changeFreq: 'monthly', localized: false },
+        { path: '/about/leadership', priority: 0.85, changeFreq: 'monthly', localized: false },
+        { path: '/elite-journeys', priority: 0.85, changeFreq: 'monthly', localized: false },
+        { path: '/imperial-helicopter', priority: 0.85, changeFreq: 'monthly', localized: false },
+        { path: '/wild-ceylon', priority: 0.85, changeFreq: 'monthly', localized: false },
+        { path: '/plans/luxury', priority: 0.80, changeFreq: 'monthly', localized: true },
+        { path: '/plans/premium', priority: 0.80, changeFreq: 'monthly', localized: true },
+        { path: '/plans/regular', priority: 0.80, changeFreq: 'monthly', localized: true },
+        { path: '/plans/compare', priority: 0.80, changeFreq: 'monthly', localized: true },
+        { path: '/contact', priority: 0.80, changeFreq: 'monthly', localized: true },
+        { path: '/blog', priority: 0.90, changeFreq: 'daily', localized: true },
+        { path: '/partner-registration', priority: 0.80, changeFreq: 'monthly', localized: true },
+        { path: '/partner-registration/transport-provider', priority: 0.75, changeFreq: 'monthly', localized: true },
+        { path: '/partner-registration/activity-vendor', priority: 0.75, changeFreq: 'monthly', localized: true },
+        { path: '/partner-registration/chauffeur', priority: 0.75, changeFreq: 'monthly', localized: true },
+        { path: '/partner-registration/tour-guide', priority: 0.75, changeFreq: 'monthly', localized: true },
+        { path: '/testimonials/david-montgomery', priority: 0.85, changeFreq: 'monthly', localized: false },
+        { path: '/testimonials/dr-julian-clara-von-berg', priority: 0.85, changeFreq: 'monthly', localized: false },
+        { path: '/testimonials/jean-luc-camille-laurent', priority: 0.85, changeFreq: 'monthly', localized: false },
+        { path: '/careers', priority: 0.50, changeFreq: 'monthly', localized: false },
+        { path: '/reference', priority: 0.50, changeFreq: 'monthly', localized: false },
+        { path: '/booking-conditions', priority: 0.40, changeFreq: 'monthly', localized: false },
+        { path: '/privacy', priority: 0.30, changeFreq: 'monthly', localized: false },
+        { path: '/terms', priority: 0.30, changeFreq: 'monthly', localized: false },
     ];
 
     const staticRoutes: MetadataRoute.Sitemap = [];
 
     staticRoutesConfig.forEach((item) => {
+        if (!item.localized) {
+            staticRoutes.push({
+                url: `${baseUrl}${item.path}`,
+                lastModified: new Date(),
+                changeFrequency: item.changeFreq,
+                priority: item.priority,
+            });
+            return;
+        }
         locales.forEach((lang) => {
             const pathWithLang = lang === 'en' ? item.path : `/${lang}${item.path}`;
             staticRoutes.push({
@@ -93,7 +107,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         });
     });
 
-    // Dynamic blog routes (All Articles across all languages, including embedded images for image indexing)
+    // Dynamic blog routes (English-only canonical URLs — no duplicate /de or /fr entries)
     const blogRoutes: MetadataRoute.Sitemap = [];
 
     blogPosts.forEach((post) => {
@@ -105,24 +119,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         ].map((m) => (m[1].startsWith('http') ? m[1] : `${baseUrl}${m[1]}`));
         const postImages = Array.from(new Set([heroUrl, ...embeddedImages]));
 
-        locales.forEach((lang) => {
-            const relPath = `/blog/${post.slug}`;
-            const pathWithLang = lang === 'en' ? relPath : `/${lang}${relPath}`;
-            blogRoutes.push({
-                url: `${baseUrl}${pathWithLang}`,
-                lastModified: safeDate,
-                changeFrequency: 'weekly',
-                priority: 0.80,
-                images: postImages,
-                alternates: {
-                    languages: {
-                        'x-default': `${baseUrl}${relPath}`,
-                        en: `${baseUrl}${relPath}`,
-                        de: `${baseUrl}/de${relPath}`,
-                        fr: `${baseUrl}/fr${relPath}`,
-                    },
-                },
-            });
+        blogRoutes.push({
+            url: `${baseUrl}/blog/${post.slug}`,
+            lastModified: safeDate,
+            changeFrequency: 'weekly',
+            priority: 0.85,
+            images: postImages,
         });
     });
 

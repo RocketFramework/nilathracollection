@@ -56,9 +56,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
         };
     }
 
-    const locale = await getRequestLocale();
-    const relPath = `/blog/${post.slug}`;
-    const canonicalUrl = localizedUrl(relPath, locale);
+    // Blog articles are authored in English; always point canonical to the single English URL
+    // so /de/blog/... and /fr/blog/... never trigger duplicate canonical warnings in Google Search Console.
+    const canonicalUrl = `${BASE_URL}/blog/${post.slug}`;
     const absoluteImage = post.image.startsWith("http") ? post.image : `${BASE_URL}${post.image}`;
     const publishedIso = toIsoDate(post.date);
 
@@ -81,7 +81,6 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
         },
         alternates: {
             canonical: canonicalUrl,
-            languages: languageAlternates(relPath),
             types: {
                 "application/rss+xml": `${BASE_URL}/blog/feed.xml`,
             },
@@ -91,7 +90,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
             description: post.excerpt,
             url: canonicalUrl,
             siteName: "Nilathra Collection",
-            locale: ogLocale(locale),
+            locale: "en_US",
             images: [
                 {
                     url: absoluteImage,
@@ -139,8 +138,7 @@ export default async function BlogPostPage({ params }: Props) {
         .slice(0, 3)
         .map((x) => x.post);
 
-    const locale = await getRequestLocale();
-    const canonicalUrl = localizedUrl(`/blog/${post.slug}`, locale);
+    const canonicalUrl = `${BASE_URL}/blog/${post.slug}`;
     const publishedIso = toIsoDate(post.date);
     const heroImage = post.image.startsWith("http") ? post.image : `${BASE_URL}${post.image}`;
     const allImages = Array.from(new Set([heroImage, ...extractContentImages(post.content)]));
@@ -186,16 +184,16 @@ export default async function BlogPostPage({ params }: Props) {
             },
             ...(youtubeIds.length > 0
                 ? {
-                      video: youtubeIds.map((vid) => ({
-                          "@type": "VideoObject",
-                          name: post.title,
-                          description: post.excerpt,
-                          thumbnailUrl: `https://img.youtube.com/vi/${vid}/hqdefault.jpg`,
-                          embedUrl: `https://www.youtube.com/embed/${vid}`,
-                          contentUrl: `https://www.youtube.com/watch?v=${vid}`,
-                          uploadDate: publishedIso,
-                      })),
-                  }
+                    video: youtubeIds.map((vid) => ({
+                        "@type": "VideoObject",
+                        name: post.title,
+                        description: post.excerpt,
+                        thumbnailUrl: `https://img.youtube.com/vi/${vid}/hqdefault.jpg`,
+                        embedUrl: `https://www.youtube.com/embed/${vid}`,
+                        contentUrl: `https://www.youtube.com/watch?v=${vid}`,
+                        uploadDate: publishedIso,
+                    })),
+                }
                 : {}),
         },
         {

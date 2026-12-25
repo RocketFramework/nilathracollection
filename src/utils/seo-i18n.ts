@@ -44,15 +44,58 @@ export function languageAlternates(path: string) {
     };
 }
 
+const ENGLISH_ONLY_PREFIXES = [
+    "/about",
+    "/booking-conditions",
+    "/careers",
+    "/contact/thank-you",
+    "/data-deletion",
+    "/elite-journeys",
+    "/imperial-helicopter",
+    "/privacy",
+    "/reference",
+    "/terms",
+    "/testimonials",
+    "/wild-ceylon",
+];
+
+export function isEnglishOnlyPath(path: string): boolean {
+    const clean = path.startsWith("/") ? path : `/${path}`;
+    return ENGLISH_ONLY_PREFIXES.some((prefix) => clean === prefix || clean.startsWith(`${prefix}/`));
+}
+
 export async function withLocalizedCanonical(path: string, base: Metadata): Promise<Metadata> {
+    const clean = path.startsWith("/") ? path : `/${path}`;
+
+    // For English-only pages, always point canonical to the single English URL
+    // so Google never flags /de/... or /fr/... as "Duplicate, Google chose different canonical than user".
+    if (isEnglishOnlyPath(clean)) {
+        const canonical = `${BASE_URL}${clean}`;
+        return {
+            ...base,
+            alternates: {
+                ...base.alternates,
+                canonical,
+                languages: undefined,
+            },
+            openGraph: base.openGraph
+                ? {
+                      ...base.openGraph,
+                      url: canonical,
+                      locale: "en_US",
+                  }
+                : undefined,
+        };
+    }
+
     const locale = await getRequestLocale();
-    const canonical = localizedUrl(path, locale);
+    const canonical = localizedUrl(clean, locale);
     return {
         ...base,
         alternates: {
             ...base.alternates,
             canonical,
-            languages: languageAlternates(path),
+            languages: languageAlternates(clean),
         },
         openGraph: base.openGraph
             ? {
