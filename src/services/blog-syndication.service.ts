@@ -1,4 +1,5 @@
 import { BlogDraftOutputDTO } from '@/dtos/ai-workforce.dto';
+import { BloggerPublisherService } from '@/services/blogger-publisher.service';
 
 const SITE_ORIGIN = 'https://www.nilathra.com';
 
@@ -6,6 +7,11 @@ export interface BlogSyndicationResult {
   sent: boolean;
   skipped?: boolean;
   canonicalUrl: string;
+  pinterestRssUrl: string;
+  bloggerPublished?: boolean;
+  bloggerPostUrl?: string;
+  bloggerBlogName?: string | null;
+  bloggerError?: string;
   webhookTarget?: 'BLOG_SYNDICATION_WEBHOOK_URL' | 'LINKEDIN_WEBHOOK_URL';
 }
 
@@ -25,8 +31,6 @@ export class BlogSyndicationService {
   } {
     const dedicated = process.env.BLOG_SYNDICATION_WEBHOOK_URL?.trim();
     if (dedicated) return { url: dedicated, target: 'BLOG_SYNDICATION_WEBHOOK_URL' };
-    const shared = process.env.LINKEDIN_WEBHOOK_URL?.trim();
-    if (shared) return { url: shared, target: 'LINKEDIN_WEBHOOK_URL' };
     return { url: '', target: null };
   }
 
@@ -56,19 +60,17 @@ export class BlogSyndicationService {
   }
 
   /**
-   * Sends a structured `blog_published` event to Make.com (reusing LINKEDIN_WEBHOOK_URL
-   * or dedicated BLOG_SYNDICATION_WEBHOOK_URL) for Pinterest, Facebook, Blogger,
-   * WordPress.com, and Beehiiv syndication.
+   * Syndicates a newly published Nilathra Journal post directly from Vercel (no Make.com required):
+   * 1) Google Blogger API v3 (direct publish with teaser HTML, hero image, canonical backlink & labels)
+   * 2) Pinterest native RSS auto-publish via https://www.nilathra.com/blog/rss.xml
+   * 3) Optional legacy webhook if BLOG_SYNDICATION_WEBHOOK_URL is still configured.
    */
   static async syndicateBlogPost(
     draft: BlogDraftOutputDTO,
     slug: string
   ): Promise<BlogSyndicationResult> {
     const canonicalUrl = `${SITE_ORIGIN}/blog/${slug.replace(/^\/+/, '')}`;
-    const cfg = this.getWebhookConfig();
-    if (!cfg.url || !cfg.target) {
-      return { sent: false, skipped: true, canonicalUrl };
-    }
+    const pinterestRssUrl = `${SITE_ORIGIN}/blog/rss.xml`;
 
     const heroImageUrl = this.toAbsoluteUrl(draft.image);
     const tags = this.buildTags(draft);
@@ -86,7 +88,7 @@ export class BlogSyndicationService {
     ]
       .filter(Boolean)
       .join('\n\n')
-      .slice(0, 500); // Fits Pinterest's 500-char description limit cleanly
+      .slice(0, 500);
 
     const teaserHtml = [
       `<p><img src="${escapeHtml(heroImageUrl)}" alt="${escapeHtml(draft.title)}" style="max-width:100%;border-radius:8px;" /></p>`,
@@ -97,47 +99,88 @@ export class BlogSyndicationService {
       .filter(Boolean)
       .join('\n');
 
-    const res = await fetch(cfg.url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        // Unified Make.com schema (matches LinkedIn webhook fields cleanly with zero redetermination needed)
-        target: 'blog_syndication',
-        company: 'Nilathra Collection',
-        title: draft.title.slice(0, 100), // Fits Pinterest's 100-char title limit cleanly
-        commentary: socialCaption,        // Pinterest Description / Facebook Post
-        hook: excerpt,
-        body: teaserHtml,                 // Blogger / WordPress.com / Beehiiv teaser HTML
-        hashtags: tags,
-        linkUrl: canonicalUrl,            // Pinterest Link / Facebook Link
-        imageUrl: heroImageUrl,           // Pinterest Image URL
-        // Extra explicit fields
-        eventType: 'blog_published',
-        source: 'nilathra-ai-workforce',
-        agent: 'aria-blog-writer',
-        fullTitle: draft.title,
-        slug,
-        canonicalUrl,
-        heroImageUrl,
-        excerpt,
-        socialCaption,
-        teaserHtml,
-        category: draft.category || 'Luxury Travel',
-        tags,
-        tagsCsv: tags.join(', '),
-        publishedAt: new Date().toISOString(),
-      }),
-    });
+    // 1. Direct Google Blogger API v3 publish (when connected)
+    let bloggerPublished = false;
+    let bloggerPostUrl: string | undefined;
+    let bloggerBlogName: string | null | undefined;
+    let bloggerError: string | undefined;
 
-    if (!res.ok) {
-      const errBody = await res.text().catch(() => '');
-      throw new Error(`Blog syndication webhook failed (${res.status}): ${errBody || res.statusText}`);
+    try {
+      const bloggerStatus = await BloggerPublisherService.getConnectionStatus();
+      if (bloggerStatus.connected) {
+        const bRes = await BloggerPublisherService.publishPost({
+          title: draft.title,
+          contentHtml: teaserHtml,
+          labels: tags,
+        });
+        bloggerPublished = bRes.published;
+        bloggerPostUrl = bRes.postUrl;
+        bloggerBlogName = bRes.blogName;
+        bloggerError = bRes.error;
+      }
+    } catch (err: any) {
+      bloggerError = err?.message || 'Blogger publish failed';
+      console.error('Direct Blogger publish error:', err);
+    }
+
+    // 2. Optional legacy Make.com webhook (only if BLOG_SYNDICATION_WEBHOOK_URL is explicitly set)
+    let webhookSent = false;
+    let webhookTarget: 'BLOG_SYNDICATION_WEBHOOK_URL' | 'LINKEDIN_WEBHOOK_URL' | undefined;
+    const cfg = this.getWebhookConfig();
+    if (cfg.url && cfg.target) {
+      const res = await fetch(cfg.url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          target: 'blog_syndication',
+          company: 'Nilathra Collection',
+          title: draft.title.slice(0, 100),
+          commentary: socialCaption,
+          hook: excerpt,
+          body: teaserHtml,
+          hashtags: tags,
+          linkUrl: canonicalUrl,
+          imageUrl: heroImageUrl,
+          eventType: 'blog_published',
+          source: 'nilathra-ai-workforce',
+          agent: 'aria-blog-writer',
+          fullTitle: draft.title,
+          slug,
+          canonicalUrl,
+          heroImageUrl,
+          excerpt,
+          socialCaption,
+          teaserHtml,
+          category: draft.category || 'Luxury Travel',
+          tags,
+          tagsCsv: tags.join(', '),
+          publishedAt: new Date().toISOString(),
+        }),
+      });
+
+      if (!res.ok) {
+        const errBody = await res.text().catch(() => '');
+        throw new Error(`Blog syndication webhook failed (${res.status}): ${errBody || res.statusText}`);
+      }
+      webhookSent = true;
+      webhookTarget = cfg.target;
+    }
+
+    // If Blogger failed and no webhook was sent, surface the error clearly
+    if (!bloggerPublished && !webhookSent && bloggerError) {
+      throw new Error(`Blogger publishing failed: ${bloggerError}`);
     }
 
     return {
-      sent: true,
+      sent: bloggerPublished || webhookSent,
+      skipped: !bloggerPublished && !webhookSent,
       canonicalUrl,
-      webhookTarget: cfg.target,
+      pinterestRssUrl,
+      bloggerPublished,
+      bloggerPostUrl,
+      bloggerBlogName,
+      bloggerError,
+      webhookTarget,
     };
   }
 }

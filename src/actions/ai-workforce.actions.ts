@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { AiWorkforceService } from '@/services/ai-workforce.service';
 import { BlogService } from '@/services/blog.service';
 import { LinkedInPublisherService } from '@/services/linkedin-publisher.service';
+import { BloggerPublisherService } from '@/services/blogger-publisher.service';
 import { FacebookPageService } from '@/services/facebook-page.service';
 import { GoogleTrendsService } from '@/services/google-trends.service';
 import { GoogleTrendsResearchResultDTO, TrendCountryCode } from '@/dtos/google-trends.dto';
@@ -109,6 +110,7 @@ export async function approveAndPublishBlogRunAction(runId: string, editedDraft?
     revalidatePath(`/blog/${result.slug}`);
     revalidatePath('/sitemap.xml');
     revalidatePath('/blog/feed.xml');
+    revalidatePath('/blog/rss.xml');
     revalidatePath('/llms-full.txt');
     return { success: true, run: result.run, slug: result.slug };
   } catch (e: any) {
@@ -120,9 +122,35 @@ export async function syndicateBlogRunAction(runId: string) {
   try {
     const result = await AiWorkforceService.syndicatePublishedBlogRun(runId);
     revalidatePath('/admin/ai-workforce');
+    revalidatePath('/blog/rss.xml');
     return { success: true, run: result.run, canonicalUrl: result.canonicalUrl };
   } catch (e: any) {
     return { success: false, error: e?.message || 'Failed to syndicate blog post.' };
+  }
+}
+
+export async function getBloggerConnectionStatusAction() {
+  try {
+    await AiWorkforceService.assertAdminAccess();
+    const status = await BloggerPublisherService.getConnectionStatus();
+    return { success: true, status };
+  } catch (e: any) {
+    return {
+      success: false,
+      error: e?.message || 'Failed to check Blogger status.',
+      status: { connected: false, blogId: null, blogName: null, blogUrl: null, hasGoogleOAuthCreds: false, source: null },
+    };
+  }
+}
+
+export async function disconnectBloggerAction() {
+  try {
+    await AiWorkforceService.assertAdminAccess();
+    await BloggerPublisherService.disconnect();
+    revalidatePath('/admin/ai-workforce');
+    return { success: true };
+  } catch (e: any) {
+    return { success: false, error: e?.message || 'Failed to disconnect Blogger.' };
   }
 }
 

@@ -67,6 +67,8 @@ import {
   runGeneralAgentTaskAction,
   uploadBlogAgentImageAction,
   triggerAutonomousBlogRunAction,
+  getBloggerConnectionStatusAction,
+  disconnectBloggerAction,
 } from '@/actions/ai-workforce.actions';
 
 interface Props {
@@ -201,6 +203,38 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
     selectedAgent &&
       (selectedAgent.slug === 'blog-writer' || selectedAgent.allowed_tools.includes('draft_blog_post'))
   );
+
+  const [bloggerStatus, setBloggerStatus] = useState<{
+    connected: boolean;
+    blogId: string | null;
+    blogName: string | null;
+    blogUrl: string | null;
+    hasGoogleOAuthCreds: boolean;
+    source: 'oauth' | 'env' | null;
+  } | null>(null);
+  const [disconnectingBlogger, setDisconnectingBlogger] = useState(false);
+  const [copiedRssUrl, setCopiedRssUrl] = useState(false);
+
+  useEffect(() => {
+    if (!isBlogWriter) return;
+    let active = true;
+    getBloggerConnectionStatusAction()
+      .then((res) => {
+        if (active && res.success) setBloggerStatus(res.status);
+      })
+      .catch(() => {});
+    if (typeof window !== 'undefined') {
+      const sp = new URLSearchParams(window.location.search);
+      const b = sp.get('blogger');
+      if (b === 'connected') {
+        setSuccessBanner('Blogger connected! Aria will now auto-publish directly to Blogger without Make.com.');
+      } else if (b === 'error') {
+        const reason = sp.get('reason') || 'unknown_error';
+        setErrorBanner(`Could not connect Blogger: ${reason}`);
+      }
+    }
+    return () => { active = false; };
+  }, [isBlogWriter]);
 
   const isLinkedInAgent = Boolean(
     selectedAgent &&
@@ -758,6 +792,111 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
                 <div className="p-6 space-y-6">
                   {isBlogWriter ? (
                     <>
+                      {/* Direct Syndication Bar: Google Blogger API v3 + Pinterest RSS (No Make.com) */}
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <div className="rounded-2xl border border-neutral-200 bg-white p-3.5 flex items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className={`h-2 w-2 rounded-full ${bloggerStatus?.connected ? 'bg-emerald-500' : 'bg-amber-400'}`} />
+                              <span className="text-[11px] font-bold uppercase tracking-wider text-neutral-800">
+                                Direct Blogger Publishing
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-neutral-500 mt-0.5 truncate">
+                              {bloggerStatus?.connected
+                                ? `Connected: ${bloggerStatus.blogName || bloggerStatus.blogId} (Auto-publishes on blog publish)`
+                                : 'Connect Google Blogger once to auto-publish directly from Vercel (no Make.com).'}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {bloggerStatus?.connected ? (
+                              <>
+                                {bloggerStatus.blogUrl && (
+                                  <a
+                                    href={bloggerStatus.blogUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="px-2.5 py-1.5 rounded-lg border border-neutral-200 hover:bg-neutral-50 text-[11px] font-semibold text-neutral-700"
+                                  >
+                                    Open
+                                  </a>
+                                )}
+                                <a
+                                  href="/api/integrations/blogger/connect"
+                                  className="px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-[11px] font-semibold text-emerald-800"
+                                >
+                                  Reconnect
+                                </a>
+                                {bloggerStatus.source === 'oauth' && (
+                                  <button
+                                    type="button"
+                                    disabled={disconnectingBlogger}
+                                    onClick={async () => {
+                                      if (!window.confirm('Disconnect direct Blogger publishing?')) return;
+                                      setDisconnectingBlogger(true);
+                                      try {
+                                        const res = await disconnectBloggerAction();
+                                        if (res.success) {
+                                          setBloggerStatus((prev) => prev ? { ...prev, connected: false, blogId: null, blogName: null, blogUrl: null, source: null } : null);
+                                          notifySuccess('Disconnected Blogger.');
+                                        }
+                                      } finally {
+                                        setDisconnectingBlogger(false);
+                                      }
+                                    }}
+                                    className="px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-[11px] font-semibold text-rose-700 cursor-pointer disabled:opacity-50"
+                                  >
+                                    Disconnect
+                                  </button>
+                                )}
+                              </>
+                            ) : (
+                              <a
+                                href="/api/integrations/blogger/connect"
+                                className="px-3 py-1.5 rounded-xl bg-[#0F2421] hover:bg-[#193B36] text-white text-[11px] font-bold shadow-xs"
+                              >
+                                Connect Blogger
+                              </a>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="rounded-2xl border border-neutral-200 bg-white p-3.5 flex items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                              <span className="text-[11px] font-bold uppercase tracking-wider text-neutral-800">
+                                Pinterest Auto-Publish RSS Feed
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-neutral-500 mt-0.5 truncate font-mono">
+                              https://www.nilathra.com/blog/rss.xml
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                navigator.clipboard?.writeText('https://www.nilathra.com/blog/rss.xml').catch(() => {});
+                                setCopiedRssUrl(true);
+                                setTimeout(() => setCopiedRssUrl(false), 1800);
+                              }}
+                              className="px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-[11px] font-bold text-emerald-800 cursor-pointer"
+                            >
+                              {copiedRssUrl ? 'Copied ✓' : 'Copy RSS URL'}
+                            </button>
+                            <a
+                              href="/blog/rss.xml"
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-2.5 py-1.5 rounded-lg border border-neutral-200 hover:bg-neutral-50 text-[11px] font-semibold text-neutral-700"
+                            >
+                              Preview
+                            </a>
+                          </div>
+                        </div>
+                      </div>
+
                       {/* Toggle between New Brief and Active Draft */}
                       {!activeRun ? (
                         <form onSubmit={handleGenerateBlogDraft} className="space-y-4">
