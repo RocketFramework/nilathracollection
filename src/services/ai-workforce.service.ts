@@ -471,11 +471,27 @@ export class AiWorkforceService {
       throw new Error('Please provide a blog topic or working title.');
     }
 
-    const existingPosts = await BlogService.getAllPublishedPosts();
+    const [existingPosts, uploadedLibrary] = await Promise.all([
+      BlogService.getAllPublishedPosts(),
+      BlogService.listBlogLibraryImages({ activeOnly: true, skipAuthCheck: true }).catch(() => []),
+    ]);
     const existingCatalog = existingPosts
       .slice(0, 25)
       .map((p) => `- "${p.title}" (/blog/${p.slug}) [${p.category}]`)
       .join('\n');
+
+    const inlineImagePool = [
+      ...uploadedLibrary
+        .filter((img) => img.image_url !== brief.heroImage)
+        .slice(0, 25)
+        .map(
+          (img) =>
+            `- ${img.image_url} (${img.title}${img.theme_tags ? ` | Tags: ${img.theme_tags}` : ''}${img.used_count === 0 ? ' | UNUSED' : ''})`
+        ),
+      ...this.CURATED_HERO_IMAGES.filter((h) => h.url !== brief.heroImage).map(
+        (h) => `- ${h.url} (${h.theme})`
+      ),
+    ].join('\n');
 
     const systemPrompt = [
       agent.persona_prompt,
@@ -488,6 +504,12 @@ export class AiWorkforceService {
       '',
       '## Existing Published Articles on Nilathra Journal (do not duplicate; link naturally where relevant)',
       existingCatalog,
+      '',
+      '## Available Inline Article Images (embed 2-3 matching photos between ## H2 sections using Markdown `![Descriptive editorial caption](EXACT_URL)` — ONLY use exact URLs from this list, never invent URLs)',
+      inlineImagePool || '(None)',
+      '',
+      '## YouTube Video Support',
+      'If the brief or Knowledge Base provides a relevant YouTube video URL (youtube.com/watch?v=... or youtu.be/...), embed it on its own line as `[Descriptive Video Title](YOUTUBE_URL)` so it renders as a responsive video player. Never invent a YouTube URL.',
       '',
       '## Output Contract',
       'Return ONLY a valid JSON object matching this exact schema:',
@@ -1045,6 +1067,23 @@ export class AiWorkforceService {
     // Step 1: Trend Sensing
     const discovery = await this.discoverTrendingBlogBrief(agent, knowledgeContext, existingCatalog);
 
+    const uploadedLibrary = await BlogService.listBlogLibraryImages({
+      activeOnly: true,
+      skipAuthCheck: true,
+    }).catch(() => []);
+    const inlineImagePool = [
+      ...uploadedLibrary
+        .filter((img) => img.image_url !== discovery.brief.heroImage)
+        .slice(0, 25)
+        .map(
+          (img) =>
+            `- ${img.image_url} (${img.title}${img.theme_tags ? ` | Tags: ${img.theme_tags}` : ''}${img.used_count === 0 ? ' | UNUSED' : ''})`
+        ),
+      ...this.CURATED_HERO_IMAGES.filter((h) => h.url !== discovery.brief.heroImage).map(
+        (h) => `- ${h.url} (${h.theme})`
+      ),
+    ].join('\n');
+
     // Step 2: Article Generation
     const systemPrompt = [
       agent.persona_prompt,
@@ -1057,6 +1096,9 @@ export class AiWorkforceService {
       '',
       '## Existing Published Articles on Nilathra Journal (do not duplicate; link naturally where relevant)',
       existingCatalog,
+      '',
+      '## Available Inline Article Images (embed 2-3 matching photos between ## H2 sections using Markdown `![Descriptive editorial caption](EXACT_URL)` — ONLY use exact URLs from this list, never invent URLs)',
+      inlineImagePool || '(None)',
       '',
       '## Output Contract',
       'Return ONLY a valid JSON object matching this exact schema:',

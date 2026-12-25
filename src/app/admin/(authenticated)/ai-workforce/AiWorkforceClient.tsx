@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeRaw from 'rehype-raw';
+import BlogMarkdownContent, { extractYouTubeVideoId } from '@/components/blog/BlogMarkdownContent';
 import LinkedInStudioPanel from './LinkedInStudioPanel';
 import ConciergeSpocStudioPanel from './ConciergeSpocStudioPanel';
 import CommunityGrowthStudioPanel from './CommunityGrowthStudioPanel';
@@ -35,6 +36,8 @@ import {
   X,
   FileText,
   DollarSign,
+  ImagePlus,
+  Youtube,
 } from 'lucide-react';
 import {
   AI_AGENT_AUTHORITY_LABELS,
@@ -150,6 +153,24 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
   const [travellerPromptsModalOpen, setTravellerPromptsModalOpen] = useState(false);
   const [mediaLibraryOpen, setMediaLibraryOpen] = useState(false);
   const [blogLibraryImages, setBlogLibraryImages] = useState<BlogLibraryImageDTO[]>([]);
+  const draftContentTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const [ytEmbedOpen, setYtEmbedOpen] = useState(false);
+  const [ytUrlInput, setYtUrlInput] = useState('');
+  const [ytCaptionInput, setYtCaptionInput] = useState('');
+
+  const insertMarkdownIntoDraft = (snippet: string) => {
+    setEditableDraft((prev) => {
+      if (!prev) return prev;
+      const ta = draftContentTextareaRef.current;
+      if (ta && typeof ta.selectionStart === 'number') {
+        const start = ta.selectionStart;
+        const end = ta.selectionEnd ?? start;
+        const next = `${prev.content.slice(0, start)}\n\n${snippet}\n\n${prev.content.slice(end)}`;
+        return { ...prev, content: next.replace(/\n{3,}/g, '\n\n') };
+      }
+      return { ...prev, content: `${prev.content.trimEnd()}\n\n${snippet}\n` };
+    });
+  };
 
   const loadBlogLibraryImages = async () => {
     try {
@@ -1393,9 +1414,7 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
                               )}
 
                               <article className="prose prose-sm md:prose-base max-w-none prose-headings:font-playfair prose-headings:text-[#2B2B2B] prose-a:text-[#8A6D12]">
-                                <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw]}>
-                                  {editableDraft.content}
-                                </ReactMarkdown>
+                                <BlogMarkdownContent content={editableDraft.content} />
                               </article>
 
                               {editableDraft.faq.length > 0 && (
@@ -1509,9 +1528,71 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
                                   className="w-full px-3 py-2 rounded-xl border border-[#D1D5DB] text-sm"
                                 />
                               </div>
-                              <div>
-                                <label className="block text-xs font-semibold text-[#374151] mb-1">Markdown Content</label>
+                              <div className="space-y-2">
+                                <div className="flex items-center justify-between gap-2 flex-wrap">
+                                  <label className="block text-xs font-semibold text-[#374151]">
+                                    Markdown Content (supports multiple images &amp; YouTube links)
+                                  </label>
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <button
+                                      type="button"
+                                      onClick={() => setMediaLibraryOpen(true)}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-900 text-[11px] font-bold cursor-pointer"
+                                    >
+                                      <ImagePlus size={12} /> Insert Photo from Library
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setYtEmbedOpen((v) => !v)}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-900 text-[11px] font-bold cursor-pointer"
+                                    >
+                                      <Youtube size={12} /> Embed YouTube Video
+                                    </button>
+                                  </div>
+                                </div>
+
+                                {ytEmbedOpen && (
+                                  <div className="p-3 rounded-xl bg-rose-50/70 border border-rose-200 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                                    <input
+                                      type="url"
+                                      value={ytUrlInput}
+                                      onChange={(e) => setYtUrlInput(e.target.value)}
+                                      placeholder="Paste YouTube URL (watch?v=..., youtu.be/..., or /shorts/...)"
+                                      className="flex-1 px-3 py-1.5 rounded-lg border border-rose-200 bg-white text-xs"
+                                    />
+                                    <input
+                                      type="text"
+                                      value={ytCaptionInput}
+                                      onChange={(e) => setYtCaptionInput(e.target.value)}
+                                      placeholder="Optional video caption"
+                                      className="sm:w-52 px-3 py-1.5 rounded-lg border border-rose-200 bg-white text-xs"
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const vid = extractYouTubeVideoId(ytUrlInput);
+                                        if (!vid) {
+                                          setErrorBanner('Please paste a valid YouTube video URL (youtube.com/watch?v=..., youtu.be/..., or youtube.com/shorts/...).');
+                                          return;
+                                        }
+                                        const cleanUrl = `https://www.youtube.com/watch?v=${vid}`;
+                                        const caption = ytCaptionInput.trim();
+                                        const md = caption ? `[${caption}](${cleanUrl})` : cleanUrl;
+                                        insertMarkdownIntoDraft(md);
+                                        setYtUrlInput('');
+                                        setYtCaptionInput('');
+                                        setYtEmbedOpen(false);
+                                        notifySuccess('Embedded YouTube video into your article! Switch to Preview to see it live.');
+                                      }}
+                                      className="px-3 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-xs font-bold cursor-pointer shrink-0"
+                                    >
+                                      Insert Video
+                                    </button>
+                                  </div>
+                                )}
+
                                 <textarea
+                                  ref={draftContentTextareaRef}
                                   rows={18}
                                   value={editableDraft.content}
                                   onChange={(e) => setEditableDraft({ ...editableDraft, content: e.target.value })}
@@ -2401,6 +2482,16 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
           }
           loadBlogLibraryImages();
         }}
+        onInsertInline={
+          editableDraft
+            ? (imageUrl, title) => {
+                const safeAlt = (title || 'Nilathra Collection Sri Lanka').replace(/[\[\]]/g, '').trim();
+                insertMarkdownIntoDraft(`![${safeAlt}](${imageUrl})`);
+                notifySuccess(`Inserted "${title}" into the article body! Switch to Preview to view it.`);
+                loadBlogLibraryImages();
+              }
+            : undefined
+        }
       />
     </div>
   );

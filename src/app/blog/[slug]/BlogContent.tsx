@@ -7,9 +7,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, Calendar, User, Clock, Share2, Facebook, Twitter, Linkedin, Instagram, Youtube } from "lucide-react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
-import rehypeRaw from "rehype-raw";
+import BlogMarkdownContent from "@/components/blog/BlogMarkdownContent";
 import React, { useState, useEffect } from "react";
 import { BlogPost } from "@/data/blog-posts";
 
@@ -120,14 +118,14 @@ export default function BlogContent({ post }: { post: BlogPost }) {
                                 const parts = post.content.split("[COMPARISON_TABLE]");
                                 return (
                                     <>
-                                        <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw]}>{parts[0]}</ReactMarkdown>
+                                        <BlogMarkdownContent content={parts[0]} />
                                         <ComparisonTable />
-                                        <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw]}>{parts[1]}</ReactMarkdown>
+                                        <BlogMarkdownContent content={parts[1]} />
                                     </>
                                 );
                             })()
                         ) : (
-                            <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw]}>{post.content}</ReactMarkdown>
+                            <BlogMarkdownContent content={post.content} />
                         )}
 
                         {/* Bottom Metadata Section */}

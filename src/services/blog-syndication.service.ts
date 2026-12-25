@@ -95,9 +95,33 @@ export class BlogSyndicationService {
       .join('\n\n')
       .slice(0, 500);
 
+    const inlineImages = Array.from(
+      new Set(
+        [...(draft.content || '').matchAll(/!\[([^\]]*)\]\(([^)\s]+)\)/g)]
+          .map((m) => ({ alt: m[1] || draft.title, url: this.toAbsoluteUrl(m[2]) }))
+          .filter((img) => img.url !== heroImageUrl)
+      )
+    ).slice(0, 2);
+
+    const ytMatch = (draft.content || '').match(
+      /(?:https?:\/\/)?(?:www\.|m\.)?(?:youtube\.com\/(?:watch\?(?:[^#\s]*&)?v=|shorts\/|embed\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/i
+    );
+    const youtubeHtml = ytMatch?.[1]
+      ? `<p><iframe width="560" height="315" src="https://www.youtube.com/embed/${escapeHtml(ytMatch[1])}" title="${escapeHtml(draft.title)}" frameborder="0" allowfullscreen style="max-width:100%;border-radius:8px;"></iframe></p>`
+      : '';
+
+    const inlineImagesHtml = inlineImages
+      .map(
+        (img) =>
+          `<p><img src="${escapeHtml(img.url)}" alt="${escapeHtml(img.alt)}" style="max-width:100%;border-radius:8px;" /></p>`
+      )
+      .join('\n');
+
     const teaserHtml = [
       `<p><img src="${escapeHtml(heroImageUrl)}" alt="${escapeHtml(draft.title)}" style="max-width:100%;border-radius:8px;" /></p>`,
       excerpt ? `<p>${escapeHtml(excerpt)}</p>` : '',
+      youtubeHtml,
+      inlineImagesHtml,
       `<p><strong><a href="${escapeHtml(canonicalUrl)}" target="_blank" rel="noopener">Read the full luxury guide on Nilathra Collection &rarr;</a></strong></p>`,
       `<p><em>Curated by <a href="${SITE_ORIGIN}" target="_blank" rel="noopener">Nilathra Collection</a> — Sri Lanka&apos;s independent ultra-luxury DMC &amp; private concierge.</em></p>`,
     ]

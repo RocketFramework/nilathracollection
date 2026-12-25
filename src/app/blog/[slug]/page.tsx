@@ -16,8 +16,19 @@ function toIsoDate(dateStr: string): string {
 }
 
 function extractContentImages(content: string): string[] {
-    const matches = [...content.matchAll(/(?:src=["']|\]\()(\/images\/[^"')\s]+)/g)].map((m) => `${BASE_URL}${m[1]}`);
+    const matches = [
+        ...content.matchAll(/(?:src=["']|!\[[^\]]*\]\()((?:https?:\/\/|\/images\/)[^"')\s]+)/gi),
+    ].map((m) => (m[1].startsWith("http") ? m[1] : `${BASE_URL}${m[1]}`));
     return Array.from(new Set(matches));
+}
+
+function extractYouTubeVideoIds(content: string): string[] {
+    const ids: string[] = [];
+    const re = /(?:https?:\/\/)?(?:www\.|m\.)?(?:youtube\.com\/(?:watch\?(?:[^#\s]*&)?v=|shorts\/|embed\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/gi;
+    for (const m of content.matchAll(re)) {
+        if (m[1]) ids.push(m[1]);
+    }
+    return Array.from(new Set(ids));
 }
 
 function estimateWordCount(content: string): number {
@@ -118,6 +129,7 @@ export default async function BlogPostPage({ params }: Props) {
     const publishedIso = toIsoDate(post.date);
     const heroImage = post.image.startsWith("http") ? post.image : `${BASE_URL}${post.image}`;
     const allImages = Array.from(new Set([heroImage, ...extractContentImages(post.content)]));
+    const youtubeIds = extractYouTubeVideoIds(post.content);
     const wordCount = estimateWordCount(post.content);
 
     const graph: Record<string, unknown>[] = [
@@ -157,6 +169,19 @@ export default async function BlogPostPage({ params }: Props) {
                 "@type": "SpeakableSpecification",
                 cssSelector: ["article h1", "article h2", "article h3", "article p"],
             },
+            ...(youtubeIds.length > 0
+                ? {
+                      video: youtubeIds.map((vid) => ({
+                          "@type": "VideoObject",
+                          name: post.title,
+                          description: post.excerpt,
+                          thumbnailUrl: `https://img.youtube.com/vi/${vid}/hqdefault.jpg`,
+                          embedUrl: `https://www.youtube.com/embed/${vid}`,
+                          contentUrl: `https://www.youtube.com/watch?v=${vid}`,
+                          uploadDate: publishedIso,
+                      })),
+                  }
+                : {}),
         },
         {
             "@type": "BreadcrumbList",

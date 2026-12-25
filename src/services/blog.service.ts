@@ -116,8 +116,16 @@ export class BlogService {
       throw new Error(error.message);
     }
 
-    // Track usage if this hero image came from the uploaded Blog Media Library
-    await this.markLibraryImageUsedByUrl(payload.image).catch(() => {});
+    // Track usage for the hero image + any inline images from the uploaded Blog Media Library
+    const inlineImgUrls = Array.from(
+      new Set(
+        [...payload.content.matchAll(/!\[[^\]]*\]\(([^)\s]+)\)/g)]
+          .map((m) => m[1])
+          .filter(Boolean)
+      )
+    );
+    const urlsToMark = Array.from(new Set([payload.image, ...inlineImgUrls]));
+    await Promise.all(urlsToMark.map((u) => this.markLibraryImageUsedByUrl(u).catch(() => {})));
 
     return { id: data.id, slug: data.slug };
   }

@@ -21,9 +21,15 @@ interface Props {
   isOpen: boolean;
   onClose: () => void;
   onSelectForBrief?: (imageUrl: string, title: string) => void;
+  onInsertInline?: (imageUrl: string, title: string) => void;
 }
 
-export default function BlogMediaLibraryModal({ isOpen, onClose, onSelectForBrief }: Props) {
+export default function BlogMediaLibraryModal({
+  isOpen,
+  onClose,
+  onSelectForBrief,
+  onInsertInline,
+}: Props) {
   const [images, setImages] = useState<BlogLibraryImageDTO[]>([]);
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -285,21 +291,35 @@ export default function BlogMediaLibraryModal({ isOpen, onClose, onSelectForBrie
                       )}
                     </div>
 
-                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-neutral-100">
-                      {onSelectForBrief ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onSelectForBrief(img.image_url, img.title);
-                            onClose();
-                          }}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[11px] font-bold"
-                        >
-                          <Sparkles size={11} /> Use in Brief
-                        </button>
-                      ) : (
-                        <span />
-                      )}
+                    <div className="flex items-center justify-between gap-1.5 pt-2 border-t border-neutral-100">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {onSelectForBrief && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSelectForBrief(img.image_url, img.title);
+                              onClose();
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-bold cursor-pointer"
+                            title="Set as article cover / hero image"
+                          >
+                            <Sparkles size={10} /> Set Cover
+                          </button>
+                        )}
+                        {onInsertInline && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onInsertInline(img.image_url, img.title);
+                              onClose();
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-[10px] font-bold cursor-pointer"
+                            title="Insert this photo inside the article body"
+                          >
+                            <ImageIcon size={10} /> Insert in Body
+                          </button>
+                        )}
+                      </div>
                       <button
                         type="button"
                         disabled={deletingId === img.id}
