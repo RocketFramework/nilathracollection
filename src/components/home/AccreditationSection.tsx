@@ -115,8 +115,12 @@ export default function AccreditationSection() {
               <h3 className="font-serif text-xl md:text-2xl text-brand-green font-bold">
                 {acc.gov_title || "Government of Sri Lanka"}
               </h3>
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-brand-gold/10 border border-brand-gold/30 text-brand-charcoal text-xs font-mono font-semibold tracking-wide">
+                <span>{acc.gov_reg_label || "Reg. No:"}</span>
+                <span className="text-brand-green font-bold">PV 00367667</span>
+              </div>
               <p className="text-brand-charcoal/70 text-xs md:text-sm font-light leading-relaxed">
-                {acc.gov_desc || "Officially incorporated Private Limited Company (Pvt Ltd) registered under the Registrar General of Companies of Sri Lanka."}
+                {acc.gov_desc || "Officially incorporated Private Limited Company (Pvt Ltd) registered under the Registrar General of Companies of Sri Lanka (Reg. No: PV 00367667)."}
               </p>
 
               <ul className="space-y-2 pt-2 border-t border-neutral-100 text-xs text-brand-charcoal/80">
@@ -127,6 +131,10 @@ export default function AccreditationSection() {
                 <li className="flex items-center gap-2 justify-center sm:justify-start">
                   <ShieldCheck size={14} className="text-brand-green shrink-0" />
                   <span>{acc.gov_bullet2 || "Financial Guarantee & Consumer Security"}</span>
+                </li>
+                <li className="flex items-center gap-2 justify-center sm:justify-start">
+                  <ShieldCheck size={14} className="text-brand-green shrink-0" />
+                  <span>{acc.gov_bullet3 || "Corporate Banking: Commercial Bank of Ceylon PLC (USD, EUR & LKR)"}</span>
                 </li>
               </ul>
             </div>

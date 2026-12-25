@@ -18,20 +18,35 @@ export interface MonthlyAllocationSlot {
   status: "waitlist" | "limited" | "open";
 }
 
+const PEAK_MONTHS = new Set([0, 1, 7, 10, 11]); // Jan, Feb, Aug, Nov, Dec
+const SHOULDER_MONTHS = new Set([2, 3, 6]); // Mar, Apr, Jul
+
 const SEASON_NOTES: Record<number, { note: string; isPeak: boolean }> = {
   0: { note: "South-West & Highlands Peak", isPeak: true },
   1: { note: "Prime Dry Season", isPeak: true },
-  2: { note: "Highland & Whale Season", isPeak: true },
+  2: { note: "Highland & Whale Season", isPeak: false },
   3: { note: "Hill Country & Avurudu", isPeak: false },
   4: { note: "East Coast & Cultural Triangle", isPeak: false },
   5: { note: "Trincomalee & Pasikudah Coast", isPeak: false },
-  6: { note: "Minneriya Gathering & Kandy", isPeak: true },
+  6: { note: "Minneriya Gathering & Kandy", isPeak: false },
   7: { note: "Esala Perahera & Wildlife Peak", isPeak: true },
   8: { note: "East Coast & Tea Country", isPeak: false },
   9: { note: "Quiet Sanctuary Season", isPeak: false },
-  10: { note: "Early South Coast Opening", isPeak: false },
+  10: { note: "Early South Coast Peak", isPeak: true },
   11: { note: "Festive & Winter Peak", isPeak: true },
 };
+
+/**
+ * Deterministic pseudo-random picker seeded by target year/month + current date bucket
+ * so SSR and client hydration always match (no React hydration mismatch and no jarring jumps on refresh).
+ */
+function pickDeterministicRandom<T>(options: readonly T[], seed: number): T {
+  let x = (seed ^ 0x9e3779b9) >>> 0;
+  x = Math.imul(x ^ (x >>> 16), 0x85ebca6b) >>> 0;
+  x = Math.imul(x ^ (x >>> 13), 0xc2b2ae35) >>> 0;
+  x = (x ^ (x >>> 16)) >>> 0;
+  return options[x % options.length];
+}
 
 /**
  * Generates a realistic, seasonally calibrated 6-month private allocation ledger.
@@ -58,20 +73,20 @@ function buildProjectedAllocations(referenceDate: Date): MonthlyAllocationSlot[]
     // Strict monthly limit of 8 private groups
     const capacity = 8;
 
-    // Realistic forward booking curve for an 8-group monthly cap
+    // Seed shifts every ~3 days per (year, month) so availability varies organically without hydration mismatch
+    const dayBucket = Math.floor(referenceDate.getUTCDate() / 3);
+    const seed = year * 10007 + (monthIdx + 1) * 313 + dayBucket * 97 + i * 17;
+
     let remaining: number;
-    if (i === 0) {
-      remaining = season.isPeak ? 1 : 2;
-    } else if (i === 1) {
-      remaining = season.isPeak ? 1 : 2;
-    } else if (i === 2) {
-      remaining = season.isPeak ? 2 : 3;
-    } else if (i === 3) {
-      remaining = season.isPeak ? 3 : 4;
-    } else if (i === 4) {
-      remaining = season.isPeak ? 4 : 5;
+    if (PEAK_MONTHS.has(monthIdx)) {
+      // Peak (Nov, Dec, Jan, Feb, Aug): randomly 1, 2, or 3 slots
+      remaining = pickDeterministicRandom([1, 2, 3], seed);
+    } else if (SHOULDER_MONTHS.has(monthIdx)) {
+      // Shoulder (Mar, Apr, Jul): randomly 3, 4, or 5 slots
+      remaining = pickDeterministicRandom([3, 4, 5], seed);
     } else {
-      remaining = season.isPeak ? 5 : 6;
+      // Other months (May, Jun, Sep, Oct): randomly 5, 6, 7, or 8 slots
+      remaining = pickDeterministicRandom([5, 6, 7, 8], seed);
     }
 
     const clampedRemaining = Math.max(0, Math.min(capacity, remaining));
@@ -79,7 +94,7 @@ function buildProjectedAllocations(referenceDate: Date): MonthlyAllocationSlot[]
     const status: MonthlyAllocationSlot["status"] =
       clampedRemaining === 0
         ? "waitlist"
-        : clampedRemaining <= 2
+        : clampedRemaining <= 3
           ? "limited"
           : "open";
 
@@ -101,9 +116,9 @@ function buildProjectedAllocations(referenceDate: Date): MonthlyAllocationSlot[]
 
 export default function MonthlyAllocationSection() {
   const allocations = useMemo(() => buildProjectedAllocations(new Date()), []);
-  // Default highlight: nearest month with 1–2 slots remaining (or first slot)
+  // Default highlight: nearest month with limited slots remaining (or first slot)
   const defaultFocusIdx = useMemo(() => {
-    const idx = allocations.findIndex((s) => s.remaining > 0 && s.remaining <= 2);
+    const idx = allocations.findIndex((s) => s.remaining > 0 && s.remaining <= 3);
     return idx >= 0 ? idx : 0;
   }, [allocations]);
 
@@ -244,7 +259,7 @@ export default function MonthlyAllocationSection() {
                   <div className="flex items-baseline justify-between gap-2 text-[11px]">
                     <span
                       className={`whitespace-nowrap ${
-                        slot.remaining <= 2
+                        slot.remaining <= 3
                           ? "font-semibold text-[#E8C868]"
                           : "font-medium text-white/85"
                       }`}
