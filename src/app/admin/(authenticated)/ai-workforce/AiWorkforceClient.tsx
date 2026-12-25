@@ -69,6 +69,10 @@ import {
   triggerAutonomousBlogRunAction,
   getBloggerConnectionStatusAction,
   disconnectBloggerAction,
+  getPinterestConnectionStatusAction,
+  listPinterestBoardsAction,
+  selectPinterestBoardAction,
+  disconnectPinterestAction,
 } from '@/actions/ai-workforce.actions';
 
 interface Props {
@@ -213,7 +217,17 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
     source: 'oauth' | 'env' | null;
   } | null>(null);
   const [disconnectingBlogger, setDisconnectingBlogger] = useState(false);
-  const [copiedRssUrl, setCopiedRssUrl] = useState(false);
+  const [pinterestStatus, setPinterestStatus] = useState<{
+    connected: boolean;
+    username: string | null;
+    boardId: string | null;
+    boardName: string | null;
+    hasAppCreds: boolean;
+    useSandbox: boolean;
+  } | null>(null);
+  const [pinterestBoards, setPinterestBoards] = useState<Array<{ id: string; name: string; privacy?: string }>>([]);
+  const [savingPinterestBoard, setSavingPinterestBoard] = useState(false);
+  const [disconnectingPinterest, setDisconnectingPinterest] = useState(false);
 
   useEffect(() => {
     if (!isBlogWriter) return;
@@ -221,6 +235,19 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
     getBloggerConnectionStatusAction()
       .then((res) => {
         if (active && res.success) setBloggerStatus(res.status);
+      })
+      .catch(() => {});
+    getPinterestConnectionStatusAction()
+      .then((res) => {
+        if (!active || !res.success) return;
+        setPinterestStatus(res.status);
+        if (res.status.connected) {
+          listPinterestBoardsAction()
+            .then((bRes) => {
+              if (active && bRes.success) setPinterestBoards(bRes.boards);
+            })
+            .catch(() => {});
+        }
       })
       .catch(() => {});
     if (typeof window !== 'undefined') {
@@ -231,6 +258,13 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
       } else if (b === 'error') {
         const reason = sp.get('reason') || 'unknown_error';
         setErrorBanner(`Could not connect Blogger: ${reason}`);
+      }
+      const p = sp.get('pinterest');
+      if (p === 'connected') {
+        setSuccessBanner('Pinterest connected! Aria will now auto-publish Pins directly from Vercel without Make.com.');
+      } else if (p === 'error') {
+        const reason = sp.get('reason') || 'unknown_error';
+        setErrorBanner(`Could not connect Pinterest: ${reason}`);
       }
     }
     return () => { active = false; };
@@ -861,39 +895,96 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
                           </div>
                         </div>
 
-                        <div className="rounded-2xl border border-neutral-200 bg-white p-3.5 flex items-center justify-between gap-3">
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2">
-                              <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                              <span className="text-[11px] font-bold uppercase tracking-wider text-neutral-800">
-                                Pinterest Auto-Publish RSS Feed
-                              </span>
+                        <div className="rounded-2xl border border-neutral-200 bg-white p-3.5 space-y-2">
+                          <div className="flex items-center justify-between gap-3">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <span className={`h-2 w-2 rounded-full ${pinterestStatus?.connected ? 'bg-emerald-500' : 'bg-amber-400'}`} />
+                                <span className="text-[11px] font-bold uppercase tracking-wider text-neutral-800">
+                                  Direct Pinterest Publishing {pinterestStatus?.useSandbox ? '(Sandbox)' : ''}
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-neutral-500 mt-0.5 truncate">
+                                {pinterestStatus?.connected
+                                  ? `Connected${pinterestStatus.username ? `: @${pinterestStatus.username}` : ''}${pinterestStatus.boardName ? ` · Board: ${pinterestStatus.boardName}` : ''}`
+                                  : 'Connect Pinterest API v5 once to auto-create Pins directly from Vercel (no Make.com).'}
+                              </p>
                             </div>
-                            <p className="text-[11px] text-neutral-500 mt-0.5 truncate font-mono">
-                              https://www.nilathra.com/blog/rss.xml
-                            </p>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {pinterestStatus?.connected ? (
+                                <>
+                                  <a
+                                    href="/api/integrations/pinterest/connect"
+                                    className="px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-[11px] font-semibold text-emerald-800"
+                                  >
+                                    Reconnect
+                                  </a>
+                                  <button
+                                    type="button"
+                                    disabled={disconnectingPinterest}
+                                    onClick={async () => {
+                                      if (!window.confirm('Disconnect direct Pinterest publishing?')) return;
+                                      setDisconnectingPinterest(true);
+                                      try {
+                                        const res = await disconnectPinterestAction();
+                                        if (res.success) {
+                                          setPinterestStatus((prev) => prev ? { ...prev, connected: false, username: null, boardId: null, boardName: null } : null);
+                                          setPinterestBoards([]);
+                                          notifySuccess('Disconnected Pinterest.');
+                                        }
+                                      } finally {
+                                        setDisconnectingPinterest(false);
+                                      }
+                                    }}
+                                    className="px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-[11px] font-semibold text-rose-700 cursor-pointer disabled:opacity-50"
+                                  >
+                                    Disconnect
+                                  </button>
+                                </>
+                              ) : (
+                                <a
+                                  href="/api/integrations/pinterest/connect"
+                                  className="px-3 py-1.5 rounded-xl bg-[#E60023] hover:bg-[#C8001E] text-white text-[11px] font-bold shadow-xs"
+                                >
+                                  Connect Pinterest
+                                </a>
+                              )}
+                            </div>
                           </div>
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                navigator.clipboard?.writeText('https://www.nilathra.com/blog/rss.xml').catch(() => {});
-                                setCopiedRssUrl(true);
-                                setTimeout(() => setCopiedRssUrl(false), 1800);
-                              }}
-                              className="px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-[11px] font-bold text-emerald-800 cursor-pointer"
-                            >
-                              {copiedRssUrl ? 'Copied ✓' : 'Copy RSS URL'}
-                            </button>
-                            <a
-                              href="/blog/rss.xml"
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="px-2.5 py-1.5 rounded-lg border border-neutral-200 hover:bg-neutral-50 text-[11px] font-semibold text-neutral-700"
-                            >
-                              Preview
-                            </a>
-                          </div>
+
+                          {pinterestStatus?.connected && pinterestBoards.length > 0 && (
+                            <div className="flex items-center gap-2 pt-1.5 border-t border-neutral-100">
+                              <span className="text-[10px] font-bold uppercase tracking-wider text-neutral-400 shrink-0">
+                                Target Board:
+                              </span>
+                              <select
+                                value={pinterestStatus.boardId || ''}
+                                disabled={savingPinterestBoard}
+                                onChange={async (e) => {
+                                  const nextId = e.target.value;
+                                  const b = pinterestBoards.find((x) => x.id === nextId);
+                                  if (!b) return;
+                                  setSavingPinterestBoard(true);
+                                  try {
+                                    const res = await selectPinterestBoardAction(b.id, b.name);
+                                    if (res.success) {
+                                      setPinterestStatus((prev) => prev ? { ...prev, boardId: b.id, boardName: b.name } : null);
+                                      notifySuccess(`Pinterest target board set to "${b.name}".`);
+                                    }
+                                  } finally {
+                                    setSavingPinterestBoard(false);
+                                  }
+                                }}
+                                className="flex-1 text-xs rounded-lg border border-neutral-200 bg-neutral-50 px-2.5 py-1 font-medium text-neutral-800 focus:outline-none focus:border-emerald-700"
+                              >
+                                {pinterestBoards.map((b) => (
+                                  <option key={b.id} value={b.id}>
+                                    {b.name}{b.privacy && b.privacy !== 'PUBLIC' ? ` (${b.privacy})` : ''}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          )}
                         </div>
                       </div>
 

@@ -1,5 +1,6 @@
 import { BlogDraftOutputDTO } from '@/dtos/ai-workforce.dto';
 import { BloggerPublisherService } from '@/services/blogger-publisher.service';
+import { PinterestPublisherService } from '@/services/pinterest-publisher.service';
 
 const SITE_ORIGIN = 'https://www.nilathra.com';
 
@@ -12,6 +13,10 @@ export interface BlogSyndicationResult {
   bloggerPostUrl?: string;
   bloggerBlogName?: string | null;
   bloggerError?: string;
+  pinterestPublished?: boolean;
+  pinterestPinUrl?: string;
+  pinterestBoardName?: string | null;
+  pinterestError?: string;
   webhookTarget?: 'BLOG_SYNDICATION_WEBHOOK_URL' | 'LINKEDIN_WEBHOOK_URL';
 }
 
@@ -123,6 +128,32 @@ export class BlogSyndicationService {
       console.error('Direct Blogger publish error:', err);
     }
 
+    // 1b. Direct Pinterest API v5 Pin publish (when connected)
+    let pinterestPublished = false;
+    let pinterestPinUrl: string | undefined;
+    let pinterestBoardName: string | null | undefined;
+    let pinterestError: string | undefined;
+
+    try {
+      const pinterestStatus = await PinterestPublisherService.getConnectionStatus();
+      if (pinterestStatus.connected) {
+        const pRes = await PinterestPublisherService.createPin({
+          title: draft.title.slice(0, 100),
+          description: socialCaption,
+          link: canonicalUrl,
+          imageUrl: heroImageUrl,
+          altText: draft.title,
+        });
+        pinterestPublished = pRes.published;
+        pinterestPinUrl = pRes.pinUrl;
+        pinterestBoardName = pRes.boardName;
+        pinterestError = pRes.error;
+      }
+    } catch (err: any) {
+      pinterestError = err?.message || 'Pinterest publish failed';
+      console.error('Direct Pinterest publish error:', err);
+    }
+
     // 2. Optional legacy Make.com webhook (only if BLOG_SYNDICATION_WEBHOOK_URL is explicitly set)
     let webhookSent = false;
     let webhookTarget: 'BLOG_SYNDICATION_WEBHOOK_URL' | 'LINKEDIN_WEBHOOK_URL' | undefined;
@@ -166,20 +197,28 @@ export class BlogSyndicationService {
       webhookTarget = cfg.target;
     }
 
-    // If Blogger failed and no webhook was sent, surface the error clearly
-    if (!bloggerPublished && !webhookSent && bloggerError) {
-      throw new Error(`Blogger publishing failed: ${bloggerError}`);
+    // If both direct channels failed and no webhook was sent, surface the error clearly
+    if (!bloggerPublished && !pinterestPublished && !webhookSent && (bloggerError || pinterestError)) {
+      const errs = [
+        bloggerError ? `Blogger: ${bloggerError}` : null,
+        pinterestError ? `Pinterest: ${pinterestError}` : null,
+      ].filter(Boolean);
+      throw new Error(`Blog syndication failed — ${errs.join(' | ')}`);
     }
 
     return {
-      sent: bloggerPublished || webhookSent,
-      skipped: !bloggerPublished && !webhookSent,
+      sent: bloggerPublished || pinterestPublished || webhookSent,
+      skipped: !bloggerPublished && !pinterestPublished && !webhookSent,
       canonicalUrl,
       pinterestRssUrl,
       bloggerPublished,
       bloggerPostUrl,
       bloggerBlogName,
       bloggerError,
+      pinterestPublished,
+      pinterestPinUrl,
+      pinterestBoardName,
+      pinterestError,
       webhookTarget,
     };
   }

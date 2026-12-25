@@ -1,0 +1,96 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { createClient } from '@/utils/supabase/server';
+import { PinterestPublisherService } from '@/services/pinterest-publisher.service';
+
+export const dynamic = 'force-dynamic';
+
+export async function GET(req: NextRequest) {
+  const origin = req.nextUrl.origin;
+  const fail = (reason: string) =>
+    NextResponse.redirect(
+      new URL(`/admin/ai-workforce?pinterest=error&reason=${encodeURIComponent(reason)}`, origin)
+    );
+
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) {
+    return NextResponse.redirect(new URL('/admin/login', origin));
+  }
+
+  const errorParam = req.nextUrl.searchParams.get('error');
+  if (errorParam) return fail(errorParam);
+
+  const code = req.nextUrl.searchParams.get('code');
+  const state = req.nextUrl.searchParams.get('state');
+  const storedState = req.cookies.get('pinterest_oauth_state')?.value;
+
+  if (!code || !state || !storedState || state !== storedState) {
+    return fail('invalid_oauth_state');
+  }
+
+  const appId = process.env.PINTEREST_APP_ID?.trim();
+  const appSecret = process.env.PINTEREST_APP_SECRET?.trim();
+  if (!appId || !appSecret) {
+    return fail('missing_pinterest_app_env');
+  }
+
+  try {
+    const redirectUri = `${origin}/api/integrations/pinterest/callback`;
+    const apiBase = PinterestPublisherService.getApiBase();
+    const basicAuth = `Basic ${Buffer.from(`${appId}:${appSecret}`).toString('base64')}`;
+
+    const tokenRes = await fetch(`${apiBase}/oauth/token`, {
+      method: 'POST',
+      headers: {
+        Authorization: basicAuth,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        code,
+        redirect_uri: redirectUri,
+      }).toString(),
+    });
+
+    const tokenJson = await tokenRes.json().catch(() => ({}));
+    if (!tokenRes.ok || !tokenJson.access_token) {
+      return fail(tokenJson?.message || `token_exchange_failed_${tokenRes.status}`);
+    }
+
+    const accessToken = String(tokenJson.access_token);
+    const refreshToken = tokenJson.refresh_token ? String(tokenJson.refresh_token) : null;
+    const expiresInSeconds = Number(tokenJson.expires_in) || null;
+
+    // Fetch username and available boards
+    const [userRes, boardsRes] = await Promise.all([
+      fetch(`${apiBase}/user_account`, { headers: { Authorization: `Bearer ${accessToken}` } }),
+      fetch(`${apiBase}/boards?page_size=50`, { headers: { Authorization: `Bearer ${accessToken}` } }),
+    ]);
+
+    const userJson = await userRes.json().catch(() => ({}));
+    const boardsJson = await boardsRes.json().catch(() => ({}));
+    const boards: Array<{ id: string; name: string }> = (boardsJson.items || []).map((b: any) => ({
+      id: String(b.id),
+      name: String(b.name || 'Untitled Board'),
+    }));
+
+    const preferredBoardId = process.env.PINTEREST_BOARD_ID?.trim();
+    const chosenBoard = (preferredBoardId && boards.find((b) => b.id === preferredBoardId)) || boards[0] || null;
+
+    await PinterestPublisherService.saveConnection({
+      accessToken,
+      refreshToken,
+      expiresInSeconds,
+      username: userJson?.username || null,
+      boardId: chosenBoard?.id || null,
+      boardName: chosenBoard?.name || null,
+    });
+
+    const res = NextResponse.redirect(new URL('/admin/ai-workforce?pinterest=connected', origin));
+    res.cookies.delete('pinterest_oauth_state');
+    return res;
+  } catch (err: any) {
+    console.error('Pinterest OAuth callback error:', err);
+    return fail(err?.message || 'oauth_exchange_failed');
+  }
+}

@@ -5,6 +5,7 @@ import { AiWorkforceService } from '@/services/ai-workforce.service';
 import { BlogService } from '@/services/blog.service';
 import { LinkedInPublisherService } from '@/services/linkedin-publisher.service';
 import { BloggerPublisherService } from '@/services/blogger-publisher.service';
+import { PinterestPublisherService } from '@/services/pinterest-publisher.service';
 import { FacebookPageService } from '@/services/facebook-page.service';
 import { GoogleTrendsService } from '@/services/google-trends.service';
 import { GoogleTrendsResearchResultDTO, TrendCountryCode } from '@/dtos/google-trends.dto';
@@ -151,6 +152,52 @@ export async function disconnectBloggerAction() {
     return { success: true };
   } catch (e: any) {
     return { success: false, error: e?.message || 'Failed to disconnect Blogger.' };
+  }
+}
+
+export async function getPinterestConnectionStatusAction() {
+  try {
+    await AiWorkforceService.assertAdminAccess();
+    const status = await PinterestPublisherService.getConnectionStatus();
+    return { success: true, status };
+  } catch (e: any) {
+    return {
+      success: false,
+      error: e?.message || 'Failed to check Pinterest status.',
+      status: { connected: false, username: null, boardId: null, boardName: null, hasAppCreds: false, useSandbox: false },
+    };
+  }
+}
+
+export async function listPinterestBoardsAction() {
+  try {
+    await AiWorkforceService.assertAdminAccess();
+    const boards = await PinterestPublisherService.listBoards();
+    return { success: true, boards };
+  } catch (e: any) {
+    return { success: false, error: e?.message || 'Failed to load Pinterest boards.', boards: [] };
+  }
+}
+
+export async function selectPinterestBoardAction(boardId: string, boardName: string) {
+  try {
+    await AiWorkforceService.assertAdminAccess();
+    await PinterestPublisherService.setSelectedBoard(boardId, boardName);
+    revalidatePath('/admin/ai-workforce');
+    return { success: true };
+  } catch (e: any) {
+    return { success: false, error: e?.message || 'Failed to save Pinterest board.' };
+  }
+}
+
+export async function disconnectPinterestAction() {
+  try {
+    await AiWorkforceService.assertAdminAccess();
+    await PinterestPublisherService.disconnect();
+    revalidatePath('/admin/ai-workforce');
+    return { success: true };
+  } catch (e: any) {
+    return { success: false, error: e?.message || 'Failed to disconnect Pinterest.' };
   }
 }
 
