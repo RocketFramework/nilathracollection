@@ -3,11 +3,15 @@ import { BlogService } from "@/services/blog.service";
 
 const BASE_URL = "https://www.nilathra.com";
 
-export const revalidate = 3600;
+export const revalidate = 900;
+
+function toAbsoluteUrl(url: string): string {
+    return /^https?:\/\//i.test(url) ? url : `${BASE_URL}${url.startsWith("/") ? "" : "/"}${url}`;
+}
 
 function cleanMarkdownForLlm(content: string): string {
     return content
-        .replace(/<figure[^>]*>[\s\S]*?<img[^>]*src=["']([^"']+)["'][^>]*alt=["']([^"']*)["'][^>]*>[\s\S]*?<\/figure>/gi, (_m, src, alt) => `![${alt}](${BASE_URL}${src})`)
+        .replace(/<figure[^>]*>[\s\S]*?<img[^>]*src=["']([^"']+)["'][^>]*alt=["']([^"']*)["'][^>]*>[\s\S]*?<\/figure>/gi, (_m, src, alt) => `![${alt}](${toAbsoluteUrl(src)})`)
         .replace(/<[^>]+>/g, "")
         .replace(/\n{3,}/g, "\n\n")
         .trim();
@@ -21,6 +25,7 @@ export async function GET() {
         `> Website: ${BASE_URL}`,
         `> Blog Index: ${BASE_URL}/blog`,
         `> RSS Feed: ${BASE_URL}/blog/feed.xml`,
+        `> Standard / Pinterest RSS: ${BASE_URL}/blog/rss.xml`,
         `> Sitemap: ${BASE_URL}/sitemap.xml`,
         "",
         "---",
@@ -34,7 +39,7 @@ export async function GET() {
         sections.push(`- Category: ${post.category}`);
         sections.push(`- Published: ${post.date}`);
         sections.push(`- Author: ${post.author}`);
-        sections.push(`- Cover Image: ${BASE_URL}${post.image}`);
+        sections.push(`- Cover Image: ${toAbsoluteUrl(post.image)}`);
         if (post.keywords?.length) {
             sections.push(`- Keywords: ${post.keywords.join(", ")}`);
         }

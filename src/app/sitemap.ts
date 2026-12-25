@@ -1,6 +1,8 @@
 import { MetadataRoute } from 'next';
 import { BlogService } from '@/services/blog.service';
 
+export const revalidate = 300;
+
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     const blogPosts = await BlogService.getAllPublishedPosts();
     const baseUrl = 'https://www.nilathra.com';
@@ -24,7 +26,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         { path: '/plans/regular', priority: 0.80, changeFreq: 'monthly' },
         { path: '/plans/compare', priority: 0.80, changeFreq: 'monthly' },
         { path: '/contact', priority: 0.80, changeFreq: 'monthly' },
-        { path: '/blog', priority: 0.80, changeFreq: 'weekly' },
+        { path: '/blog', priority: 0.90, changeFreq: 'daily' },
         { path: '/partner-registration', priority: 0.80, changeFreq: 'monthly' },
         { path: '/partner-registration/transport-provider', priority: 0.75, changeFreq: 'monthly' },
         { path: '/partner-registration/activity-vendor', priority: 0.75, changeFreq: 'monthly' },
@@ -97,10 +99,11 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     blogPosts.forEach((post) => {
         const parsedDate = new Date(post.date);
         const safeDate = Number.isNaN(parsedDate.getTime()) ? new Date() : parsedDate;
-        const embeddedImages = [...post.content.matchAll(/(?:src=["']|\]\()(\/images\/[^"')\s]+)/g)].map(
-            (m) => `${baseUrl}${m[1]}`
-        );
-        const postImages = Array.from(new Set([`${baseUrl}${post.image}`, ...embeddedImages]));
+        const heroUrl = post.image.startsWith('http') ? post.image : `${baseUrl}${post.image}`;
+        const embeddedImages = [
+            ...post.content.matchAll(/(?:src=["']|!\[[^\]]*\]\()((?:https?:\/\/|\/images\/)[^"')\s]+)/gi),
+        ].map((m) => (m[1].startsWith('http') ? m[1] : `${baseUrl}${m[1]}`));
+        const postImages = Array.from(new Set([heroUrl, ...embeddedImages]));
 
         locales.forEach((lang) => {
             const relPath = `/blog/${post.slug}`;

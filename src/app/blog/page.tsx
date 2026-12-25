@@ -24,13 +24,33 @@ const BLOG_COPY: Record<SupportedLocale, { title: string; description: string; h
     },
 };
 
-export async function generateMetadata(): Promise<Metadata> {
+const POSTS_PER_PAGE = 12;
+
+interface BlogPageProps {
+    searchParams?: Promise<{ page?: string; category?: string }>;
+}
+
+export async function generateMetadata({ searchParams }: BlogPageProps): Promise<Metadata> {
     const locale = await getRequestLocale();
     const copy = BLOG_COPY[locale];
-    const canonical = localizedUrl("/blog", locale);
+    const sp = (await searchParams) || {};
+    const pageNum = Math.max(1, Number.parseInt(sp.page || "1", 10) || 1);
+    const activeCat = sp.category && sp.category !== "All" ? sp.category.trim() : "";
+
+    const queryParts: string[] = [];
+    if (activeCat) queryParts.push(`category=${encodeURIComponent(activeCat)}`);
+    if (pageNum > 1) queryParts.push(`page=${pageNum}`);
+    const relWithQuery = queryParts.length > 0 ? `/blog?${queryParts.join("&")}` : "/blog";
+    const canonical = localizedUrl(relWithQuery, locale);
+
+    const pageTitle = activeCat
+        ? `${activeCat} — ${copy.title}${pageNum > 1 ? ` (Page ${pageNum})` : ""}`
+        : pageNum > 1
+            ? `${copy.title} — Page ${pageNum}`
+            : copy.title;
 
     return {
-        title: copy.title,
+        title: pageTitle,
         description: copy.description,
         keywords: [
             "luxury travel blog sri lanka",
@@ -91,11 +111,29 @@ export async function generateMetadata(): Promise<Metadata> {
     };
 }
 
-export default async function BlogListingPage() {
+export default async function BlogListingPage({ searchParams }: BlogPageProps) {
     const locale = await getRequestLocale();
     const copy = BLOG_COPY[locale];
-    const canonical = localizedUrl("/blog", locale);
+    const sp = (await searchParams) || {};
+    const requestedPage = Math.max(1, Number.parseInt(sp.page || "1", 10) || 1);
+    const activeCategory = sp.category && sp.category !== "All" ? sp.category.trim() : "All";
+
     const allPosts = await BlogService.getAllPublishedPosts();
+    const categories = ["All", ...Array.from(new Set(allPosts.map((p) => p.category)))];
+    const filteredPosts =
+        activeCategory === "All"
+            ? allPosts
+            : allPosts.filter((p) => p.category.toLowerCase() === activeCategory.toLowerCase());
+
+    const totalPages = Math.max(1, Math.ceil(filteredPosts.length / POSTS_PER_PAGE));
+    const currentPage = Math.min(requestedPage, totalPages);
+    const startIndex = (currentPage - 1) * POSTS_PER_PAGE;
+    const paginatedPosts = filteredPosts.slice(startIndex, startIndex + POSTS_PER_PAGE);
+
+    const canonical = localizedUrl(
+        currentPage > 1 ? `/blog?page=${currentPage}` : "/blog",
+        locale
+    );
 
     const jsonLd = {
         "@context": "https://schema.org",
@@ -116,27 +154,31 @@ export default async function BlogListingPage() {
                         url: `${BASE_URL}/images/nilathra-logo.webp`,
                     },
                 },
-                blogPost: allPosts.map((post) => ({
-                    "@type": "BlogPosting",
-                    headline: post.title,
-                    description: post.excerpt,
-                    url: localizedUrl(`/blog/${post.slug}`, locale),
-                    image: post.image.startsWith("http") ? post.image : `${BASE_URL}${post.image}`,
-                    datePublished: new Date(post.date).toISOString(),
-                    articleSection: post.category,
-                    author: {
-                        "@type": "Organization",
-                        name: post.author,
-                    },
-                })),
+                blogPost: paginatedPosts.map((post) => {
+                    const parsed = new Date(post.date);
+                    const safeIso = Number.isNaN(parsed.getTime()) ? new Date().toISOString() : parsed.toISOString();
+                    return {
+                        "@type": "BlogPosting",
+                        headline: post.title,
+                        description: post.excerpt,
+                        url: localizedUrl(`/blog/${post.slug}`, locale),
+                        image: post.image.startsWith("http") ? post.image : `${BASE_URL}${post.image}`,
+                        datePublished: safeIso,
+                        articleSection: post.category,
+                        author: {
+                            "@type": "Organization",
+                            name: post.author,
+                        },
+                    };
+                }),
             },
             {
                 "@type": "ItemList",
                 "@id": `${canonical}#itemlist`,
-                numberOfItems: allPosts.length,
-                itemListElement: allPosts.map((post, idx) => ({
+                numberOfItems: paginatedPosts.length,
+                itemListElement: paginatedPosts.map((post, idx) => ({
                     "@type": "ListItem",
-                    position: idx + 1,
+                    position: startIndex + idx + 1,
                     url: localizedUrl(`/blog/${post.slug}`, locale),
                     name: post.title,
                 })),
@@ -146,7 +188,7 @@ export default async function BlogListingPage() {
                 "@id": `${canonical}#breadcrumb`,
                 itemListElement: [
                     { "@type": "ListItem", position: 1, name: copy.homeLabel, item: localizedUrl("/", locale) },
-                    { "@type": "ListItem", position: 2, name: copy.blogLabel, item: canonical },
+                    { "@type": "ListItem", position: 2, name: copy.blogLabel, item: localizedUrl("/blog", locale) },
                 ],
             },
         ],
@@ -158,7 +200,14 @@ export default async function BlogListingPage() {
                 type="application/ld+json"
                 dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
             />
-            <BlogListingContent posts={allPosts} />
+            <BlogListingContent
+                posts={paginatedPosts}
+                categories={categories}
+                activeCategory={activeCategory}
+                currentPage={currentPage}
+                totalPages={totalPages}
+                totalPosts={filteredPosts.length}
+            />
         </>
     );
 }

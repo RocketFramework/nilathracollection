@@ -208,6 +208,63 @@ export class PinterestPublisherService {
     }));
   }
 
+  /**
+   * Lists recent pins from the user's own connected Pinterest account (requires pins:read).
+   */
+  static async listOwnPins(limit = 50): Promise<
+    Array<{
+      id: string;
+      title: string;
+      description: string;
+      imageUrl: string;
+      altText: string;
+    }>
+  > {
+    const status = await this.getConnectionStatus();
+    if (!status.connected) return [];
+
+    try {
+      const token = await this.getValidAccessToken();
+      const res = await fetch(
+        `${this.getApiBase()}/pins?page_size=${Math.min(Math.max(limit, 1), 100)}`,
+        {
+          headers: { Authorization: `Bearer ${token}` },
+          cache: 'no-store',
+        }
+      );
+      if (!res.ok) return [];
+      const json = await res.json().catch(() => ({}));
+      const items = Array.isArray(json?.items) ? json.items : [];
+      const pins: Array<{
+        id: string;
+        title: string;
+        description: string;
+        imageUrl: string;
+        altText: string;
+      }> = [];
+
+      for (const p of items) {
+        const images = p?.media?.images || {};
+        const url =
+          images?.['1200x']?.url ||
+          images?.originals?.url ||
+          images?.['600x']?.url ||
+          '';
+        if (!url || !/^https?:\/\//i.test(url)) continue;
+        pins.push({
+          id: String(p.id || ''),
+          title: String(p.title || '').trim(),
+          description: String(p.description || '').trim(),
+          imageUrl: String(url),
+          altText: String(p.alt_text || p.title || 'Nilathra Collection Sri Lanka').trim(),
+        });
+      }
+      return pins;
+    } catch {
+      return [];
+    }
+  }
+
   static async createPin(params: {
     title: string;
     description: string;

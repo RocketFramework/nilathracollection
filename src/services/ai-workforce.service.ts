@@ -8,6 +8,8 @@ import { LinkedInPublisherService } from '@/services/linkedin-publisher.service'
 import { BlogSyndicationService } from '@/services/blog-syndication.service';
 import { GoogleTrendsService, DEFAULT_TREND_COUNTRIES } from '@/services/google-trends.service';
 import { TravellerPromptsService } from '@/services/traveller-prompts.service';
+import { BlogMediaDiscoveryService } from '@/services/blog-media-discovery.service';
+import { FacebookPageService } from '@/services/facebook-page.service';
 import {
   AI_MODEL_OPTIONS,
   AiAgentAuthorityLevel,
@@ -285,7 +287,7 @@ export class AiWorkforceService {
         monthly_budget_usd: Number(a.monthly_budget_usd || 0),
         is_active: a.is_active !== false,
         autopilot_enabled: Boolean(a.autopilot_enabled),
-        autopilot_frequency: (a.autopilot_frequency || 'weekly') as 'weekly' | 'biweekly' | 'monthly',
+        autopilot_frequency: (a.autopilot_frequency || 'weekly') as 'daily' | 'every_2_days' | 'weekly' | 'biweekly' | 'monthly',
         autopilot_day_of_week: a.autopilot_day_of_week !== undefined && a.autopilot_day_of_week !== null ? Number(a.autopilot_day_of_week) : 1,
         autopilot_notify_email: a.autopilot_notify_email ?? null,
         autopilot_focus_notes: a.autopilot_focus_notes ?? null,
@@ -1087,23 +1089,83 @@ export class AiWorkforceService {
     triggeredBy?: { userId: string | null; name: string }
   ): Promise<{ run: AiAgentRunDTO; publishedSlug: string | null; trendRationale: string }> {
     const { agent, knowledgeContext } = await this.loadAgentAndVerifyBudget(agentId);
+
+    // 3-Source Smart Rotation: alternate between Nilathra Facebook Page posts (when fresh unconverted posts exist)
+    // and Google Trends + Traveller AI Prompts so every 2-day cycle covers all 3 channels.
+    try {
+      if (FacebookPageService.isConfigured()) {
+        const dbCheck = createAdminClient();
+        const { data: lastRun } = await dbCheck
+          .from('ai_agent_runs')
+          .select('brief_json')
+          .eq('agent_id', agent.id)
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+
+        const lastSource = (lastRun?.brief_json as any)?.source;
+        if (lastSource !== 'facebook_page') {
+          const fbPosts = await FacebookPageService.listRecentPagePosts(15).catch(() => []);
+          const nextFbPost = fbPosts.find(
+            (p) => !p.alreadyConvertedSlug && (p.message || '').trim().length >= 25
+          );
+          if (nextFbPost) {
+            const fbRes = await this.createBlogFromFacebookPost({
+              postId: nextFbPost.id,
+              message: nextFbPost.message,
+              imageUrl: nextFbPost.imageUrl,
+              permalink: nextFbPost.permalinkUrl,
+              autoPublish: agent.authority_level === 'autonomous',
+            });
+            if (fbRes.run) {
+              await dbCheck
+                .from('ai_agents')
+                .update({ autopilot_last_run_at: new Date().toISOString() })
+                .eq('id', agent.id);
+              return {
+                run: fbRes.run,
+                publishedSlug: fbRes.publishedSlug || null,
+                trendRationale: `Rotated to fresh Nilathra Collection Facebook Page post (${nextFbPost.id}) with auto-matched YouTube & visual media.`,
+              };
+            }
+          }
+        }
+      }
+    } catch (fbRotateErr) {
+      console.warn('Facebook rotation check skipped (continuing with Google Trends + AI Prompts):', fbRotateErr);
+    }
+
     const existingPosts = await BlogService.getAllPublishedPosts();
     const existingCatalog = existingPosts
       .slice(0, 30)
       .map((p) => `- "${p.title}" (/blog/${p.slug}) [${p.category}]`)
       .join('\n');
 
-    // Step 1: Trend Sensing
+    // Step 1: Trend & Traveller Prompt Sensing
     const discovery = await this.discoverTrendingBlogBrief(agent, knowledgeContext, existingCatalog);
 
-    const uploadedLibrary = await BlogService.listBlogLibraryImages({
-      activeOnly: true,
-      skipAuthCheck: true,
-    }).catch(() => []);
+    const [uploadedLibrary, discoveredImages, discoveredVideo] = await Promise.all([
+      BlogService.listBlogLibraryImages({ activeOnly: true, skipAuthCheck: true }).catch(() => []),
+      BlogMediaDiscoveryService.findApplicableBlogImages({
+        topic: discovery.brief.topic,
+        destinations: discovery.brief.destinations,
+        excludeUrls: [discovery.brief.heroImage || ''],
+        limit: 3,
+      }).catch(() => []),
+      BlogMediaDiscoveryService.findApplicableYouTubeVideo({
+        topic: discovery.brief.topic,
+        destinations: discovery.brief.destinations,
+        category: discovery.brief.category,
+      }).catch(() => null),
+    ]);
+
     const inlineImagePool = [
+      ...discoveredImages.map(
+        (img) => `- ${img.url} (${img.caption} | Source: ${img.source})`
+      ),
       ...uploadedLibrary
         .filter((img) => img.image_url !== discovery.brief.heroImage)
-        .slice(0, 25)
+        .slice(0, 20)
         .map(
           (img) =>
             `- ${img.image_url} (${img.title}${img.theme_tags ? ` | Tags: ${img.theme_tags}` : ''}${img.used_count === 0 ? ' | UNUSED' : ''})`
@@ -1112,6 +1174,15 @@ export class AiWorkforceService {
         (h) => `- ${h.url} (${h.theme})`
       ),
     ].join('\n');
+
+    const youtubeGuidance = discoveredVideo
+      ? [
+          '## Auto-Selected Applicable YouTube Video (EMBED THIS VIDEO)',
+          `Embed this verified Sri Lanka YouTube video cleanly on its own line in a relevant middle section as:`,
+          `[${discoveredVideo.title}](${discoveredVideo.url})`,
+          '',
+        ].join('\n')
+      : '';
 
     // Step 2: Article Generation
     const systemPrompt = [
@@ -1129,6 +1200,7 @@ export class AiWorkforceService {
       '## Available Inline Article Images (embed 2-3 matching photos between ## H2 sections using Markdown `![Descriptive editorial caption](EXACT_URL)` — ONLY use exact URLs from this list, never invent URLs)',
       inlineImagePool || '(None)',
       '',
+      youtubeGuidance,
       '## Output Contract',
       'Return ONLY a valid JSON object matching this exact schema:',
       '{',
@@ -1342,10 +1414,18 @@ export class AiWorkforceService {
       }
     }
 
-    // 4. Load Aria's Knowledge Base + existing catalog to avoid slug/topic collisions
-    const [knowledgeEntries, existingPosts] = await Promise.all([
+    // 4. Load Aria's Knowledge Base + existing catalog + applicable YouTube & inline images
+    const [knowledgeEntries, existingPosts, discoveredImages, discoveredVideo] = await Promise.all([
       this.listKnowledge(agent.id).catch(() => []),
       BlogService.getAllPublishedPosts().catch(() => []),
+      BlogMediaDiscoveryService.findApplicableBlogImages({
+        topic: safeSlice(cleanMessage, 140),
+        excludeUrls: [permanentHeroImage],
+        limit: 3,
+      }).catch(() => []),
+      BlogMediaDiscoveryService.findApplicableYouTubeVideo({
+        topic: safeSlice(cleanMessage, 140),
+      }).catch(() => null),
     ]);
 
     const knowledgeText = knowledgeEntries
@@ -1358,9 +1438,18 @@ export class AiWorkforceService {
       .map((p) => `- ${p.title} (/blog/${p.slug})`)
       .join('\n');
 
+    const fbInlineImagesBlock =
+      discoveredImages.length > 0
+        ? `\n=== AVAILABLE INLINE IMAGES (embed 1-2 matching photos between H2 sections as ![Editorial caption](EXACT_URL) — ONLY use URLs from this list) ===\n${discoveredImages.map((img) => `- ${img.url} (${img.caption})`).join('\n')}\n`
+        : '';
+
+    const fbYoutubeBlock = discoveredVideo
+      ? `\n=== APPLICABLE YOUTUBE VIDEO (embed on its own line as [${discoveredVideo.title}](${discoveredVideo.url}) in a relevant section) ===\n`
+      : '';
+
     const systemPrompt = `${agent.persona_prompt}
 
-${knowledgeText ? `=== KNOWLEDGE BASE ===\n${knowledgeText}\n` : ''}
+${knowledgeText ? `=== KNOWLEDGE BASE ===\n${knowledgeText}\n` : ''}${fbInlineImagesBlock}${fbYoutubeBlock}
 You are turning a real Nilathra Collection Facebook Page post into a full, authoritative, SEO & GEO-optimized luxury Nilathra Journal blog article.
 Respond with a SINGLE valid JSON object with this exact schema:
 {
@@ -1535,12 +1624,23 @@ Expand this Facebook post into a rich, magazine-caliber Nilathra Journal article
     const results: Array<{ agentSlug: string; status: string; slug?: string | null; error?: string }> = [];
 
     for (const a of agents || []) {
+      const freq = a.autopilot_frequency || 'weekly';
       const targetDow = a.autopilot_day_of_week !== null && a.autopilot_day_of_week !== undefined ? Number(a.autopilot_day_of_week) : 1;
-      const minDaysBetween = a.autopilot_frequency === 'monthly' ? 27 : a.autopilot_frequency === 'biweekly' ? 13 : 6;
+      const isIntervalSchedule = freq === 'daily' || freq === 'every_2_days';
+      const minDaysBetween =
+        freq === 'daily'
+          ? 0.8
+          : freq === 'every_2_days'
+            ? 1.8
+            : freq === 'monthly'
+              ? 27
+              : freq === 'biweekly'
+                ? 13
+                : 6;
       const lastRunMs = a.autopilot_last_run_at ? new Date(a.autopilot_last_run_at).getTime() : 0;
       const daysSinceLast = lastRunMs ? (now.getTime() - lastRunMs) / (1000 * 60 * 60 * 24) : 999;
 
-      if (todayDow !== targetDow || daysSinceLast < minDaysBetween) {
+      if ((!isIntervalSchedule && todayDow !== targetDow) || daysSinceLast < minDaysBetween) {
         skipped += 1;
         results.push({ agentSlug: a.slug, status: 'skipped_not_due' });
         continue;

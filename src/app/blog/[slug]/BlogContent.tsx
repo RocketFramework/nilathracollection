@@ -6,12 +6,18 @@ import { motion } from "framer-motion";
 import Image from "next/image";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, Calendar, User, Clock, Share2, Facebook, Twitter, Linkedin, Instagram, Youtube } from "lucide-react";
+import { ArrowLeft, ArrowRight, Calendar, User, Clock, Share2, Facebook, Twitter, Linkedin, Instagram, Youtube } from "lucide-react";
 import BlogMarkdownContent from "@/components/blog/BlogMarkdownContent";
 import React, { useState, useEffect } from "react";
 import { BlogPost } from "@/data/blog-posts";
 
-export default function BlogContent({ post }: { post: BlogPost }) {
+export default function BlogContent({
+    post,
+    relatedPosts = [],
+}: {
+    post: BlogPost;
+    relatedPosts?: BlogPost[];
+}) {
     const [shareUrl, setShareUrl] = useState("");
 
     useEffect(() => {
@@ -187,6 +193,68 @@ export default function BlogContent({ post }: { post: BlogPost }) {
                         </div>
                     </motion.div>
                 </div>
+
+                {/* Related Journal Articles (Internal Linking for SEO & Reader Discovery) */}
+                {relatedPosts.length > 0 && (
+                    <section className="bg-[#FAF9F6] border-t border-neutral-100 py-20 px-6 md:px-12">
+                        <div className="max-w-6xl mx-auto">
+                            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-12">
+                                <div>
+                                    <p className="text-[10px] uppercase tracking-[0.35em] text-brand-gold font-black mb-2">
+                                        Continue Reading
+                                    </p>
+                                    <h2 className="text-3xl md:text-4xl font-serif text-logo-blue">
+                                        Related Journal Articles
+                                    </h2>
+                                </div>
+                                <Link
+                                    href="/blog"
+                                    className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-logo-blue hover:text-brand-gold transition-colors"
+                                >
+                                    View All Articles <ArrowRight size={14} />
+                                </Link>
+                            </div>
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
+                                {relatedPosts.map((rel) => (
+                                    <article
+                                        key={rel.slug}
+                                        className="group bg-white rounded-3xl overflow-hidden border border-neutral-100 shadow-sm hover:shadow-xl transition-all duration-300 flex flex-col"
+                                    >
+                                        <Link href={`/blog/${rel.slug}`} className="relative h-48 block overflow-hidden">
+                                            <Image
+                                                src={rel.image}
+                                                alt={rel.title}
+                                                fill
+                                                unoptimized={rel.image.startsWith("http")}
+                                                className="object-cover transition-transform duration-700 group-hover:scale-105"
+                                            />
+                                            <span className="absolute top-3 left-3 px-3 py-1 bg-white/90 rounded-full text-[9px] font-bold uppercase tracking-widest text-logo-blue">
+                                                {rel.category}
+                                            </span>
+                                        </Link>
+                                        <div className="p-6 flex flex-col flex-grow">
+                                            <div className="text-[10px] text-neutral-400 font-bold uppercase tracking-widest mb-2">
+                                                {rel.date} · {rel.readingTime}
+                                            </div>
+                                            <h3 className="text-lg font-serif text-logo-blue group-hover:text-logo-red transition-colors leading-snug mb-3">
+                                                <Link href={`/blog/${rel.slug}`}>{rel.title}</Link>
+                                            </h3>
+                                            <p className="text-xs text-neutral-500 line-clamp-2 mb-4">
+                                                {rel.excerpt}
+                                            </p>
+                                            <Link
+                                                href={`/blog/${rel.slug}`}
+                                                className="mt-auto inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-logo-blue group-hover:text-brand-gold"
+                                            >
+                                                Read Guide <ArrowRight size={13} />
+                                            </Link>
+                                        </div>
+                                    </article>
+                                ))}
+                            </div>
+                        </div>
+                    </section>
+                )}
 
                 {/* Related CTA */}
                 <section className="bg-neutral-900 py-24 px-6 md:px-12 text-center overflow-hidden relative">

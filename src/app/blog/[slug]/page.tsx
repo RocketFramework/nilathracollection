@@ -118,11 +118,26 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export default async function BlogPostPage({ params }: Props) {
     const { slug } = await params;
-    const post = await BlogService.getPostBySlug(slug);
+    const allPosts = await BlogService.getAllPublishedPosts();
+    const post = allPosts.find((p) => p.slug === slug) || null;
 
     if (!post) {
         notFound();
     }
+
+    const postKwSet = new Set((post.keywords || []).map((k) => k.toLowerCase()));
+    const relatedPosts = allPosts
+        .filter((p) => p.slug !== post.slug)
+        .map((p) => {
+            let score = p.category.toLowerCase() === post.category.toLowerCase() ? 5 : 0;
+            for (const kw of p.keywords || []) {
+                if (postKwSet.has(kw.toLowerCase())) score += 2;
+            }
+            return { post: p, score };
+        })
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 3)
+        .map((x) => x.post);
 
     const locale = await getRequestLocale();
     const canonicalUrl = localizedUrl(`/blog/${post.slug}`, locale);
@@ -235,7 +250,7 @@ export default async function BlogPostPage({ params }: Props) {
                 type="application/ld+json"
                 dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
             />
-            <BlogContent post={post} />
+            <BlogContent post={post} relatedPosts={relatedPosts} />
         </>
     );
 }

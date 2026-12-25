@@ -11,6 +11,7 @@ Allow: /blog/
 Allow: /llms.txt
 Allow: /llms-full.txt
 Allow: /blog/feed.xml
+Allow: /blog/rss.xml
 Disallow: /admin/
 Disallow: /admin-new/
 Disallow: /tourist/
@@ -18,6 +19,11 @@ Disallow: /api/
 
 User-agent: OAI-SearchBot
 Allow: /
+Allow: /blog/
+Allow: /llms.txt
+Allow: /llms-full.txt
+Allow: /blog/feed.xml
+Allow: /blog/rss.xml
 Disallow: /admin/
 Disallow: /admin-new/
 Disallow: /tourist/
@@ -25,6 +31,11 @@ Disallow: /api/
 
 User-agent: ChatGPT-User
 Allow: /
+Allow: /blog/
+Allow: /llms.txt
+Allow: /llms-full.txt
+Allow: /blog/feed.xml
+Allow: /blog/rss.xml
 Disallow: /admin/
 Disallow: /admin-new/
 Disallow: /tourist/
@@ -32,6 +43,23 @@ Disallow: /api/
 
 User-agent: ClaudeBot
 Allow: /
+Allow: /blog/
+Allow: /llms.txt
+Allow: /llms-full.txt
+Allow: /blog/feed.xml
+Allow: /blog/rss.xml
+Disallow: /admin/
+Disallow: /admin-new/
+Disallow: /tourist/
+Disallow: /api/
+
+User-agent: Claude-Web
+Allow: /
+Allow: /blog/
+Allow: /llms.txt
+Allow: /llms-full.txt
+Allow: /blog/feed.xml
+Allow: /blog/rss.xml
 Disallow: /admin/
 Disallow: /admin-new/
 Disallow: /tourist/
@@ -39,6 +67,11 @@ Disallow: /api/
 
 User-agent: PerplexityBot
 Allow: /
+Allow: /blog/
+Allow: /llms.txt
+Allow: /llms-full.txt
+Allow: /blog/feed.xml
+Allow: /blog/rss.xml
 Disallow: /admin/
 Disallow: /admin-new/
 Disallow: /tourist/
@@ -46,6 +79,47 @@ Disallow: /api/
 
 User-agent: Google-Extended
 Allow: /
+Allow: /blog/
+Allow: /llms.txt
+Allow: /llms-full.txt
+Allow: /blog/feed.xml
+Allow: /blog/rss.xml
+Disallow: /admin/
+Disallow: /admin-new/
+Disallow: /tourist/
+Disallow: /api/
+
+User-agent: Applebot-Extended
+Allow: /
+Allow: /blog/
+Allow: /llms.txt
+Allow: /llms-full.txt
+Allow: /blog/feed.xml
+Allow: /blog/rss.xml
+Disallow: /admin/
+Disallow: /admin-new/
+Disallow: /tourist/
+Disallow: /api/
+
+User-agent: Meta-ExternalAgent
+Allow: /
+Allow: /blog/
+Allow: /llms.txt
+Allow: /llms-full.txt
+Allow: /blog/feed.xml
+Allow: /blog/rss.xml
+Disallow: /admin/
+Disallow: /admin-new/
+Disallow: /tourist/
+Disallow: /api/
+
+User-agent: Amazonbot
+Allow: /
+Allow: /blog/
+Allow: /llms.txt
+Allow: /llms-full.txt
+Allow: /blog/feed.xml
+Allow: /blog/rss.xml
 Disallow: /admin/
 Disallow: /admin-new/
 Disallow: /tourist/

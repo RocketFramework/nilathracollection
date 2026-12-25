@@ -1019,7 +1019,16 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
                               <div className="flex items-center gap-2">
                                 <span className={`h-2 w-2 rounded-full ${selectedAgent.autopilot_enabled ? 'bg-emerald-500' : 'bg-gray-400'}`} />
                                 <span className="text-xs font-bold uppercase tracking-wider text-[#0F2421]">
-                                  Trend-Sensing Auto-Pilot {selectedAgent.autopilot_enabled ? `(${selectedAgent.autopilot_frequency || 'weekly'})` : '(Off)'}
+                                  Trend-Sensing Auto-Pilot{' '}
+                                  {selectedAgent.autopilot_enabled
+                                    ? `(${
+                                        selectedAgent.autopilot_frequency === 'every_2_days'
+                                          ? 'Every 2 Days'
+                                          : selectedAgent.autopilot_frequency === 'daily'
+                                            ? 'Daily'
+                                            : selectedAgent.autopilot_frequency || 'weekly'
+                                      })`
+                                    : '(Off)'}
                                 </span>
                               </div>
                               <p className="text-xs text-[#6B7280] mt-0.5">
@@ -2116,29 +2125,51 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
                         <label className="block text-xs font-semibold text-[#374151] mb-1">Frequency</label>
                         <select
                           value={agentForm.autopilot_frequency || 'weekly'}
-                          onChange={(e) => setAgentForm({ ...agentForm, autopilot_frequency: e.target.value as 'weekly' | 'biweekly' | 'monthly' })}
+                          onChange={(e) =>
+                            setAgentForm({
+                              ...agentForm,
+                              autopilot_frequency: e.target.value as
+                                | 'daily'
+                                | 'every_2_days'
+                                | 'weekly'
+                                | 'biweekly'
+                                | 'monthly',
+                            })
+                          }
                           className="w-full px-3 py-2 rounded-xl border border-[#D1D5DB] text-sm bg-white"
                         >
+                          <option value="daily">Every Day (1 article/day)</option>
+                          <option value="every_2_days">Every 2 Days (Google Trends + AI Prompts + Facebook)</option>
                           <option value="weekly">Every Week (1 article/wk)</option>
                           <option value="biweekly">Every 2 Weeks</option>
                           <option value="monthly">Once a Month</option>
                         </select>
                       </div>
                       <div>
-                        <label className="block text-xs font-semibold text-[#374151] mb-1">Publish Day (LKT)</label>
-                        <select
-                          value={agentForm.autopilot_day_of_week ?? 1}
-                          onChange={(e) => setAgentForm({ ...agentForm, autopilot_day_of_week: Number(e.target.value) })}
-                          className="w-full px-3 py-2 rounded-xl border border-[#D1D5DB] text-sm bg-white"
-                        >
-                          <option value={0}>Sunday</option>
-                          <option value={1}>Monday</option>
-                          <option value={2}>Tuesday</option>
-                          <option value={3}>Wednesday</option>
-                          <option value={4}>Thursday</option>
-                          <option value={5}>Friday</option>
-                          <option value={6}>Saturday</option>
-                        </select>
+                        <label className="block text-xs font-semibold text-[#374151] mb-1">
+                          Publish Day (LKT)
+                        </label>
+                        {agentForm.autopilot_frequency === 'daily' ||
+                        agentForm.autopilot_frequency === 'every_2_days' ? (
+                          <div className="px-3 py-2 rounded-xl border border-[#E5E7EB] bg-neutral-50 text-xs text-[#6B7280]">
+                            Auto-scheduled at 09:00 AM LKT (every{' '}
+                            {agentForm.autopilot_frequency === 'daily' ? 'day' : '2 days'})
+                          </div>
+                        ) : (
+                          <select
+                            value={agentForm.autopilot_day_of_week ?? 1}
+                            onChange={(e) => setAgentForm({ ...agentForm, autopilot_day_of_week: Number(e.target.value) })}
+                            className="w-full px-3 py-2 rounded-xl border border-[#D1D5DB] text-sm bg-white"
+                          >
+                            <option value={0}>Sunday</option>
+                            <option value={1}>Monday</option>
+                            <option value={2}>Tuesday</option>
+                            <option value={3}>Wednesday</option>
+                            <option value={4}>Thursday</option>
+                            <option value={5}>Friday</option>
+                            <option value={6}>Saturday</option>
+                          </select>
+                        )}
                       </div>
                       <div>
                         <label className="block text-xs font-semibold text-[#374151] mb-1">Last Auto-Pilot Run</label>

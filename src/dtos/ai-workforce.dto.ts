@@ -20,7 +20,7 @@ export interface AiAgentDTO {
   monthly_budget_usd: number;
   is_active: boolean;
   autopilot_enabled?: boolean;
-  autopilot_frequency?: 'weekly' | 'biweekly' | 'monthly';
+  autopilot_frequency?: 'daily' | 'every_2_days' | 'weekly' | 'biweekly' | 'monthly';
   autopilot_day_of_week?: number; // 0=Sun..6=Sat
   autopilot_notify_email?: string | null;
   autopilot_focus_notes?: string | null;
@@ -49,7 +49,7 @@ export interface SaveAiAgentDTO {
   monthly_budget_usd: number;
   is_active: boolean;
   autopilot_enabled?: boolean;
-  autopilot_frequency?: 'weekly' | 'biweekly' | 'monthly';
+  autopilot_frequency?: 'daily' | 'every_2_days' | 'weekly' | 'biweekly' | 'monthly';
   autopilot_day_of_week?: number;
   autopilot_notify_email?: string | null;
   autopilot_focus_notes?: string | null;
