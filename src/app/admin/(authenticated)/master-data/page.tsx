@@ -1,11 +1,11 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { Search, Plus, Edit2, Trash2, X, ChevronLeft, ChevronRight, Building2, Car, Compass, UserCircle, Utensils, Inbox, Eye, MapPin, Sparkles } from "lucide-react";
+import { Search, Plus, Edit2, Trash2, X, ChevronLeft, ChevronRight, Building2, Car, Compass, UserCircle, Utensils, Inbox, Eye, MapPin, Sparkles, Globe, Loader2 } from "lucide-react";
 import { MasterDataService, Vendor, Driver, TourGuide, TransportProvider, Restaurant, Activity, SeamlessConciergeCostItem } from "@/services/master-data.service";
 import type { ApprovalRequest } from "@/services/master-data-approvals.service";
 import { HotelService, Hotel } from "@/services/hotel.service";
-import { getUserRoleAction, getPendingApprovalsAction, getActivitiesAction, getHotelAction, getHotelsAction, deleteHotelAction, getVendorsAction, deleteVendorAction, getVendorAction, getRestaurantsAction, getRestaurantAction, getDriverAction, getTourGuideAction, deleteRestaurantAction, getTransportProvidersAction, getTransportProviderAction, deleteTransportProviderAction, getDriversAction, deleteDriverAction, getTourGuidesAction, deleteTourGuideAction, getSeamlessConciergeCostItemsAction, getSeamlessConciergeCostItemAction, deleteSeamlessConciergeCostItemAction } from "@/actions/admin.actions";
+import { getUserRoleAction, getPendingApprovalsAction, getActivitiesAction, submitAllActivitiesToIndexNowAction, getHotelAction, getHotelsAction, deleteHotelAction, getVendorsAction, deleteVendorAction, getVendorAction, getRestaurantsAction, getRestaurantAction, getDriverAction, getTourGuideAction, deleteRestaurantAction, getTransportProvidersAction, getTransportProviderAction, deleteTransportProviderAction, getDriversAction, deleteDriverAction, getTourGuidesAction, deleteTourGuideAction, getSeamlessConciergeCostItemsAction, getSeamlessConciergeCostItemAction, deleteSeamlessConciergeCostItemAction } from "@/actions/admin.actions";
 import HotelFormModal from "./components/HotelFormModal";
 import VendorFormModal from "./components/VendorFormModal";
 import DriverFormModal from "./components/DriverFormModal";
@@ -60,6 +60,8 @@ export default function MasterDataPage() {
 
     const [isActivityModalOpen, setIsActivityModalOpen] = useState(false);
     const [selectedActivity, setSelectedActivity] = useState<Activity | null>(null);
+    const [isSubmittingIndexNow, setIsSubmittingIndexNow] = useState(false);
+    const [indexNowNotice, setIndexNowNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
     const [isVendorModalOpen, setIsVendorModalOpen] = useState(false);
     const [selectedVendor, setSelectedVendor] = useState<Vendor | null>(null);
@@ -350,6 +352,32 @@ export default function MasterDataPage() {
 
     const totalPages = Math.ceil(totalCount / pageSize);
 
+    const handleSubmitIndexNow = async () => {
+        setIsSubmittingIndexNow(true);
+        setIndexNowNotice(null);
+        try {
+            const res = await submitAllActivitiesToIndexNowAction();
+            if (res.success) {
+                setIndexNowNotice({
+                    ok: true,
+                    text: `Submitted ${res.urlsCount} URLs to IndexNow (Bing & ChatGPT Search) — HTTP ${res.statusCode || 200}.`,
+                });
+            } else {
+                setIndexNowNotice({
+                    ok: false,
+                    text: res.error || "IndexNow submission failed.",
+                });
+            }
+        } catch (err: any) {
+            setIndexNowNotice({
+                ok: false,
+                text: err?.message || "Unexpected error submitting to IndexNow.",
+            });
+        } finally {
+            setIsSubmittingIndexNow(false);
+        }
+    };
+
     const renderSortIcon = (field: string) => {
         if (sortBy !== field) return <Search size={10} className="ml-1 opacity-0 group-hover:opacity-50" />;
         return sortOrder === 'asc' ? <span className="ml-1">↑</span> : <span className="ml-1">↓</span>;
@@ -362,12 +390,45 @@ export default function MasterDataPage() {
                     <h1 className="text-3xl font-bold font-playfair text-[#2B2B2B]">Master Database</h1>
                     <p className="text-[#6B7280] mt-1">Manage global records for vendors, partners, and user accounts.</p>
                 </div>
-                {activeTab !== 'approvals' && (
-                    <button onClick={handleAdd} className="bg-brand-green hover:bg-brand-charcoal text-white px-6 py-2.5 rounded-xl font-bold transition-all flex items-center gap-2 shadow-sm text-sm">
-                        <Plus size={18} /> Add New Record
-                    </button>
-                )}
+                <div className="flex items-center gap-3">
+                    {activeTab === 'activities' && (
+                        <button
+                            type="button"
+                            onClick={handleSubmitIndexNow}
+                            disabled={isSubmittingIndexNow}
+                            className="bg-white hover:bg-neutral-50 border border-brand-green/30 text-brand-green px-4 py-2.5 rounded-xl font-bold transition-all flex items-center gap-2 shadow-sm text-sm disabled:opacity-60"
+                            title="Notify Bing and ChatGPT Search of all activity pages via IndexNow"
+                        >
+                            {isSubmittingIndexNow ? <Loader2 size={16} className="animate-spin" /> : <Globe size={16} />}
+                            {isSubmittingIndexNow ? "Submitting..." : "Ping IndexNow (Bing / ChatGPT)"}
+                        </button>
+                    )}
+                    {activeTab !== 'approvals' && (
+                        <button onClick={handleAdd} className="bg-brand-green hover:bg-brand-charcoal text-white px-6 py-2.5 rounded-xl font-bold transition-all flex items-center gap-2 shadow-sm text-sm">
+                            <Plus size={18} /> Add New Record
+                        </button>
+                    )}
+                </div>
             </div>
+
+            {activeTab === 'activities' && indexNowNotice && (
+                <div
+                    className={`mb-5 px-4 py-3 rounded-xl border text-sm font-medium flex items-center justify-between gap-3 ${
+                        indexNowNotice.ok
+                            ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                            : "bg-red-50 border-red-200 text-red-700"
+                    }`}
+                >
+                    <span>{indexNowNotice.text}</span>
+                    <button
+                        type="button"
+                        onClick={() => setIndexNowNotice(null)}
+                        className="opacity-60 hover:opacity-100"
+                    >
+                        <X size={16} />
+                    </button>
+                </div>
+            )}
 
             <div className="bg-white rounded-2xl shadow-sm border border-[#E5E7EB] overflow-hidden flex flex-col min-h-[600px]">
                 

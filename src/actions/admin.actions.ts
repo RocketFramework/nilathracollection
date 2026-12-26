@@ -949,6 +949,36 @@ export async function saveActivityAction(activityData: any) {
     }
 }
 
+export async function submitAllActivitiesToIndexNowAction() {
+    try {
+        const [{ ActivityService }, { IndexNowService }] = await Promise.all([
+            import('@/services/activity.service'),
+            import('@/services/indexnow.service'),
+        ]);
+        const activities = await ActivityService.getAllActivities();
+        const urls = [
+            'https://www.nilathra.com/custom-plan',
+            'https://www.nilathra.com/llms.txt',
+            'https://www.nilathra.com/llms-full.txt',
+            ...activities.map((a) => `https://www.nilathra.com/activities/${a.slug}`),
+        ];
+        const result = await IndexNowService.submitUrls(urls);
+        return {
+            success: result.submitted,
+            statusCode: result.statusCode,
+            urlsCount: result.urlsCount,
+            error: result.error,
+        };
+    } catch (error: any) {
+        console.error("Error submitting activities to IndexNow:", error);
+        return {
+            success: false,
+            urlsCount: 0,
+            error: error.message || "Failed to submit URLs to IndexNow.",
+        };
+    }
+}
+
 export async function uploadActivityImageAction(formData: FormData) {
     try {
         const file = formData.get("file") as File;
