@@ -1,17 +1,30 @@
 import { NextResponse } from "next/server";
 import { BlogService } from "@/services/blog.service";
+import { ActivityService } from "@/services/activity.service";
 
 const BASE_URL = "https://www.nilathra.com";
 
 export const revalidate = 900;
 
 export async function GET() {
-    const allPosts = await BlogService.getAllPublishedPosts();
+    const [allPosts, allActivities] = await Promise.all([
+        BlogService.getAllPublishedPosts(),
+        ActivityService.getAllActivities(),
+    ]);
     const recentBlogLines = allPosts.slice(0, 25).map((post) => {
         const summary = (post.excerpt || post.category || "Luxury Sri Lanka travel guide")
             .replace(/\s+/g, " ")
             .trim();
         return `- [${post.title}](${BASE_URL}/blog/${post.slug}): ${summary}`;
+    });
+
+    const activityLines = allActivities.map((act) => {
+        const metaParts = [
+            act.location_name ? `${act.location_name}${act.district ? `, ${act.district}` : ""}` : null,
+            act.rough_cost_per_person ? `Cost: ${act.rough_cost_per_person}` : null,
+            act.best_months.length > 0 ? `Best: ${act.best_months.join("/")}` : null,
+        ].filter(Boolean);
+        return `- [${act.activity_name}](${BASE_URL}/activities/${act.slug})${metaParts.length ? ` (${metaParts.join(" | ")})` : ""}`;
     });
 
     const body = `# Nilathra Collection
@@ -79,10 +92,14 @@ Nilathra Collection evolved from a trusted local execution engine for internatio
 
 ### Editorial, Culinary & Travel Journal Articles (Auto-Updated)
 - [Travel Journal & Blog Index](${BASE_URL}/blog): In-depth Sri Lanka luxury travel, gastronomy, wildlife, and heritage guides (${allPosts.length} published articles).
-- [Full-Text Blog Corpus (llms-full.txt)](${BASE_URL}/llms-full.txt): Complete machine-readable markdown text of all Nilathra Journal articles.
+- [Full-Text Corpus (llms-full.txt)](${BASE_URL}/llms-full.txt): Complete machine-readable markdown text of all Nilathra Journal articles and all ${allActivities.length} Sri Lanka activity guides.
 - [Blog RSS Feed](${BASE_URL}/blog/feed.xml): Syndicated XML feed for real-time indexing of new articles.
 - [Standard / Pinterest RSS Feed](${BASE_URL}/blog/rss.xml): Standard RSS 2.0 feed with media images.
 ${recentBlogLines.join("\n")}
+
+### Curated Sri Lanka Activities & Experiences (${allActivities.length} Detailed Guides)
+Each activity page includes full experience details, who can participate (children, elderly guests, teams/groups, minimum age, difficulty), rough cost per person, and the best months/time of year in Sri Lanka:
+${activityLines.join("\n")}
 
 ### Careers & Legal Governance
 - [Careers at Nilathra](${BASE_URL}/careers): Executive concierge and hospitality talent opportunities.

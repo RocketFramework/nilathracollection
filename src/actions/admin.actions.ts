@@ -933,6 +933,15 @@ export async function saveActivityAction(activityData: any) {
         const supabase = createAdminClient();
         const newId = await MasterDataService.saveActivity(activityData, supabase);
         revalidatePath(`/admin/master-data`);
+        revalidatePath(`/custom-plan`);
+        revalidatePath(`/llms.txt`);
+        revalidatePath(`/llms-full.txt`);
+        if (activityData?.slug) {
+            const cleanSlug = String(activityData.slug).trim().toLowerCase();
+            revalidatePath(`/activities/${cleanSlug}`);
+            const { IndexNowService } = await import('@/services/indexnow.service');
+            IndexNowService.submitUrls([`https://www.nilathra.com/activities/${cleanSlug}`]).catch(() => {});
+        }
         return { success: true, id: newId };
     } catch (error: any) {
         console.error("Error saving activity:", error);

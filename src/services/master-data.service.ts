@@ -23,6 +23,7 @@ export interface VendorActivity {
 
 export interface Activity {
     id?: number;
+    slug?: string | null;
     category: string;
     activity_name: string;
     location_name: string;
@@ -30,11 +31,26 @@ export interface Activity {
     lat?: number;
     lng?: number;
     description: string;
+    detailed_description?: string | null;
     duration_hours: number;
     optimal_start_time?: string;
     optimal_end_time?: string;
     time_flexible: boolean;
     images?: string[];
+    who_can_experience?: string | null;
+    suitable_for_children?: boolean | null;
+    suitable_for_elderly?: boolean | null;
+    suitable_for_teams?: boolean | null;
+    min_age?: number | null;
+    difficulty_level?: string | null;
+    rough_cost_per_person?: string | null;
+    cost_notes?: string | null;
+    best_time_of_year?: string | null;
+    best_months?: string[] | null;
+    highlights?: string[] | null;
+    what_to_bring?: string[] | null;
+    seo_title?: string | null;
+    seo_description?: string | null;
 }
 
 export interface Vendor {
@@ -249,7 +265,25 @@ export class MasterDataService {
 
     static async saveActivity(activity: Activity, client?: SupabaseClient): Promise<number> {
         const dbClient = client || supabase;
-        const { id, ...activityData } = activity;
+        const { id, ...rawData } = activity;
+        const activityData: Record<string, any> = { ...rawData };
+
+        if (typeof activityData.slug === 'string') {
+            const normalized = activityData.slug
+                .toLowerCase()
+                .replace(/[^a-z0-9]+/g, '-')
+                .replace(/^-+|-+$/g, '')
+                .slice(0, 90);
+            activityData.slug = normalized || null;
+        }
+        if (!activityData.slug && activityData.activity_name) {
+            const base = `${activityData.activity_name}${activityData.location_name ? `-${activityData.location_name}` : ''}`
+                .toLowerCase()
+                .replace(/[^a-z0-9]+/g, '-')
+                .replace(/^-+|-+$/g, '')
+                .slice(0, 90);
+            activityData.slug = base || null;
+        }
 
         if (id) {
             const { error } = await dbClient.from('activities').update(activityData).eq('id', id);

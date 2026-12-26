@@ -20,6 +20,7 @@ import {
     Check  // ← This was missing!
 } from "lucide-react";
 import { Activity } from "@/data/activities";
+import { getActivitySlug } from "@/dtos/activity.dto";
 
 interface ActivityCardProps {
     activity: Activity;
@@ -88,13 +89,23 @@ export default function ActivityCard({
         setCurrentImageIndex((prev) => (prev - 1 + images.length) % images.length);
     };
 
+    const detailHref = `/activities/${getActivitySlug(activity)}`;
+
     // Card variants
     if (variant === 'compact') {
         return (
             <div className="relative">
-                <button
+                <div
+                    role="button"
+                    tabIndex={0}
                     onClick={() => onToggle(activity.id)}
-                    className={`w-full p-3 rounded-lg border transition-all flex items-center gap-3 ${isSelected
+                    onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            onToggle(activity.id);
+                        }
+                    }}
+                    className={`w-full p-3 rounded-lg border transition-all flex items-center gap-3 cursor-pointer ${isSelected
                         ? 'border-brand-gold bg-brand-gold/5'
                         : 'border-neutral-200 hover:border-neutral-300'
                         }`}
@@ -109,37 +120,19 @@ export default function ActivityCard({
                         </div>
                     )}
                     <span className="text-sm truncate flex-1 text-left">{activity.activity_name}</span>
-                    <button
-                        onClick={(e) => {
-                            e.stopPropagation();
-                            setShowPopup(true);
-                        }}
+                    <a
+                        href={detailHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={(e) => e.stopPropagation()}
                         className="text-neutral-400 hover:text-brand-gold transition-colors flex items-center gap-1.5 px-2 py-1 rounded-md hover:bg-neutral-50"
-                        title="View more details about this activity"
+                        title="View full details about this activity in a new tab"
                     >
                         <Info size={14} />
                         <span className="text-xs font-medium">Details</span>
-                    </button>
-                </button>
-
-                {/* Popup modal */}
-                <AnimatePresence>
-                    {showPopup && (
-                        <PopupContent
-                            activity={activity}
-                            isSelected={isSelected}
-                            onToggle={onToggle}
-                            onBookOnly={onBookOnly}
-                            images={images}
-                            currentImageIndex={currentImageIndex}
-                            isLoadingImages={isLoadingImages}
-                            imageError={imageError}
-                            onClose={() => setShowPopup(false)}
-                            onNextImage={nextImage}
-                            onPrevImage={prevImage}
-                        />
-                    )}
-                </AnimatePresence>
+                        <ExternalLink size={11} />
+                    </a>
+                </div>
             </div>
         );
     }
@@ -189,17 +182,18 @@ export default function ActivityCard({
                     </p>
 
                     <div className="flex items-center justify-between gap-1.5 mt-auto">
-                        <button
-                            onClick={(e) => {
-                                e.stopPropagation();
-                                setShowPopup(true);
-                            }}
+                        <a
+                            href={detailHref}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => e.stopPropagation()}
                             className="px-3 py-1.5 rounded-full bg-brand-green/5 hover:bg-brand-green/10 border border-brand-green/20 text-brand-green flex items-center gap-1.5 text-xs font-semibold transition-all flex-shrink-0 shadow-sm"
-                            title="View more details about this activity"
+                            title="View full details about this activity in a new tab"
                         >
                             <Info size={14} />
                             <span>Details</span>
-                        </button>
+                            <ExternalLink size={11} className="opacity-70" />
+                        </a>
 
                         <div className="flex items-center gap-1.5 text-xs font-medium text-neutral-500 overflow-hidden justify-end">
                             <span className="flex items-center gap-1 bg-neutral-100 px-1.5 py-1 rounded-md whitespace-nowrap flex-shrink-0">

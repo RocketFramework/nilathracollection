@@ -28,7 +28,7 @@ export default function robots(): MetadataRoute.Robots {
                     'Meta-ExternalAgent',
                     'Amazonbot',
                 ],
-                allow: ['/', '/blog/', '/llms.txt', '/llms-full.txt', '/blog/feed.xml', '/blog/rss.xml'],
+                allow: ['/', '/activities/', '/blog/', '/llms.txt', '/llms-full.txt', '/blog/feed.xml', '/blog/rss.xml'],
                 disallow: DISALLOWED,
             },
         ],

@@ -1,10 +1,14 @@
 import { MetadataRoute } from 'next';
 import { BlogService } from '@/services/blog.service';
+import { ActivityService } from '@/services/activity.service';
 
 export const revalidate = 300;
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-    const blogPosts = await BlogService.getAllPublishedPosts();
+    const [blogPosts, activities] = await Promise.all([
+        BlogService.getAllPublishedPosts(),
+        ActivityService.getAllActivities(),
+    ]);
     const baseUrl = 'https://www.nilathra.com';
     const locales = ['en', 'de', 'fr'];
 
@@ -128,5 +132,16 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         });
     });
 
-    return [...staticRoutes, ...destinationRoutes, ...blogRoutes];
+    // Dynamic activity detail routes (English-only canonical URLs)
+    const activityRoutes: MetadataRoute.Sitemap = activities.map((activity) => ({
+        url: `${baseUrl}/activities/${activity.slug}`,
+        lastModified: new Date(),
+        changeFrequency: 'weekly',
+        priority: 0.85,
+        images: activity.images.map((img) =>
+            img.startsWith('http') ? img : `${baseUrl}${img.startsWith('/') ? '' : '/'}${img}`
+        ),
+    }));
+
+    return [...staticRoutes, ...destinationRoutes, ...blogRoutes, ...activityRoutes];
 }

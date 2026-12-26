@@ -46,6 +46,7 @@ export function languageAlternates(path: string) {
 
 const ENGLISH_ONLY_PREFIXES = [
     "/about",
+    "/activities",
     "/booking-conditions",
     "/careers",
     "/contact/thank-you",

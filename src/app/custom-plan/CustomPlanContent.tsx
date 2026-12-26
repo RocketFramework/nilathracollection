@@ -28,6 +28,22 @@ export default function CustomPlanContent() {
             const data = await fetchActivities();
             setActivities(data);
             setIsLoadingActivities(false);
+
+            // Pre-select an activity if navigated from /activities/[slug] (?activity=<id>)
+            if (typeof window !== "undefined") {
+                const params = new URLSearchParams(window.location.search);
+                const activityParam = params.get("activity");
+                if (activityParam) {
+                    const parsedId = Number(activityParam);
+                    const matched = data.find((a) => a.id === parsedId);
+                    if (matched) {
+                        setSelectedActivities((prev) =>
+                            prev.includes(matched.id) ? prev : [...prev, matched.id]
+                        );
+                        setSelectedCategory(matched.category || "All");
+                    }
+                }
+            }
         }
         load();
     }, []);
