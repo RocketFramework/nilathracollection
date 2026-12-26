@@ -21,7 +21,11 @@ export async function GET(req: NextRequest) {
 
   const origin = req.nextUrl.origin;
   const redirectUri = `${origin}/api/integrations/pinterest/callback`;
-  const state = crypto.randomBytes(24).toString('hex');
+  const nonce = crypto.randomBytes(16).toString('hex');
+  const ts = Date.now().toString();
+  const payload = `${nonce}.${ts}.${user.id}`;
+  const sig = crypto.createHmac('sha256', appSecret).update(payload).digest('hex');
+  const state = `${payload}.${sig}`;
 
   const params = new URLSearchParams({
     client_id: appId,
@@ -36,7 +40,7 @@ export async function GET(req: NextRequest) {
     httpOnly: true,
     sameSite: 'lax',
     secure: origin.startsWith('https://'),
-    maxAge: 600,
+    maxAge: 900,
     path: '/',
   });
   return res;

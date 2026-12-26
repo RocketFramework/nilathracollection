@@ -1,8 +1,32 @@
 import { NextRequest, NextResponse } from 'next/server';
+import crypto from 'crypto';
 import { createClient } from '@/utils/supabase/server';
 import { PinterestPublisherService } from '@/services/pinterest-publisher.service';
 
 export const dynamic = 'force-dynamic';
+
+function verifySignedState(state: string, userId: string, secret: string): boolean {
+  const parts = state.split('.');
+  if (parts.length !== 4) return false;
+  const [nonce, tsStr, uid, sig] = parts;
+  if (!nonce || !tsStr || !uid || !sig) return false;
+  if (uid !== userId) return false;
+
+  const ts = Number(tsStr);
+  if (Number.isNaN(ts)) return false;
+  const ageMs = Date.now() - ts;
+  if (ageMs < -60_000 || ageMs > 15 * 60 * 1000) return false;
+
+  const expectedSig = crypto
+    .createHmac('sha256', secret)
+    .update(`${nonce}.${tsStr}.${uid}`)
+    .digest('hex');
+
+  const sigBuf = Buffer.from(sig, 'utf8');
+  const expectedBuf = Buffer.from(expectedSig, 'utf8');
+  if (sigBuf.length !== expectedBuf.length) return false;
+  return crypto.timingSafeEqual(sigBuf, expectedBuf);
+}
 
 export async function GET(req: NextRequest) {
   const origin = req.nextUrl.origin;
@@ -20,18 +44,21 @@ export async function GET(req: NextRequest) {
   const errorParam = req.nextUrl.searchParams.get('error');
   if (errorParam) return fail(errorParam);
 
-  const code = req.nextUrl.searchParams.get('code');
-  const state = req.nextUrl.searchParams.get('state');
-  const storedState = req.cookies.get('pinterest_oauth_state')?.value;
-
-  if (!code || !state || !storedState || state !== storedState) {
-    return fail('invalid_oauth_state');
-  }
-
   const appId = process.env.PINTEREST_APP_ID?.trim();
   const appSecret = process.env.PINTEREST_APP_SECRET?.trim();
   if (!appId || !appSecret) {
     return fail('missing_pinterest_app_env');
+  }
+
+  const code = req.nextUrl.searchParams.get('code');
+  const state = req.nextUrl.searchParams.get('state');
+  const storedState = req.cookies.get('pinterest_oauth_state')?.value;
+
+  const cookieMatches = Boolean(state && storedState && state === storedState);
+  const signedValid = Boolean(state && verifySignedState(state, user.id, appSecret));
+
+  if (!code || !state || (!cookieMatches && !signedValid)) {
+    return fail('invalid_oauth_state');
   }
 
   try {
