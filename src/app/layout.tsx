@@ -79,6 +79,9 @@ export default async function RootLayout({
       <head>
         <meta name="ahrefs-site-verification" content="22fc30d51e6331979f27c2c228517f2c5970fd11f1da7bcf396ddc32b41d4e56"></meta>
         <meta name="p:domain_verify" content="a18c2d8576047907e4c901efe87026a8" />
+        <link rel="alternate" type="text/plain" title="LLMs.txt — Nilathra Collection AI Index" href={`${BASE_URL}/llms.txt`} />
+        <link rel="alternate" type="text/plain" title="LLMs-Full.txt — Nilathra Collection Full AI Corpus" href={`${BASE_URL}/llms-full.txt`} />
+        <link rel="alternate" type="application/rss+xml" title="Nilathra Collection Travel Journal RSS" href={`${BASE_URL}/blog/feed.xml`} />
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{

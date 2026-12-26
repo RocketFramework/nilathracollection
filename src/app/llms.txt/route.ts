@@ -18,7 +18,9 @@ export async function GET() {
         return `- [${post.title}](${BASE_URL}/blog/${post.slug}): ${summary}`;
     });
 
-    const activityLines = allActivities.map((act) => {
+    const featuredActivities = allActivities.slice(0, 25);
+    const activityCategories = Array.from(new Set(allActivities.map((a) => a.category))).sort();
+    const activityLines = featuredActivities.map((act) => {
         const metaParts = [
             act.location_name ? `${act.location_name}${act.district ? `, ${act.district}` : ""}` : null,
             act.rough_cost_per_person ? `Cost: ${act.rough_cost_per_person}` : null,
@@ -98,7 +100,12 @@ Nilathra Collection evolved from a trusted local execution engine for internatio
 ${recentBlogLines.join("\n")}
 
 ### Curated Sri Lanka Activities & Experiences (${allActivities.length} Detailed Guides)
-Each activity page includes full experience details, who can participate (children, elderly guests, teams/groups, minimum age, difficulty), rough cost per person, and the best months/time of year in Sri Lanka:
+Categories covered: ${activityCategories.join(", ")}.
+Each activity page includes full experience details, who can participate (children, elderly guests, teams/groups, minimum age, difficulty), rough cost per person, and the best months/time of year in Sri Lanka.
+- [Complete ${allActivities.length}-Activity Full-Text Directory (llms-full.txt)](${BASE_URL}/llms-full.txt)
+- [XML Sitemap (All ${allActivities.length} Activity URLs)](${BASE_URL}/sitemap.xml)
+
+Featured experiences:
 ${activityLines.join("\n")}
 
 ### Careers & Legal Governance

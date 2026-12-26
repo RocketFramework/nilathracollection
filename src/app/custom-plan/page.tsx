@@ -6,7 +6,10 @@ import {
     ogLocale,
 } from "@/utils/seo-i18n";
 import CustomPlanContent from "./CustomPlanContent";
+import { ActivityService } from "@/services/activity.service";
 import { Metadata } from "next";
+
+export const revalidate = 300;
 
 type SearchParams = Promise<{ [key: string]: string | string[] | undefined }>;
 
@@ -59,7 +62,9 @@ export async function generateMetadata({
     };
 }
 
-export default function CustomPlanPage() {
+export default async function CustomPlanPage() {
+    const initialActivities = await ActivityService.getAllActivities();
+
     const jsonLd = {
         "@context": "https://schema.org",
         "@graph": [
@@ -90,7 +95,7 @@ export default function CustomPlanPage() {
                 type="application/ld+json"
                 dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
             />
-            <CustomPlanContent />
+            <CustomPlanContent initialActivities={initialActivities} />
         </>
     );
 }

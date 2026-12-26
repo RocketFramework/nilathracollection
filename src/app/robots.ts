@@ -7,6 +7,19 @@ const DISALLOWED = [
     '/api/',
 ];
 
+const AI_ALLOWED_PATHS = [
+    '/',
+    '/activities/',
+    '/blog/',
+    '/destinations/',
+    '/plans/',
+    '/custom-plan',
+    '/llms.txt',
+    '/llms-full.txt',
+    '/blog/feed.xml',
+    '/blog/rss.xml',
+];
+
 export default function robots(): MetadataRoute.Robots {
     return {
         rules: [
@@ -17,18 +30,48 @@ export default function robots(): MetadataRoute.Robots {
             },
             {
                 userAgent: [
+                    // OpenAI / ChatGPT
                     'GPTBot',
                     'OAI-SearchBot',
                     'ChatGPT-User',
+                    // Google / Gemini
+                    'Googlebot',
+                    'Google-Extended',
+                    'GoogleOther',
+                    // Anthropic / Claude
                     'ClaudeBot',
                     'Claude-Web',
+                    'Claude-SearchBot',
+                    'Claude-User',
+                    'anthropic-ai',
+                    // xAI / Grok
+                    'GrokBot',
+                    'xAI-Bot',
+                    // DeepSeek
+                    'DeepSeekBot',
+                    // Perplexity
                     'PerplexityBot',
-                    'Google-Extended',
-                    'Applebot-Extended',
+                    'Perplexity-User',
+                    // Microsoft / Bing / Copilot
+                    'Bingbot',
+                    'BingPreview',
+                    // Meta AI
                     'Meta-ExternalAgent',
+                    'Meta-ExternalFetcher',
+                    'FacebookBot',
+                    // Apple Intelligence
+                    'Applebot',
+                    'Applebot-Extended',
+                    // Other AI search & training crawlers
+                    'MistralAI-User',
+                    'cohere-ai',
+                    'DuckAssistBot',
+                    'CCBot',
+                    'YouBot',
                     'Amazonbot',
+                    'Bytespider',
                 ],
-                allow: ['/', '/activities/', '/blog/', '/llms.txt', '/llms-full.txt', '/blog/feed.xml', '/blog/rss.xml'],
+                allow: AI_ALLOWED_PATHS,
                 disallow: DISALLOWED,
             },
         ],

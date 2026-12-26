@@ -16,18 +16,24 @@ import { fetchActivities, Activity } from "@/data/activities";
 import { generateRoutePlan, ItineraryEvent, RoutePlan, GeoLocation } from "@/lib/route-engine";
 import { registerTouristAction, submitPlanRequestAction } from "@/actions/contact.actions";
 
-export default function CustomPlanContent() {
+export default function CustomPlanContent({
+    initialActivities = [],
+}: {
+    initialActivities?: Activity[];
+} = {}) {
     const t = useTranslation();
     const tCust = t.custom_plan || {};
     const [step, setStep] = useState(1);
-    const [activities, setActivities] = useState<Activity[]>([]);
-    const [isLoadingActivities, setIsLoadingActivities] = useState(true);
+    const [activities, setActivities] = useState<Activity[]>(initialActivities);
+    const [isLoadingActivities, setIsLoadingActivities] = useState(initialActivities.length === 0);
 
     useEffect(() => {
         async function load() {
-            const data = await fetchActivities();
-            setActivities(data);
-            setIsLoadingActivities(false);
+            const data = initialActivities.length > 0 ? initialActivities : await fetchActivities();
+            if (initialActivities.length === 0) {
+                setActivities(data);
+                setIsLoadingActivities(false);
+            }
 
             // Pre-select an activity if navigated from /activities/[slug] (?activity=<id>)
             if (typeof window !== "undefined") {
@@ -46,7 +52,7 @@ export default function CustomPlanContent() {
             }
         }
         load();
-    }, []);
+    }, [initialActivities]);
 
     const [selectedCategory, setSelectedCategory] = useState<string>("Adventure");
     const [selectedActivities, setSelectedActivities] = useState<number[]>([]);
