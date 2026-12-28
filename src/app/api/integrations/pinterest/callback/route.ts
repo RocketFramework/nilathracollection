@@ -101,6 +101,29 @@ export async function GET(req: NextRequest) {
       name: String(b.name || 'Untitled Board'),
     }));
 
+    // Pinterest Sandbox starts completely empty (0 boards). Auto-create a default Nilathra board if none exist.
+    if (boards.length === 0) {
+      const createBoardRes = await fetch(`${apiBase}/boards`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          name: 'Nilathra Collection — Sri Lanka Luxury Travel',
+          description: 'Curated luxury travel guides, heritage stays, and wildlife experiences in Sri Lanka by Nilathra Collection.',
+          privacy: 'PUBLIC',
+        }),
+      });
+      const createdBoard = await createBoardRes.json().catch(() => ({}));
+      if (createBoardRes.ok && createdBoard?.id) {
+        boards.push({
+          id: String(createdBoard.id),
+          name: String(createdBoard.name || 'Nilathra Collection — Sri Lanka Luxury Travel'),
+        });
+      }
+    }
+
     const preferredBoardId = process.env.PINTEREST_BOARD_ID?.trim();
     const chosenBoard = (preferredBoardId && boards.find((b) => b.id === preferredBoardId)) || boards[0] || null;
 

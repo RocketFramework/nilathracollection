@@ -63,7 +63,24 @@ export async function generateMetadata({
 }
 
 export default async function CustomPlanPage() {
-    const initialActivities = await ActivityService.getAllActivities();
+    const allActivities = await ActivityService.getAllActivities();
+    // Pass only lightweight card/routing fields into /custom-plan so SSR HTML stays compact for Bing/Google
+    const initialActivities = allActivities.map((a) => ({
+        id: a.id,
+        slug: a.slug,
+        category: a.category,
+        activity_name: a.activity_name,
+        location_name: a.location_name,
+        district: a.district,
+        lat: a.lat,
+        lng: a.lng,
+        description: a.description,
+        duration_hours: a.duration_hours,
+        optimal_start_time: a.optimal_start_time,
+        optimal_end_time: a.optimal_end_time,
+        time_flexible: a.time_flexible,
+        images: a.images.slice(0, 1),
+    }));
 
     const jsonLd = {
         "@context": "https://schema.org",
