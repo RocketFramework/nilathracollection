@@ -4,6 +4,7 @@ import Image from "next/image";
 import { motion } from "framer-motion";
 import { ShieldCheck, Award, Building2, CheckCircle2, Plane, ExternalLink } from "lucide-react";
 import { useTranslation } from "@/components/I18nProvider";
+import TripAdvisorWidget from "@/components/home/TripAdvisorWidget";
 
 export default function AccreditationSection() {
   const dict = useTranslation();
@@ -209,6 +210,27 @@ export default function AccreditationSection() {
             </div>
           </motion.div>
         </div>
+
+        {/* TripAdvisor Rated Badge */}
+        <motion.div
+          initial={{ opacity: 0, y: 16 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true }}
+          transition={{ duration: 0.5, delay: 0.2 }}
+          className="mt-10 flex justify-center"
+        >
+          <div className="bg-white/90 backdrop-blur-sm border border-brand-gold/25 px-8 py-5 rounded-2xl shadow-lg flex flex-col sm:flex-row items-center gap-5">
+            <div className="text-center sm:text-left space-y-0.5">
+              <span className="text-brand-gold text-[10px] font-black uppercase tracking-[0.3em] block">
+                Verified Traveler Reviews
+              </span>
+              <p className="font-serif text-lg text-brand-green font-semibold">
+                Nilathra Collection on TripAdvisor
+              </p>
+            </div>
+            <TripAdvisorWidget />
+          </div>
+        </motion.div>
 
         {/* Verified Professional Network Guarantee Card */}
         <motion.div
