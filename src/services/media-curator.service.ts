@@ -23,6 +23,7 @@ interface RawPhotoCandidate {
   photographerUrl?: string | null;
   sourcePageUrl?: string | null;
   rawDescription: string;
+  isAiGenerated?: boolean;
 }
 
 export class MediaCuratorService {
@@ -71,14 +72,14 @@ export class MediaCuratorService {
       );
   }
 
-  private static async searchPexels(query: string, perPage: number): Promise<RawPhotoCandidate[]> {
+  private static async searchPexels(query: string, perPage: number, page = 1): Promise<RawPhotoCandidate[]> {
     const key = process.env.PEXELS_API_KEY?.trim();
     if (!key) return [];
     try {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 7000);
       const res = await fetch(
-        `https://api.pexels.com/v1/search?query=${encodeURIComponent(query)}&orientation=landscape&per_page=${perPage}`,
+        `https://api.pexels.com/v1/search?query=${encodeURIComponent(query)}&orientation=landscape&per_page=${perPage}&page=${page}`,
         {
           headers: { Authorization: key },
           signal: controller.signal,
@@ -108,25 +109,71 @@ export class MediaCuratorService {
     }
   }
 
-  private static async searchPixabay(query: string, perPage: number): Promise<RawPhotoCandidate[]> {
+  private static async searchPixabay(
+    query: string,
+    perPage: number,
+    realPhotosOnly = true,
+    page = 1
+  ): Promise<RawPhotoCandidate[]> {
     const key = process.env.PIXABAY_API_KEY?.trim();
     if (!key) return [];
-    try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 7000);
-      const res = await fetch(
-        `https://pixabay.com/api/?key=${encodeURIComponent(key)}&q=${encodeURIComponent(query)}&image_type=photo&orientation=horizontal&safesearch=true&min_width=1000&per_page=${perPage}`,
-        {
-          signal: controller.signal,
-          cache: 'no-store',
+
+    const fetchPixabayPage = async (q: string, p: number, count: number): Promise<any[]> => {
+      try {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 7000);
+        const res = await fetch(
+          `https://pixabay.com/api/?key=${encodeURIComponent(key)}&q=${encodeURIComponent(q)}&image_type=photo&orientation=horizontal&safesearch=true&min_width=1000&per_page=${count}&page=${p}`,
+          {
+            signal: controller.signal,
+            cache: 'no-store',
+          }
+        );
+        clearTimeout(timeout);
+        if (!res.ok) return [];
+        const json = await res.json();
+        return Array.isArray(json?.hits) ? json.hits : [];
+      } catch {
+        return [];
+      }
+    };
+
+    const fetchCount = Math.min(40, realPhotosOnly ? perPage * 2 : perPage);
+    let hits = await fetchPixabayPage(query, page, fetchCount);
+
+    // If a specific 3-4 word query returns too few hits on Pixabay, broaden to first 2 keywords
+    if (hits.length < 6) {
+      const words = query.split(/\s+/).filter(Boolean);
+      if (words.length > 2) {
+        const broader = words.slice(0, 3).join(' ');
+        const extraHits = await fetchPixabayPage(broader, page, fetchCount);
+        const seenIds = new Set(hits.map((h: any) => h.id));
+        for (const h of extraHits) {
+          if (!seenIds.has(h.id)) {
+            seenIds.add(h.id);
+            hits.push(h);
+          }
         }
-      );
-      clearTimeout(timeout);
-      if (!res.ok) return [];
-      const json = await res.json();
-      const hits = Array.isArray(json?.hits) ? json.hits : [];
-      return hits
-        .map((h: any): RawPhotoCandidate => ({
+      }
+    }
+
+    return hits
+      .filter((h: any) => {
+        if (h?.isLowQuality === true) return false;
+        const tagsLower = String(h?.tags || '').toLowerCase();
+        const flaggedAi =
+          h?.isAiGenerated === true ||
+          /\bai[- ]?generated\b|\bmidjourney\b|\bdall-?e\b/.test(tagsLower);
+        if (realPhotosOnly && flaggedAi) return false;
+        return true;
+      })
+      .slice(0, perPage)
+      .map((h: any): RawPhotoCandidate => {
+        const tagsLower = String(h?.tags || '').toLowerCase();
+        const flaggedAi =
+          h?.isAiGenerated === true ||
+          /\bai[- ]?generated\b|\bmidjourney\b|\bdall-?e\b/.test(tagsLower);
+        return {
           sourceId: `pixabay:${h.id}`,
           source: 'pixabay',
           imageUrl: String(h?.largeImageURL || ''),
@@ -137,18 +184,21 @@ export class MediaCuratorService {
           photographerUrl: h?.user ? `https://pixabay.com/users/${encodeURIComponent(h.user)}-${h.user_id || ''}/` : null,
           sourcePageUrl: h?.pageURL ? String(h.pageURL) : null,
           rawDescription: String(h?.tags || query).trim(),
-        }))
-        .filter((p: RawPhotoCandidate) => Boolean(p.imageUrl));
-    } catch {
-      return [];
-    }
+          isAiGenerated: flaggedAi,
+        };
+      })
+      .filter((p: RawPhotoCandidate) => Boolean(p.imageUrl));
   }
 
-  private static async searchWikimedia(query: string, limit: number): Promise<RawPhotoCandidate[]> {
+  private static async searchOpenverseFallback(
+    query: string,
+    limit: number,
+    page = 1
+  ): Promise<RawPhotoCandidate[]> {
     try {
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 7000);
-      const url = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(`${query} filetype:bitmap`)}&gsrlimit=${Math.min(limit * 2, 24)}&prop=imageinfo&iiprop=url|size|mime|user&iiurlwidth=1400&format=json`;
+      const timeout = setTimeout(() => controller.abort(), 8000);
+      const url = `https://api.openverse.org/v1/images/?q=${encodeURIComponent(query)}&license_type=commercial&aspect_ratio=wide&page=${Math.max(1, page)}&page_size=${Math.min(limit, 20)}`;
       const res = await fetch(url, {
         headers: { 'User-Agent': 'NilathraCollectionMediaCurator/1.0 (https://www.nilathra.com)' },
         signal: controller.signal,
@@ -157,11 +207,54 @@ export class MediaCuratorService {
       clearTimeout(timeout);
       if (!res.ok) return [];
       const json = await res.json();
+      const items = Array.isArray(json?.results) ? json.results : [];
+      return items
+        .filter((it: any) => {
+          const w = Number(it?.width || 0);
+          const h = Number(it?.height || 0);
+          if (w > 0 && h > 0 && (w < 800 || w < h)) return false;
+          return Boolean(it?.url);
+        })
+        .slice(0, limit)
+        .map((it: any): RawPhotoCandidate => ({
+          sourceId: `openverse:${it.id}`,
+          source: 'wikimedia_commons',
+          imageUrl: String(it.url),
+          thumbnailUrl: String(it.thumbnail || it.url),
+          width: Number(it.width || 0),
+          height: Number(it.height || 0),
+          photographer: String(it.creator || `${it.source || 'Openverse'} Contributor`),
+          photographerUrl: it.creator_url ? String(it.creator_url) : null,
+          sourcePageUrl: it.foreign_landing_url ? String(it.foreign_landing_url) : null,
+          rawDescription: String(it.title || query).trim(),
+        }));
+    } catch {
+      return [];
+    }
+  }
+
+  private static async searchWikimedia(query: string, limit: number, page = 1): Promise<RawPhotoCandidate[]> {
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 7000);
+      const offset = (Math.max(1, page) - 1) * limit * 2;
+      const url = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(query)}&gsrlimit=${Math.min(limit * 2, 30)}&gsroffset=${offset}&prop=imageinfo&iiprop=url|size|mime|user&iiurlwidth=1400&format=json`;
+      const res = await fetch(url, {
+        headers: { 'User-Agent': 'NilathraCollectionMediaCurator/1.0 (https://www.nilathra.com)' },
+        signal: controller.signal,
+        cache: 'no-store',
+      });
+      clearTimeout(timeout);
+      if (!res.ok) return this.searchOpenverseFallback(query, limit, page);
+      const json = await res.json();
+      if (json?.error) {
+        return this.searchOpenverseFallback(query, limit, page);
+      }
       const pages = Object.values(json?.query?.pages || {}) as any[];
 
       const results: RawPhotoCandidate[] = [];
-      for (const page of pages) {
-        const title = String(page?.title || '');
+      for (const pageItem of pages) {
+        const title = String(pageItem?.title || '');
         const lower = title.toLowerCase();
         if (
           lower.includes('map') ||
@@ -175,7 +268,7 @@ export class MediaCuratorService {
         ) {
           continue;
         }
-        const info = Array.isArray(page?.imageinfo) ? page.imageinfo[0] : null;
+        const info = Array.isArray(pageItem?.imageinfo) ? pageItem.imageinfo[0] : null;
         if (!info) continue;
         const mime = String(info.mime || '');
         if (mime !== 'image/jpeg' && mime !== 'image/webp') continue;
@@ -193,7 +286,7 @@ export class MediaCuratorService {
           .trim();
 
         results.push({
-          sourceId: `wikimedia:${page.pageid}`,
+          sourceId: `wikimedia:${pageItem.pageid}`,
           source: 'wikimedia_commons',
           imageUrl: imgUrl,
           thumbnailUrl: imgUrl,
@@ -206,9 +299,12 @@ export class MediaCuratorService {
         });
         if (results.length >= limit) break;
       }
+      if (results.length === 0) {
+        return this.searchOpenverseFallback(query, limit, page);
+      }
       return results;
     } catch {
-      return [];
+      return this.searchOpenverseFallback(query, limit, page);
     }
   }
 
@@ -293,6 +389,7 @@ ${JSON.stringify(
           suggestedTags: scored.tags,
           qualityScore: scored.score,
           qualityReason: scored.reason,
+          isAiGenerated: Boolean(c.isAiGenerated),
           alreadyInLibrary: importedLedger.has(c.sourceId) || importedLedger.has(c.imageUrl),
         };
       })
@@ -303,13 +400,17 @@ ${JSON.stringify(
     query: string;
     sources?: MediaCuratorSource[];
     limitPerSource?: number;
+    realPhotosOnly?: boolean;
+    page?: number;
   }): Promise<MediaCuratorSearchResultDTO> {
     await AiWorkforceService.assertAdminAccess();
     const cleanQuery = String(params.query || '').trim();
     if (!cleanQuery) throw new Error('Please enter a destination or theme to search.');
 
     const searchQuery = /sri lanka/i.test(cleanQuery) ? cleanQuery : `Sri Lanka ${cleanQuery}`;
-    const limit = Math.max(3, Math.min(12, Number(params.limitPerSource) || 6));
+    const limit = Math.max(6, Math.min(24, Number(params.limitPerSource) || 15));
+    const page = Math.max(1, Number(params.page) || 1);
+    const realPhotosOnly = params.realPhotosOnly !== false;
     const requested = new Set<MediaCuratorSource>(
       params.sources && params.sources.length > 0
         ? params.sources
@@ -318,9 +419,9 @@ ${JSON.stringify(
 
     const sourcesStatus = this.getSourcesStatus();
     const [pexels, pixabay, wikimedia, importedLedger] = await Promise.all([
-      requested.has('pexels') && sourcesStatus.pexels ? this.searchPexels(searchQuery, limit) : Promise.resolve([]),
-      requested.has('pixabay') && sourcesStatus.pixabay ? this.searchPixabay(searchQuery, limit) : Promise.resolve([]),
-      requested.has('wikimedia_commons') ? this.searchWikimedia(searchQuery, limit) : Promise.resolve([]),
+      requested.has('pexels') && sourcesStatus.pexels ? this.searchPexels(searchQuery, limit, page) : Promise.resolve([]),
+      requested.has('pixabay') && sourcesStatus.pixabay ? this.searchPixabay(searchQuery, limit, realPhotosOnly, page) : Promise.resolve([]),
+      requested.has('wikimedia_commons') ? this.searchWikimedia(searchQuery, limit, page) : Promise.resolve([]),
       this.readImportedLedger(),
     ]);
 

@@ -60,7 +60,10 @@ export default function MediaCuratorStudioPanel({
     'pixabay',
     'wikimedia_commons',
   ]);
+  const [realPhotosOnly, setRealPhotosOnly] = useState(true);
   const [searching, setSearching] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [page, setPage] = useState(1);
   const [candidates, setCandidates] = useState<CuratedPhotoCandidateDTO[]>([]);
   const [edits, setEdits] = useState<Record<string, { title: string; tags: string }>>({});
   const [importingId, setImportingId] = useState<string | null>(null);
@@ -78,7 +81,7 @@ export default function MediaCuratorStudioPanel({
     );
   };
 
-  const runSearch = async (searchText?: string) => {
+  const runSearch = async (searchText?: string, nextPage = 1, append = false) => {
     const q = (searchText ?? query).trim();
     if (!q) {
       onNotifyError('Enter a Sri Lanka destination or travel theme to scout photos.');
@@ -89,37 +92,58 @@ export default function MediaCuratorStudioPanel({
       return;
     }
     setQuery(q);
-    setSearching(true);
+    if (append) {
+      setLoadingMore(true);
+    } else {
+      setSearching(true);
+    }
     try {
       const res = await searchCuratedPhotosAction({
         query: q,
         sources: selectedSources,
-        limitPerSource: 6,
+        limitPerSource: 15,
+        realPhotosOnly,
+        page: nextPage,
       });
       if (!res.success || !res.result) {
         onNotifyError(res.error || 'Could not search free travel photos.');
         return;
       }
       setSourcesStatus(res.result.sourcesStatus);
-      setCandidates(res.result.candidates);
+      setPage(nextPage);
 
-      const initialEdits: Record<string, { title: string; tags: string }> = {};
-      const alreadyImported = new Set<string>();
-      for (const c of res.result.candidates) {
-        initialEdits[c.sourceId] = {
-          title: c.suggestedTitle,
-          tags: c.suggestedTags,
-        };
-        if (c.alreadyInLibrary) alreadyImported.add(c.sourceId);
-      }
-      setEdits(initialEdits);
-      setImportedIds(alreadyImported);
+      const newItems = res.result.candidates;
+      setCandidates((prev) => {
+        if (!append) return newItems;
+        const existingIds = new Set(prev.map((p) => p.sourceId));
+        return [...prev, ...newItems.filter((n) => !existingIds.has(n.sourceId))];
+      });
 
-      if (res.result.candidates.length === 0) {
+      setEdits((prev) => {
+        const next = append ? { ...prev } : {};
+        for (const c of newItems) {
+          if (!next[c.sourceId]) {
+            next[c.sourceId] = { title: c.suggestedTitle, tags: c.suggestedTags };
+          }
+        }
+        return next;
+      });
+      setImportedIds((prev) => {
+        const next = append ? new Set(prev) : new Set<string>();
+        for (const c of newItems) {
+          if (c.alreadyInLibrary) next.add(c.sourceId);
+        }
+        return next;
+      });
+
+      if (!append && newItems.length === 0) {
         onNotifyError(`No landscape high-res photos found for "${q}". Try a broader Sri Lanka keyword.`);
+      } else if (append && newItems.length === 0) {
+        onNotifyError(`No more photos available for "${q}". Try another keyword!`);
       }
     } finally {
       setSearching(false);
+      setLoadingMore(false);
     }
   };
 
@@ -246,7 +270,19 @@ export default function MediaCuratorStudioPanel({
             ))}
           </div>
 
-          <div className="flex items-center gap-3 text-xs text-neutral-600">
+          <div className="flex flex-wrap items-center gap-3 text-xs text-neutral-600">
+            <label
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 font-semibold cursor-pointer"
+              title="Exclude Pixabay images flagged as AI-generated or low quality"
+            >
+              <input
+                type="checkbox"
+                checked={realPhotosOnly}
+                onChange={(e) => setRealPhotosOnly(e.target.checked)}
+                className="rounded border-emerald-400 text-emerald-700"
+              />
+              <span>Real Photos Only (Exclude AI)</span>
+            </label>
             {(['pexels', 'pixabay', 'wikimedia_commons'] as MediaCuratorSource[]).map((src) => (
               <label key={src} className="inline-flex items-center gap-1.5 cursor-pointer">
                 <input
@@ -293,6 +329,11 @@ export default function MediaCuratorStudioPanel({
                     <span className={`absolute top-2.5 left-2.5 px-2 py-0.5 rounded-full text-[10px] font-bold shadow-xs ${sourceBadgeClass(c.source)}`}>
                       {sourceLabel(c.source)}
                     </span>
+                    {c.isAiGenerated && (
+                      <span className="absolute bottom-2 left-2 px-1.5 py-0.5 rounded bg-purple-700/90 text-white text-[10px] font-bold">
+                        AI Generated
+                      </span>
+                    )}
                     <span className="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-black/65 text-[#E8C868] backdrop-blur-xs">
                       AI {c.qualityScore}/10
                     </span>
@@ -371,6 +412,18 @@ export default function MediaCuratorStudioPanel({
                 </div>
               );
             })}
+          </div>
+
+          <div className="flex justify-center pt-2">
+            <button
+              type="button"
+              disabled={loadingMore || searching}
+              onClick={() => runSearch(query, page + 1, true)}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl border border-neutral-300 bg-white hover:bg-neutral-50 text-xs font-bold text-neutral-800 shadow-2xs cursor-pointer disabled:opacity-50"
+            >
+              {loadingMore ? <Loader2 size={14} className="animate-spin" /> : <Search size={14} />}
+              {loadingMore ? 'Loading more photos...' : `Load More Photos (Page ${page + 1})`}
+            </button>
           </div>
         </div>
       )}

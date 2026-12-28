@@ -20,6 +20,7 @@ export interface CuratedPhotoCandidateDTO {
   suggestedTags: string;
   qualityScore: number; // 1-10
   qualityReason: string;
+  isAiGenerated?: boolean;
   alreadyInLibrary: boolean;
 }
 

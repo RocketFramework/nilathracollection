@@ -23,6 +23,8 @@ export async function searchCuratedPhotosAction(params: {
   query: string;
   sources?: MediaCuratorSource[];
   limitPerSource?: number;
+  realPhotosOnly?: boolean;
+  page?: number;
 }) {
   try {
     const result = await MediaCuratorService.searchAndCurate(params);
