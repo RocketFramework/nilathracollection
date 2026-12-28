@@ -75,6 +75,9 @@ export interface SaveAiAgentKnowledgeDTO {
   is_active: boolean;
 }
 
+export type AriaSourceMode = 'random' | 'google_trends' | 'traveller_prompts' | 'facebook_page';
+export type AriaMarketFocus = 'random' | 'EN' | 'DE' | 'FR';
+
 export interface BlogDraftOutputDTO {
   title: string;
   slug: string;
@@ -87,6 +90,9 @@ export interface BlogDraftOutputDTO {
   content: string;
   editorNotes?: string;
   suggestedImages?: Array<{ placement: string; prompt: string }>;
+  pinterestQuotes?: Array<{ title?: string; quote: string }>;
+  sourceChannel?: 'google_trends' | 'traveller_prompts' | 'facebook_page' | 'manual';
+  targetMarket?: 'EN' | 'DE' | 'FR';
 }
 
 export interface BlogWriterBriefDTO {

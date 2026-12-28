@@ -20,6 +20,8 @@ export interface BlogLibraryImageDTO {
   theme_tags: string;
   used_count: number;
   last_used_at: string | null;
+  pinterest_published_at?: string | null;
+  pinterest_pin_url?: string | null;
   is_active: boolean;
   created_at: string;
 }

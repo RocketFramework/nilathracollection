@@ -5,7 +5,7 @@ import { createAdminClient } from '@/utils/supabase/admin';
 import { UserService } from '@/services/user.service';
 import { BlogService } from '@/services/blog.service';
 import { LinkedInPublisherService } from '@/services/linkedin-publisher.service';
-import { BlogSyndicationService } from '@/services/blog-syndication.service';
+import { BlogSyndicationService, BlogSyndicationResult } from '@/services/blog-syndication.service';
 import { GoogleTrendsService, DEFAULT_TREND_COUNTRIES } from '@/services/google-trends.service';
 import { TravellerPromptsService } from '@/services/traveller-prompts.service';
 import { BlogMediaDiscoveryService } from '@/services/blog-media-discovery.service';
@@ -20,6 +20,8 @@ import {
   AiAgentKnowledgeDTO,
   AiAgentRunDTO,
   AiAgentRunMessageDTO,
+  AriaMarketFocus,
+  AriaSourceMode,
   BlogDraftOutputDTO,
   BlogWriterBriefDTO,
   LinkedInBriefDTO,
@@ -27,6 +29,76 @@ import {
   SaveAiAgentDTO,
   SaveAiAgentKnowledgeDTO,
 } from '@/dtos/ai-workforce.dto';
+
+const HUMAN_EDITORIAL_STYLE_RULES = `## Human-Written Editorial Craft (MANDATORY — ZERO AI CLICHÉS)
+Write like a seasoned luxury travel journalist (Financial Times How To Spend It / Condé Nast Traveler / Monocle) who has driven these exact Sri Lankan roads at 5:30 AM and knows the hoteliers, naturalists, and monsoon shifts firsthand.
+1. STRICTLY BANNED AI CLICHÉS: NEVER use "nestled", "tapestry", "delve", "unveil", "embark on a journey", "hidden gem", "testament to", "symphony of", "beckons", "in conclusion", "it is worth noting", "whether you are a...", "unforgettable memories", "a true paradise", or "offers something for everyone".
+2. START WITH A SCENE OR SHARP INSIGHT: Open with a concrete sensory moment, a specific timing tip, or a candid insider truth (e.g., "At 5:40 AM on the back road into Yala Block 5, the mist still clings to the palu trees...") — never with "Sri Lanka is an island of...".
+3. CONCRETE USEFULNESS: Include exact practical value travelers actually bookmark — realistic drive times, monsoon micro-climates (West/South Dec–Apr vs East May–Sep), realistic indicative cost ranges, best time of day, honest caveats ("skip this in October because..."), and specific local recommendations.
+4. NATURAL HUMAN RHYTHM: Vary sentence length. Mix crisp 6-word observations with flowing descriptive lines. Use occasional editorial asides and rhetorical questions. Avoid rigid robotic paragraph templates.
+5. MULTI-MEDIA RICHNESS: Embed 2-3 distinct inline photos from the Available Inline Article Images list using \`![Specific editorial caption](EXACT_URL)\` spaced naturally between sections, AND embed the provided YouTube video on its own line when available.
+6. PINTEREST QUOTES: Generate 4 DISTINCT, short, evocative, quotable lines in \`pinterestQuotes\` (one for the hero image + one for each inline photo). Every quote MUST be meaningfully different — e.g. one poetic scene, one insider travel tip, one seasonal/timing insight, one luxury lifestyle quote — so each Pinterest Pin feels fresh and save-worthy.`;
+
+const MARKET_GUIDANCE: Record<'EN' | 'DE' | 'FR', { label: string; countries: Array<'DE' | 'FR' | 'GB' | 'US'>; note: string }> = {
+  EN: {
+    label: 'English-Speaking Luxury Travelers (UK, US, Australia, International)',
+    countries: ['GB', 'US', 'DE', 'FR'],
+    note: 'Tailor practical details (flight connections from London/Dubai/Singapore, winter sun & Easter/summer holiday timing, multi-generational family & honeymoon expectations) for English-speaking international luxury travelers.',
+  },
+  DE: {
+    label: 'German-Speaking Luxury Travelers (Germany, Switzerland, Austria — DACH)',
+    countries: ['DE', 'FR', 'GB', 'US'],
+    note: 'Write in crisp, refined English tailored specifically to what German, Swiss, and Austrian (DACH) luxury travelers search for: direct Frankfurt/Zurich connections, Ayurveda & wellness authenticity, quiet nature sanctuaries, transparent logistics, and avoiding mass-tourism crowds.',
+  },
+  FR: {
+    label: 'French-Speaking Luxury Travelers (France, Belgium, Switzerland)',
+    countries: ['FR', 'DE', 'GB', 'US'],
+    note: 'Write in evocative, refined English tailored specifically to what French and Belgian luxury travelers value: architectural heritage (Geoffrey Bawa, Galle Fort), refined gastronomy, intimate boutique estates, romantic slow travel, and Paris/Geneva flight routing.',
+  },
+};
+
+function parsePinterestQuotes(raw: any): Array<{ title?: string; quote: string }> {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((item: any) => {
+      if (typeof item === 'string') return { quote: item.trim() };
+      return {
+        title: item?.title ? String(item.title).trim() : undefined,
+        quote: String(item?.quote || '').trim(),
+      };
+    })
+    .filter((q) => q.quote.length > 0)
+    .slice(0, 5);
+}
+
+function buildSyndicationMeta(
+  synRes: BlogSyndicationResult,
+  extra?: Record<string, any>
+): Record<string, any> {
+  const pinUrls = Array.isArray(synRes.pinterestPinUrls)
+    ? synRes.pinterestPinUrls.filter(Boolean)
+    : synRes.pinterestPinUrl
+      ? [synRes.pinterestPinUrl]
+      : [];
+
+  return {
+    syndicated_at: synRes.sent ? new Date().toISOString() : null,
+    syndication_error: null,
+    blogger_published: Boolean(synRes.bloggerPublished),
+    blogger_post_url: synRes.bloggerPostUrl || null,
+    blogger_blog_name: synRes.bloggerBlogName || null,
+    blogger_error: synRes.bloggerError || null,
+    pinterest_published: Boolean(synRes.pinterestPublished),
+    pinterest_pin_url: synRes.pinterestPinUrl || pinUrls[0] || null,
+    pinterest_pin_urls: pinUrls,
+    pinterest_pins_count: synRes.pinterestPinsCount || pinUrls.length,
+    pinterest_board_name: synRes.pinterestBoardName || null,
+    pinterest_skipped_reason: synRes.pinterestSkippedReason || null,
+    pinterest_error: synRes.pinterestError || null,
+    indexnow_submitted: Boolean(synRes.indexNowSubmitted),
+    ...(extra || {}),
+  };
+}
 
 function estimateCostUsd(modelName: string, promptTokens: number, completionTokens: number): number {
   const spec = AI_MODEL_OPTIONS.find((m) => m.model === modelName) || AI_MODEL_OPTIONS[0];
@@ -542,6 +614,8 @@ export class AiWorkforceService {
       '## YouTube Video Support',
       'If the brief or Knowledge Base provides a relevant YouTube video URL (youtube.com/watch?v=... or youtu.be/...), embed it on its own line as `[Descriptive Video Title](YOUTUBE_URL)` so it renders as a responsive video player. Never invent a YouTube URL.',
       '',
+      HUMAN_EDITORIAL_STYLE_RULES,
+      '',
       '## Output Contract',
       'Return ONLY a valid JSON object matching this exact schema:',
       '{',
@@ -552,7 +626,8 @@ export class AiWorkforceService {
       '  "readingTime": "e.g. 9 min read",',
       '  "keywords": ["12 to 16 high-intent SEO keywords"],',
       '  "faq": [{ "question": "...", "answer": "..." }],',
-      '  "content": "Full Markdown article starting with # Title, clear ## H2 sections (phrased to answer real traveller questions with crisp 2-3 sentence direct answer openings so ChatGPT/Gemini/Perplexity can cite Nilathra), at least one clean Markdown comparison table where helpful, bullet highlights, and 3-6 internal links to Nilathra routes like /custom-plan, /plans/ultra-vip, /destinations/yala, etc.",',
+      '  "content": "Full Markdown article starting with # Title, clear ## H2 sections (phrased to answer real traveller questions with crisp 2-3 sentence direct answer openings so ChatGPT/Gemini/Perplexity can cite Nilathra), at least one clean Markdown comparison table where helpful, bullet highlights, and 3-6 internal links to Nilathra routes like /custom-plan, /plans/ultra-vip, /destinations/yala, /activities/..., etc.",',
+      '  "pinterestQuotes": [{ "title": "Short Pin Title (<=80 chars)", "quote": "Unique, evocative 1-2 sentence quote for Pinterest Pin #1" }, { "title": "...", "quote": "Different quote for Pin #2" }, { "title": "...", "quote": "Different quote for Pin #3" }, { "title": "...", "quote": "Different quote for Pin #4" }],',
       '  "editorNotes": "Brief summary of SEO choices, internal links included, and positioning",',
       '  "suggestedImages": [{ "placement": "Hero or Section name", "prompt": "Art-direction prompt for photo selection or generation" }]',
       '}',
@@ -594,6 +669,8 @@ export class AiWorkforceService {
             .map((f: any) => ({ question: String(f.question), answer: String(f.answer) }))
         : [],
       content: String(parsed.content || '').trim(),
+      pinterestQuotes: parsePinterestQuotes(parsed.pinterestQuotes),
+      sourceChannel: 'manual',
       editorNotes: parsed.editorNotes ? String(parsed.editorNotes) : undefined,
       suggestedImages: Array.isArray(parsed.suggestedImages) ? parsed.suggestedImages : [],
     };
@@ -770,16 +847,14 @@ export class AiWorkforceService {
       authorAgentId: existingRun.agent_id,
     });
 
-    // Fire blog_published event to Make.com webhook (Pinterest / Facebook / Blogger / WordPress / Beehiiv)
+    // Fire direct Blogger + Pinterest multi-pin + IndexNow syndication
     let syndicationMeta: Record<string, any> = {};
     try {
       const synRes = await BlogSyndicationService.syndicateBlogPost(draft, published.slug);
-      if (synRes.sent) {
-        syndicationMeta = { syndicated_at: new Date().toISOString() };
-      }
+      syndicationMeta = buildSyndicationMeta(synRes);
     } catch (synErr: any) {
-      console.error('Blog syndication webhook failed (article still published):', synErr);
-      syndicationMeta = { syndication_error: synErr?.message || 'Syndication webhook failed' };
+      console.error('Blog syndication failed (article still published):', synErr);
+      syndicationMeta = { syndication_error: synErr?.message || 'Syndication failed' };
     }
 
     const nowIso = new Date().toISOString();
@@ -823,14 +898,15 @@ export class AiWorkforceService {
     }
 
     const res = await BlogSyndicationService.syndicateBlogPost(draft, slug);
-    if (res.skipped) {
-      throw new Error('No syndication webhook configured. Set LINKEDIN_WEBHOOK_URL or BLOG_SYNDICATION_WEBHOOK_URL in Vercel/.env.local.');
+    const syndicationMeta = buildSyndicationMeta(res);
+    if (res.skipped && !res.pinterestSkippedReason) {
+      throw new Error('No publishing channel connected. Connect Blogger or Pinterest in Aria Studio first.');
     }
 
     const { data: updatedRun, error: updErr } = await db
       .from('ai_agent_runs')
       .update({
-        output_json: { ...draft, slug, syndicated_at: new Date().toISOString(), syndication_error: null },
+        output_json: { ...draft, slug, ...syndicationMeta },
         updated_at: new Date().toISOString(),
       })
       .eq('id', runId)
@@ -928,13 +1004,20 @@ export class AiWorkforceService {
   private static async discoverTrendingBlogBrief(
     agent: AiAgentDTO,
     knowledgeContext: string,
-    existingCatalog: string
+    existingCatalog: string,
+    options?: {
+      chosenSource?: 'google_trends' | 'traveller_prompts';
+      targetMarket?: 'EN' | 'DE' | 'FR';
+    }
   ): Promise<{
     brief: BlogWriterBriefDTO;
     trendRationale: string;
     promptTokens: number;
     completionTokens: number;
   }> {
+    const chosenSource = options?.chosenSource || 'google_trends';
+    const targetMarket = options?.targetMarket || 'EN';
+    const marketInfo = MARKET_GUIDANCE[targetMarket];
     const todayStr = new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
     const uploadedLibrary = await BlogService.listBlogLibraryImages({
       activeOnly: true,
@@ -954,37 +1037,47 @@ export class AiWorkforceService {
       ? `### Uploaded Blog Media Library (ALWAYS PREFER an UNUSED uploaded image that fits the topic!)\n${libraryCatalog}\n\n### Fallback Site Hero Images (only use if no uploaded photo fits)\n${fallbackCatalog}`
       : fallbackCatalog;
 
-    // Pull live Google search demand signals + real traveller AI prompts for the target source countries saved in Aria's Knowledge Base
+    // Pull live signals specifically for EN / DE / FR markets based on the chosen inspiration source
     let liveTrendBlock = '';
     let liveTravellerPromptsBlock = '';
     try {
-      const targetCountries = await GoogleTrendsService.getSavedTargetCountriesForAgent(agent.id);
-      const [liveSignals, promptSignalsBlock] = await Promise.all([
-        GoogleTrendsService.fetchLiveSearchSignals(targetCountries),
-        TravellerPromptsService.buildLivePromptSignalsBlockForAutopilot(targetCountries),
-      ]);
-      if (liveSignals.length > 0) {
-        const grouped = new Map<string, string[]>();
-        for (const s of liveSignals) {
-          const key = `${s.countryName} (${s.countryCode})`;
-          if (!grouped.has(key)) grouped.set(key, []);
-          const arr = grouped.get(key)!;
-          if (arr.length < 12) arr.push(s.query);
+      const savedCountries = await GoogleTrendsService.getSavedTargetCountriesForAgent(agent.id).catch(() => []);
+      const targetCountries = Array.from(
+        new Set([...marketInfo.countries, ...savedCountries])
+      ).slice(0, 6) as any;
+
+      if (chosenSource === 'google_trends') {
+        const liveSignals = await GoogleTrendsService.fetchLiveSearchSignals(targetCountries);
+        if (liveSignals.length > 0) {
+          const grouped = new Map<string, string[]>();
+          for (const s of liveSignals) {
+            const key = `${s.countryName} (${s.countryCode})`;
+            if (!grouped.has(key)) grouped.set(key, []);
+            const arr = grouped.get(key)!;
+            if (arr.length < 12) arr.push(s.query);
+          }
+          const byMarket = Array.from(grouped.entries())
+            .map(([label, items]) => `### ${label}\n${items.map((q) => `- ${q}`).join('\n')}`)
+            .join('\n\n');
+          liveTrendBlock = `## PRIMARY SOURCE: Live Google Search Trends (EN / DE / FR Markets)\n${byMarket}\n`;
         }
-        const byMarket = Array.from(grouped.entries())
-          .map(([label, items]) => `### ${label}\n${items.map((q) => `- ${q}`).join('\n')}`)
-          .join('\n\n');
-        liveTrendBlock = `## Live Google Search Demand (User-Selected Target Countries: ${targetCountries.join(', ')})\n${byMarket}\n`;
+      } else {
+        liveTravellerPromptsBlock = await TravellerPromptsService.buildLivePromptSignalsBlockForAutopilot(targetCountries);
       }
-      liveTravellerPromptsBlock = promptSignalsBlock;
     } catch {
       // non-fatal
     }
 
+    const sourceInstruction =
+      chosenSource === 'google_trends'
+        ? `PRIMARY INSPIRATION SOURCE: **Google Trends** for ${marketInfo.label}. Pick a timely, high-intent topic directly inspired by rising Google search trends and seasonal demand for English, German, and French travelers.`
+        : `PRIMARY INSPIRATION SOURCE: **Traveller AI Prompts** for ${marketInfo.label}. Pick a specific, high-intent topic that directly answers a real natural-language question travelers ask ChatGPT, Gemini, Perplexity, or luxury travel concierges.`;
+
     const systemPrompt = [
       'You are the Head of Editorial Strategy & Luxury Travel Trend Intelligence for Nilathra Collection (Sri Lanka & Maldives ultra-luxury DMC).',
       `Today's date is ${todayStr}.`,
-      'Your job is to sense current luxury travel trends, upcoming seasonal booking windows (next 30-90 days), wildlife/weather calendars in Sri Lanka, live Google search demand, AND real natural-language prompts/questions that luxury travellers ask AI assistants (ChatGPT, Gemini, Perplexity), travel communities, and Nilathra concierge — then pick ONE high-opportunity, non-duplicate blog article topic.',
+      sourceInstruction,
+      `Target Market Focus: ${marketInfo.label}. ${marketInfo.note}`,
       '',
       '## Brand Knowledge Base',
       knowledgeContext || '(None)',
@@ -1080,35 +1173,73 @@ export class AiWorkforceService {
 
   /**
    * Executes a full autonomous cycle:
-   * 1) Sense live trends & pick a fresh topic
-   * 2) Draft complete SEO + GEO article
-   * 3) Auto-publish live if authority_level === 'autonomous' (otherwise hold for approval)
+   * 1) Randomly (or explicitly) picks 1 of the 3 sources: Google Trends, Traveller AI Prompts, or Facebook Page Post
+   * 2) Picks target market focus across English (EN), German (DE), and French (FR) travelers
+   * 3) Drafts a truly human-written article with multiple images (Media Library + Web), YouTube video, and unique Pinterest quotes
+   * 4) Auto-publishes live (Website + Blogger + Multi-Pin Pinterest) if authority_level === 'autonomous'
    */
   static async runAutonomousBlogCycle(
     agentId: string,
-    triggeredBy?: { userId: string | null; name: string }
-  ): Promise<{ run: AiAgentRunDTO; publishedSlug: string | null; trendRationale: string }> {
+    triggeredBy?: { userId: string | null; name: string },
+    options?: {
+      sourceMode?: AriaSourceMode;
+      targetMarket?: AriaMarketFocus;
+    }
+  ): Promise<{
+    run: AiAgentRunDTO;
+    publishedSlug: string | null;
+    trendRationale: string;
+    sourceUsed?: 'google_trends' | 'traveller_prompts' | 'facebook_page';
+    marketUsed?: 'EN' | 'DE' | 'FR';
+  }> {
     const { agent, knowledgeContext } = await this.loadAgentAndVerifyBudget(agentId);
 
-    // 3-Source Smart Rotation: alternate between Nilathra Facebook Page posts (when fresh unconverted posts exist)
-    // and Google Trends + Traveller AI Prompts so every 2-day cycle covers all 3 channels.
-    try {
-      if (FacebookPageService.isConfigured()) {
-        const dbCheck = createAdminClient();
-        const { data: lastRun } = await dbCheck
-          .from('ai_agent_runs')
-          .select('brief_json')
-          .eq('agent_id', agent.id)
-          .order('created_at', { ascending: false })
-          .limit(1)
-          .maybeSingle();
+    // Pick target market across EN / DE / FR
+    const markets: Array<'EN' | 'DE' | 'FR'> = ['EN', 'DE', 'FR'];
+    const targetMarket: 'EN' | 'DE' | 'FR' =
+      options?.targetMarket && options.targetMarket !== 'random'
+        ? options.targetMarket
+        : markets[Math.floor(Math.random() * markets.length)];
 
-        const lastSource = (lastRun?.brief_json as any)?.source;
-        if (lastSource !== 'facebook_page') {
+    // Randomly select from the 3 sources (with soft anti-repeat so back-to-back runs vary)
+    const dbCheck = createAdminClient();
+    const { data: lastRun } = await dbCheck
+      .from('ai_agent_runs')
+      .select('brief_json')
+      .eq('agent_id', agent.id)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    const lastSource = (lastRun?.brief_json as any)?.source as string | undefined;
+
+    let chosenSource: 'google_trends' | 'traveller_prompts' | 'facebook_page';
+    if (options?.sourceMode && options.sourceMode !== 'random') {
+      chosenSource = options.sourceMode;
+    } else {
+      const allSources: Array<'google_trends' | 'traveller_prompts' | 'facebook_page'> = [
+        'google_trends',
+        'traveller_prompts',
+        'facebook_page',
+      ];
+      const preferredPool = allSources.filter((s) => s !== lastSource);
+      const pool = preferredPool.length > 0 ? preferredPool : allSources;
+      chosenSource = pool[Math.floor(Math.random() * pool.length)];
+    }
+
+    // If Facebook Page was chosen, try converting a fresh unconverted FB post; if none exist, fall back randomly to Trends or Prompts
+    if (chosenSource === 'facebook_page') {
+      try {
+        if (FacebookPageService.isConfigured()) {
           const fbPosts = await FacebookPageService.listRecentPagePosts(15).catch(() => []);
-          const nextFbPost = fbPosts.find(
+          const unconverted = fbPosts.filter(
             (p) => !p.alreadyConvertedSlug && (p.message || '').trim().length >= 25
           );
+          const nextFbPost =
+            unconverted.length > 0
+              ? unconverted[Math.floor(Math.random() * Math.min(unconverted.length, 5))]
+              : null;
+
           if (nextFbPost) {
             const fbRes = await this.createBlogFromFacebookPost({
               postId: nextFbPost.id,
@@ -1116,6 +1247,7 @@ export class AiWorkforceService {
               imageUrl: nextFbPost.imageUrl,
               permalink: nextFbPost.permalinkUrl,
               autoPublish: agent.authority_level === 'autonomous',
+              targetMarket,
             });
             if (fbRes.run) {
               await dbCheck
@@ -1125,14 +1257,21 @@ export class AiWorkforceService {
               return {
                 run: fbRes.run,
                 publishedSlug: fbRes.publishedSlug || null,
-                trendRationale: `Rotated to fresh Nilathra Collection Facebook Page post (${nextFbPost.id}) with auto-matched YouTube & visual media.`,
+                trendRationale: `Randomly selected Facebook Page post (${nextFbPost.id}) for ${targetMarket} travelers with Media Library/Web photos, YouTube video & multi-pin Pinterest quotes.`,
+                sourceUsed: 'facebook_page',
+                marketUsed: targetMarket,
               };
             }
           }
         }
+      } catch (fbErr) {
+        console.warn('Facebook source unavailable, falling back to Google Trends / Traveller Prompts:', fbErr);
       }
-    } catch (fbRotateErr) {
-      console.warn('Facebook rotation check skipped (continuing with Google Trends + AI Prompts):', fbRotateErr);
+
+      if (options?.sourceMode === 'facebook_page') {
+        throw new Error('No fresh unconverted Facebook Page posts are available right now. Choose another source or Random mode.');
+      }
+      chosenSource = Math.random() < 0.5 ? 'google_trends' : 'traveller_prompts';
     }
 
     const existingPosts = await BlogService.getAllPublishedPosts();
@@ -1141,8 +1280,11 @@ export class AiWorkforceService {
       .map((p) => `- "${p.title}" (/blog/${p.slug}) [${p.category}]`)
       .join('\n');
 
-    // Step 1: Trend & Traveller Prompt Sensing
-    const discovery = await this.discoverTrendingBlogBrief(agent, knowledgeContext, existingCatalog);
+    // Step 1: Discover topic from chosen source (Google Trends OR Traveller AI Prompts) for EN / DE / FR
+    const discovery = await this.discoverTrendingBlogBrief(agent, knowledgeContext, existingCatalog, {
+      chosenSource,
+      targetMarket,
+    });
 
     const [uploadedLibrary, discoveredImages, discoveredVideo] = await Promise.all([
       BlogService.listBlogLibraryImages({ activeOnly: true, skipAuthCheck: true }).catch(() => []),
@@ -1201,6 +1343,11 @@ export class AiWorkforceService {
       inlineImagePool || '(None)',
       '',
       youtubeGuidance,
+      HUMAN_EDITORIAL_STYLE_RULES,
+      '',
+      `## Target Reader Market: ${MARKET_GUIDANCE[targetMarket].label}`,
+      MARKET_GUIDANCE[targetMarket].note,
+      '',
       '## Output Contract',
       'Return ONLY a valid JSON object matching this exact schema:',
       '{',
@@ -1211,7 +1358,8 @@ export class AiWorkforceService {
       '  "readingTime": "e.g. 9 min read",',
       '  "keywords": ["12 to 16 high-intent SEO keywords"],',
       '  "faq": [{ "question": "...", "answer": "..." }],',
-      '  "content": "Full Markdown article starting with # Title, clear ## H2 sections (phrased to answer real traveller questions with crisp 2-3 sentence direct answer openings so ChatGPT/Gemini/Perplexity can cite Nilathra), at least one clean Markdown comparison table where helpful, bullet highlights, and 3-6 internal links to Nilathra routes like /custom-plan, /plans/ultra-vip, /destinations/yala, etc.",',
+      '  "content": "Full Markdown article starting with # Title, clear ## H2 sections (phrased to answer real traveller questions with crisp 2-3 sentence direct answer openings so ChatGPT/Gemini/Perplexity can cite Nilathra), at least one clean Markdown comparison table where helpful, bullet highlights, 2-3 embedded inline images from the provided pool, the embedded YouTube video if provided, and 3-6 internal links to Nilathra routes like /custom-plan, /plans/ultra-vip, /destinations/yala, /activities/..., etc.",',
+      '  "pinterestQuotes": [{ "title": "Short Pin Title (<=80 chars)", "quote": "Unique evocative quote for Pin #1 (hero image)" }, { "title": "...", "quote": "Different quote for Pin #2" }, { "title": "...", "quote": "Different quote for Pin #3" }, { "title": "...", "quote": "Different quote for Pin #4" }],',
       '  "editorNotes": "Brief summary of trend angle, SEO choices, and internal links included"',
       '}',
     ].join('\n');
@@ -1253,7 +1401,10 @@ export class AiWorkforceService {
             .map((f: any) => ({ question: String(f.question), answer: String(f.answer) }))
         : [],
       content: String(parsed.content || '').trim(),
-      editorNotes: `Trend Signal: ${discovery.trendRationale}${parsed.editorNotes ? ` | ${parsed.editorNotes}` : ''}`,
+      pinterestQuotes: parsePinterestQuotes(parsed.pinterestQuotes),
+      sourceChannel: chosenSource,
+      targetMarket,
+      editorNotes: `Source: ${chosenSource} (${targetMarket}) | ${discovery.trendRationale}${parsed.editorNotes ? ` | ${parsed.editorNotes}` : ''}`,
     };
 
     const totalPromptTokens = discovery.promptTokens + llmRes.promptTokens;
@@ -1272,7 +1423,13 @@ export class AiWorkforceService {
         initiated_by: triggeredBy?.userId ?? null,
         initiated_by_name: triggeredBy?.name || 'Autonomous Weekly Scheduler',
         title: draft.title,
-        brief_json: { ...discovery.brief, trendRationale: discovery.trendRationale, autonomous: true },
+        brief_json: {
+          ...discovery.brief,
+          source: chosenSource,
+          targetMarket,
+          trendRationale: discovery.trendRationale,
+          autonomous: true,
+        },
         messages_json: [
           {
             role: 'user',
@@ -1311,9 +1468,7 @@ export class AiWorkforceService {
       let syndicationMeta: Record<string, any> = {};
       try {
         const synRes = await BlogSyndicationService.syndicateBlogPost(draft, pub.slug);
-        if (synRes.sent) {
-          syndicationMeta = { syndicated_at: new Date().toISOString() };
-        }
+        syndicationMeta = buildSyndicationMeta(synRes);
       } catch (synErr: any) {
         console.error('Blog syndication webhook failed in autonomous blog run:', synErr);
         syndicationMeta = { syndication_error: synErr?.message || 'Syndication webhook failed' };
@@ -1343,6 +1498,8 @@ export class AiWorkforceService {
       } as AiAgentRunDTO,
       publishedSlug,
       trendRationale: discovery.trendRationale,
+      sourceUsed: chosenSource,
+      marketUsed: targetMarket,
     };
   }
 
@@ -1359,6 +1516,7 @@ export class AiWorkforceService {
     imageUrl?: string | null;
     permalink?: string | null;
     autoPublish?: boolean;
+    targetMarket?: 'EN' | 'DE' | 'FR';
   }): Promise<{
     skippedDuplicate?: boolean;
     run?: AiAgentRunDTO;
@@ -1458,12 +1616,20 @@ Respond with a SINGLE valid JSON object with this exact schema:
   "category": "Ultra VIP" | "Luxury Travel" | "Wellness" | "Wildlife & Safari" | "Culture & Heritage" | "Culinary" | "Family Luxury",
   "excerpt": "Compelling 140-165 character meta description / excerpt",
   "readingTime": "6 min read",
-  "keywords": ["5-7 high-intent luxury travel SEO keywords"],
-  "content": "Full 900-1300 word Markdown article with H2/H3 headings, concrete Sri Lanka luxury details inspired by the Facebook post, and 2-3 natural internal links like [private Sri Lanka itinerary](/custom-plan) or [curated journeys](/tours). Do NOT invent fake prices or fake client names.",
+  "keywords": ["8-12 high-intent luxury travel SEO keywords"],
+  "content": "Full 1000-1400 word human-written Markdown article with H2/H3 headings, concrete Sri Lanka insider details inspired by the Facebook post, 2-3 embedded inline images from the provided pool, the embedded YouTube video if provided, and 2-4 natural internal links like [private Sri Lanka itinerary](/custom-plan) or [curated journeys](/plans). Zero AI clichés.",
+  "pinterestQuotes": [
+    { "title": "Short Pin Title", "quote": "Unique evocative quote #1 for hero image" },
+    { "title": "Short Pin Title", "quote": "Different insider quote #2" },
+    { "title": "Short Pin Title", "quote": "Different seasonal quote #3" },
+    { "title": "Short Pin Title", "quote": "Different luxury quote #4" }
+  ],
   "faq": [
     { "question": "Relevant luxury traveler question?", "answer": "Clear authoritative answer." }
   ]
-}`;
+}
+
+${HUMAN_EDITORIAL_STYLE_RULES}`;
 
     const userPrompt = `=== SOURCE FACEBOOK POST (NILATHRA COLLECTION PAGE) ===
 Facebook Post ID: ${cleanPostId || 'N/A'}
@@ -1495,6 +1661,9 @@ Expand this Facebook post into a rich, magazine-caliber Nilathra Journal article
       readingTime: String(parsed.readingTime || '6 min read'),
       keywords: Array.isArray(parsed.keywords) ? parsed.keywords.map(String) : ['Sri Lanka Luxury Travel', 'Nilathra Collection'],
       faq: Array.isArray(parsed.faq) ? parsed.faq : [],
+      pinterestQuotes: parsePinterestQuotes(parsed.pinterestQuotes),
+      sourceChannel: 'facebook_page',
+      targetMarket: params.targetMarket || 'EN',
     });
 
     if (!draft.content) {
@@ -1563,10 +1732,8 @@ Expand this Facebook post into a rich, magazine-caliber Nilathra Journal article
       let syndicationMeta: Record<string, any> = {};
       try {
         const synRes = await BlogSyndicationService.syndicateBlogPost(draft, pub.slug);
-        if (synRes.sent) {
-          syndicated = true;
-          syndicationMeta = { syndicated_at: new Date().toISOString(), source_channel: 'facebook' };
-        }
+        if (synRes.sent) syndicated = true;
+        syndicationMeta = buildSyndicationMeta(synRes, { source_channel: 'facebook' });
       } catch (synErr: any) {
         console.error('Facebook-to-Blog syndication webhook failed (blog still published):', synErr);
         syndicationMeta = { syndication_error: synErr?.message || 'Syndication webhook failed' };

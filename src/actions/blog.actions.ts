@@ -50,6 +50,16 @@ export async function uploadBlogLibraryImageAction(formData: FormData) {
   }
 }
 
+export async function updateBlogLibraryImageAction(id: string, title: string, themeTags: string) {
+  try {
+    const image = await BlogService.updateBlogLibraryImage(id, { title, themeTags });
+    revalidatePath('/admin/ai-workforce');
+    return { success: true, image };
+  } catch (e: any) {
+    return { success: false, error: e?.message || 'Failed to update image details.' };
+  }
+}
+
 export async function deleteBlogLibraryImageAction(id: string) {
   try {
     await BlogService.deleteBlogLibraryImage(id);

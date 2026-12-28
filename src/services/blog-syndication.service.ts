@@ -2,8 +2,17 @@ import { BlogDraftOutputDTO } from '@/dtos/ai-workforce.dto';
 import { BloggerPublisherService } from '@/services/blogger-publisher.service';
 import { PinterestPublisherService } from '@/services/pinterest-publisher.service';
 import { IndexNowService } from '@/services/indexnow.service';
+import { createAdminClient } from '@/utils/supabase/admin';
 
 const SITE_ORIGIN = 'https://www.nilathra.com';
+const PINTEREST_PINNED_LEDGER_KEY = 'pinterest_published_media_urls';
+
+function normalizeImageUrl(url: string): string {
+  const trimmed = String(url || '').trim();
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) return trimmed.replace(/\/+$/, '');
+  return `${SITE_ORIGIN}${trimmed.startsWith('/') ? '' : '/'}${trimmed}`.replace(/\/+$/, '');
+}
 
 export interface BlogSyndicationResult {
   sent: boolean;
@@ -16,6 +25,9 @@ export interface BlogSyndicationResult {
   bloggerError?: string;
   pinterestPublished?: boolean;
   pinterestPinUrl?: string;
+  pinterestPinUrls?: string[];
+  pinterestPinsCount?: number;
+  pinterestSkippedReason?: string;
   pinterestBoardName?: string | null;
   pinterestError?: string;
   indexNowSubmitted?: boolean;
@@ -166,26 +178,173 @@ export class BlogSyndicationService {
       console.error('Direct Blogger publish error:', err);
     }
 
-    // 1b. Direct Pinterest API v5 Pin publish (when connected)
+    // 1b. Direct Pinterest API v5 Multi-Pin publish (when connected)
+    // STRICT RULE: ONLY publish images that belong to Aria's Media Library (`blog_image_library`)
+    // AND have NEVER been published to Pinterest before. Web/stock images are never pinned,
+    // and each eligible unpinned Media Library image gets its own DIFFERENT quote.
     let pinterestPublished = false;
     let pinterestPinUrl: string | undefined;
+    const pinterestPinUrls: string[] = [];
     let pinterestBoardName: string | null | undefined;
+    let pinterestSkippedReason: string | undefined;
     let pinterestError: string | undefined;
 
     try {
       const pinterestStatus = await PinterestPublisherService.getConnectionStatus();
       if (pinterestStatus.connected) {
-        const pRes = await PinterestPublisherService.createPin({
-          title: draft.title.slice(0, 100),
-          description: socialCaption,
-          link: canonicalUrl,
-          imageUrl: heroImageUrl,
-          altText: draft.title,
-        });
-        pinterestPublished = pRes.published;
-        pinterestPinUrl = pRes.pinUrl;
-        pinterestBoardName = pRes.boardName;
-        pinterestError = pRes.error;
+        const db = createAdminClient();
+
+        // Load Media Library rows + fallback ledger of previously pinned URLs
+        const [{ data: libraryRows }, { data: ledgerRow }] = await Promise.all([
+          db.from('blog_image_library').select('*').eq('is_active', true),
+          db
+            .from('app_settings')
+            .select('setting_value')
+            .eq('setting_key', PINTEREST_PINNED_LEDGER_KEY)
+            .maybeSingle(),
+        ]);
+
+        const pinnedLedger = new Set<string>();
+        if (ledgerRow?.setting_value) {
+          try {
+            const parsedLedger = JSON.parse(String(ledgerRow.setting_value));
+            if (Array.isArray(parsedLedger)) {
+              for (const u of parsedLedger) pinnedLedger.add(normalizeImageUrl(String(u)));
+            }
+          } catch {
+            // ignore malformed ledger
+          }
+        }
+
+        const libraryByNormalizedUrl = new Map<string, any>();
+        for (const row of libraryRows || []) {
+          const norm = normalizeImageUrl(row.image_url);
+          if (norm) libraryByNormalizedUrl.set(norm, row);
+        }
+
+        // Collect all unique images from the post (hero + inline markdown images)
+        const allPostImages: Array<{ url: string; alt: string }> = [
+          { url: heroImageUrl, alt: draft.title },
+        ];
+        for (const m of (draft.content || '').matchAll(/!\[([^\]]*)\]\(([^)\s]+)\)/g)) {
+          const absUrl = this.toAbsoluteUrl(m[2]);
+          if (!allPostImages.some((i) => normalizeImageUrl(i.url) === normalizeImageUrl(absUrl))) {
+            allPostImages.push({ url: absUrl, alt: m[1] || draft.title });
+          }
+        }
+
+        // Filter STRICTLY to Media Library images that have NOT been published to Pinterest before
+        const eligibleLibraryImages = allPostImages
+          .map((img) => {
+            const norm = normalizeImageUrl(img.url);
+            const libRow = libraryByNormalizedUrl.get(norm);
+            if (!libRow) return null; // Not from Media Library (e.g., web/stock/fallback) -> NEVER pin
+            const alreadyPinned = Boolean(libRow.pinterest_published_at) || pinnedLedger.has(norm);
+            if (alreadyPinned) return null; // Already pinned to Pinterest before -> SKIP
+            return { ...img, norm, libRow };
+          })
+          .filter((x): x is { url: string; alt: string; norm: string; libRow: any } => Boolean(x))
+          .slice(0, 4);
+
+        if (eligibleLibraryImages.length === 0) {
+          pinterestSkippedReason =
+            'Skipped Pinterest: no unpinned Media Library images in this post (web images and previously pinned library images are excluded).';
+        } else {
+          const generatedQuotes = Array.isArray(draft.pinterestQuotes)
+            ? draft.pinterestQuotes
+                .map((q) => ({
+                  title: (q?.title || '').trim(),
+                  quote: (q?.quote || '').trim(),
+                }))
+                .filter((q) => q.quote.length > 0)
+            : [];
+
+          const h2Headings = [...(draft.content || '').matchAll(/^##\s+(.+)$/gm)]
+            .map((m) => m[1].replace(/[*_`#]/g, '').trim())
+            .filter(Boolean);
+
+          const pinErrors: string[] = [];
+          let ledgerChanged = false;
+
+          for (let idx = 0; idx < eligibleLibraryImages.length; idx++) {
+            const img = eligibleLibraryImages[idx];
+            const quoteEntry = generatedQuotes[idx];
+            const fallbackQuote =
+              idx === 0
+                ? excerpt || draft.title
+                : h2Headings[idx - 1]
+                  ? `"${h2Headings[idx - 1]}" — ${img.alt || draft.title}`
+                  : `${img.alt || draft.title} — Discover Sri Lanka with Nilathra Collection.`;
+
+            const pinTitle = (
+              quoteEntry?.title ||
+              (idx === 0 ? draft.title : `${img.alt || draft.title} | Nilathra`)
+            ).slice(0, 100);
+
+            const pinDescription = [
+              quoteEntry?.quote ? `"${quoteEntry.quote.replace(/^["“]|["”]$/g, '')}"` : fallbackQuote,
+              `Read the full guide: ${canonicalUrl}`,
+              hashtags,
+            ]
+              .filter(Boolean)
+              .join('\n\n')
+              .slice(0, 500);
+
+            try {
+              const pRes = await PinterestPublisherService.createPin({
+                title: pinTitle,
+                description: pinDescription,
+                link: canonicalUrl,
+                imageUrl: img.url,
+                altText: img.alt || draft.title,
+              });
+              if (pRes.published) {
+                pinterestPublished = true;
+                if (pRes.pinUrl) {
+                  if (!pinterestPinUrl) pinterestPinUrl = pRes.pinUrl;
+                  pinterestPinUrls.push(pRes.pinUrl);
+                }
+                if (pRes.boardName) pinterestBoardName = pRes.boardName;
+
+                // Mark this Media Library image as published to Pinterest so it is NEVER pinned again
+                pinnedLedger.add(img.norm);
+                ledgerChanged = true;
+                try {
+                  await db
+                    .from('blog_image_library')
+                    .update({
+                      pinterest_published_at: new Date().toISOString(),
+                      pinterest_pin_url: pRes.pinUrl || null,
+                      updated_at: new Date().toISOString(),
+                    })
+                    .eq('id', img.libRow.id);
+                } catch {
+                  // Column migration may not be run yet; app_settings ledger still protects against duplicates
+                }
+              } else if (pRes.error) {
+                pinErrors.push(`Pin ${idx + 1}: ${pRes.error}`);
+              }
+            } catch (singlePinErr: any) {
+              pinErrors.push(`Pin ${idx + 1}: ${singlePinErr?.message || 'failed'}`);
+            }
+          }
+
+          if (ledgerChanged) {
+            await db
+              .from('app_settings')
+              .upsert(
+                {
+                  setting_key: PINTEREST_PINNED_LEDGER_KEY,
+                  setting_value: JSON.stringify(Array.from(pinnedLedger)),
+                },
+                { onConflict: 'setting_key' }
+              );
+          }
+
+          if (!pinterestPublished && pinErrors.length > 0) {
+            pinterestError = pinErrors.join(' | ');
+          }
+        }
       }
     } catch (err: any) {
       pinterestError = err?.message || 'Pinterest publish failed';
@@ -255,6 +414,9 @@ export class BlogSyndicationService {
       bloggerError,
       pinterestPublished,
       pinterestPinUrl,
+      pinterestPinUrls,
+      pinterestPinsCount: pinterestPinUrls.length || (pinterestPublished ? 1 : 0),
+      pinterestSkippedReason,
       pinterestBoardName,
       pinterestError,
       indexNowSubmitted,

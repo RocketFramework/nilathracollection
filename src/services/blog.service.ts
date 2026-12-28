@@ -332,6 +332,8 @@ export class BlogService {
       theme_tags: row.theme_tags || '',
       used_count: Number(row.used_count || 0),
       last_used_at: row.last_used_at || null,
+      pinterest_published_at: row.pinterest_published_at || null,
+      pinterest_pin_url: row.pinterest_pin_url || null,
       is_active: row.is_active !== false,
       created_at: row.created_at,
     }));
@@ -377,6 +379,43 @@ export class BlogService {
       theme_tags: data.theme_tags || '',
       used_count: Number(data.used_count || 0),
       last_used_at: data.last_used_at || null,
+      is_active: data.is_active !== false,
+      created_at: data.created_at,
+    };
+  }
+
+  static async updateBlogLibraryImage(
+    id: string,
+    updates: { title: string; themeTags: string }
+  ): Promise<BlogLibraryImageDTO> {
+    await this.assertAdminAccess();
+    const cleanTitle = String(updates.title || '').trim();
+    if (!cleanTitle) throw new Error('Photo title cannot be empty.');
+    const cleanTags = String(updates.themeTags || '').trim();
+
+    const db = createAdminClient();
+    const { data, error } = await db
+      .from('blog_image_library')
+      .update({
+        title: cleanTitle,
+        theme_tags: cleanTags,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', id)
+      .select('*')
+      .single();
+
+    if (error || !data) throw new Error(error?.message || 'Failed to update media library image.');
+
+    return {
+      id: data.id,
+      image_url: data.image_url,
+      title: data.title,
+      theme_tags: data.theme_tags || '',
+      used_count: Number(data.used_count || 0),
+      last_used_at: data.last_used_at || null,
+      pinterest_published_at: data.pinterest_published_at || null,
+      pinterest_pin_url: data.pinterest_pin_url || null,
       is_active: data.is_active !== false,
       created_at: data.created_at,
     };

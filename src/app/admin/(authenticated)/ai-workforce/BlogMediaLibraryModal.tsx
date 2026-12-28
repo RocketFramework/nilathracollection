@@ -9,11 +9,14 @@ import {
   Loader2,
   CheckCircle2,
   Sparkles,
+  Pencil,
+  Check,
 } from 'lucide-react';
 import { BlogLibraryImageDTO } from '@/dtos/blog.dto';
 import {
   listBlogLibraryImagesAction,
   uploadBlogLibraryImageAction,
+  updateBlogLibraryImageAction,
   deleteBlogLibraryImageAction,
 } from '@/actions/blog.actions';
 
@@ -34,6 +37,10 @@ export default function BlogMediaLibraryModal({
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editTags, setEditTags] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
   const [titleInput, setTitleInput] = useState('');
   const [tagsInput, setTagsInput] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -117,6 +124,7 @@ export default function BlogMediaLibraryModal({
     let uploadedCount = 0;
 
     try {
+      let lastUploaded: BlogLibraryImageDTO | null = null;
       for (const rawFile of files) {
         const file = await normalizeImageForUpload(rawFile);
         const fd = new FormData();
@@ -133,18 +141,55 @@ export default function BlogMediaLibraryModal({
           setError(res.error || `Failed to upload ${rawFile.name}`);
         } else {
           setImages((prev) => [res.image!, ...prev]);
+          lastUploaded = res.image;
           uploadedCount++;
         }
       }
 
       if (uploadedCount > 0) {
+        const hadManualInputs = Boolean(titleInput.trim() || tagsInput.trim());
         setTitleInput('');
         setTagsInput('');
-        setNotice(`Uploaded ${uploadedCount} photo${uploadedCount > 1 ? 's' : ''} — Aria Auto-Pilot will prioritize unused photos automatically!`);
+        if (uploadedCount === 1 && lastUploaded && !hadManualInputs) {
+          setEditingId(lastUploaded.id);
+          setEditTitle(lastUploaded.title);
+          setEditTags(lastUploaded.theme_tags || '');
+          setNotice('Photo uploaded! You can edit its title and tags right on the card below.');
+        } else {
+          setNotice(`Uploaded ${uploadedCount} photo${uploadedCount > 1 ? 's' : ''} — click the edit icon on any photo to update its title & tags anytime.`);
+        }
       }
     } finally {
       setUploading(false);
       e.target.value = '';
+    }
+  };
+
+  const startEditing = (img: BlogLibraryImageDTO) => {
+    setEditingId(img.id);
+    setEditTitle(img.title || '');
+    setEditTags(img.theme_tags || '');
+    setError(null);
+  };
+
+  const handleSaveEdit = async (id: string) => {
+    if (!editTitle.trim()) {
+      setError('Photo title cannot be empty.');
+      return;
+    }
+    setSavingEdit(true);
+    setError(null);
+    try {
+      const res = await updateBlogLibraryImageAction(id, editTitle.trim(), editTags.trim());
+      if (!res.success || !res.image) {
+        setError(res.error || 'Failed to update photo details.');
+        return;
+      }
+      setImages((prev) => prev.map((item) => (item.id === id ? res.image! : item)));
+      setEditingId(null);
+      setNotice(`Updated "${res.image.title}".`);
+    } finally {
+      setSavingEdit(false);
     }
   };
 
@@ -280,16 +325,62 @@ export default function BlogMediaLibraryModal({
                   </div>
 
                   <div className="p-3 flex-1 flex flex-col justify-between gap-2">
-                    <div>
-                      <div className="text-xs font-bold text-neutral-900 truncate" title={img.title}>
-                        {img.title}
-                      </div>
-                      {img.theme_tags && (
-                        <div className="text-[10px] text-neutral-500 truncate mt-0.5">
-                          Tags: {img.theme_tags}
+                    {editingId === img.id ? (
+                      <div className="space-y-2">
+                        <div>
+                          <label className="block text-[10px] font-bold uppercase tracking-wider text-neutral-500 mb-0.5">
+                            Title
+                          </label>
+                          <input
+                            type="text"
+                            value={editTitle}
+                            onChange={(e) => setEditTitle(e.target.value)}
+                            className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-300 text-xs bg-white focus:outline-none focus:border-[#0F2421]"
+                            placeholder="Photo title / scene"
+                          />
                         </div>
-                      )}
-                    </div>
+                        <div>
+                          <label className="block text-[10px] font-bold uppercase tracking-wider text-neutral-500 mb-0.5">
+                            Tags
+                          </label>
+                          <input
+                            type="text"
+                            value={editTags}
+                            onChange={(e) => setEditTags(e.target.value)}
+                            className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-300 text-xs bg-white focus:outline-none focus:border-[#0F2421]"
+                            placeholder="e.g. yala, leopard, safari, luxury"
+                          />
+                        </div>
+                        <div className="flex items-center justify-end gap-1.5 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => setEditingId(null)}
+                            disabled={savingEdit}
+                            className="px-2.5 py-1 rounded-lg border border-neutral-200 text-neutral-600 hover:bg-neutral-50 text-[10px] font-semibold cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleSaveEdit(img.id)}
+                            disabled={savingEdit}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0F2421] hover:bg-black text-[#E8C868] text-[10px] font-bold cursor-pointer disabled:opacity-50"
+                          >
+                            {savingEdit ? <Loader2 size={10} className="animate-spin" /> : <Check size={10} />}
+                            Save
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div>
+                        <div className="text-xs font-bold text-neutral-900 truncate" title={img.title}>
+                          {img.title}
+                        </div>
+                        <div className="text-[10px] text-neutral-500 truncate mt-0.5">
+                          {img.theme_tags ? `Tags: ${img.theme_tags}` : 'No tags yet — click edit to add'}
+                        </div>
+                      </div>
+                    )}
 
                     <div className="flex items-center justify-between gap-1.5 pt-2 border-t border-neutral-100">
                       <div className="flex items-center gap-1.5 flex-wrap">
@@ -320,15 +411,25 @@ export default function BlogMediaLibraryModal({
                           </button>
                         )}
                       </div>
-                      <button
-                        type="button"
-                        disabled={deletingId === img.id}
-                        onClick={() => handleDelete(img.id)}
-                        className="p-1.5 rounded-lg text-neutral-400 hover:text-rose-600 hover:bg-rose-50 disabled:opacity-50"
-                        title="Delete from media library"
-                      >
-                        {deletingId === img.id ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />}
-                      </button>
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => startEditing(img)}
+                          className="p-1.5 rounded-lg text-neutral-400 hover:text-[#0F2421] hover:bg-neutral-100 cursor-pointer"
+                          title="Edit title & tags"
+                        >
+                          <Pencil size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={deletingId === img.id}
+                          onClick={() => handleDelete(img.id)}
+                          className="p-1.5 rounded-lg text-neutral-400 hover:text-rose-600 hover:bg-rose-50 disabled:opacity-50 cursor-pointer"
+                          title="Delete from media library"
+                        >
+                          {deletingId === img.id ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />}
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </div>

@@ -8,6 +8,8 @@ import BlogMarkdownContent, { extractYouTubeVideoId } from '@/components/blog/Bl
 import LinkedInStudioPanel from './LinkedInStudioPanel';
 import ConciergeSpocStudioPanel from './ConciergeSpocStudioPanel';
 import CommunityGrowthStudioPanel from './CommunityGrowthStudioPanel';
+import AriaStudioPanel from './AriaStudioPanel';
+import MediaCuratorStudioPanel from './MediaCuratorStudioPanel';
 import FacebookPostPickerModal from './FacebookPostPickerModal';
 import GoogleTrendsBriefModal from './GoogleTrendsBriefModal';
 import TravellerPromptsBriefModal from './TravellerPromptsBriefModal';
@@ -50,6 +52,8 @@ import {
   AiAgentDTO,
   AiAgentKnowledgeDTO,
   AiAgentRunDTO,
+  AriaMarketFocus,
+  AriaSourceMode,
   BlogDraftOutputDTO,
   BlogWriterBriefDTO,
   SaveAiAgentDTO,
@@ -157,6 +161,10 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
   const [ytEmbedOpen, setYtEmbedOpen] = useState(false);
   const [ytUrlInput, setYtUrlInput] = useState('');
   const [ytCaptionInput, setYtCaptionInput] = useState('');
+  const [uploadingInlineImg, setUploadingInlineImg] = useState(false);
+  const [imgUrlOpen, setImgUrlOpen] = useState(false);
+  const [imgUrlInput, setImgUrlInput] = useState('');
+  const [imgCaptionInput, setImgCaptionInput] = useState('');
 
   const insertMarkdownIntoDraft = (snippet: string) => {
     setEditableDraft((prev) => {
@@ -251,6 +259,7 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
   const [pinterestBoards, setPinterestBoards] = useState<Array<{ id: string; name: string; privacy?: string }>>([]);
   const [savingPinterestBoard, setSavingPinterestBoard] = useState(false);
   const [disconnectingPinterest, setDisconnectingPinterest] = useState(false);
+  const [togglingAutopilot, setTogglingAutopilot] = useState(false);
 
   useEffect(() => {
     if (!isBlogWriter) return;
@@ -306,6 +315,10 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
   const isCommunityGrowthAgent = Boolean(
     selectedAgent &&
       (selectedAgent.slug === 'community-growth' || selectedAgent.allowed_tools.includes('generate_group_share_pack'))
+  );
+
+  const isMediaCuratorAgent = Boolean(
+    selectedAgent && selectedAgent.slug === 'media-curator'
   );
 
   const notifySuccess = (msg: string) => {
@@ -400,22 +413,57 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
     }
   };
 
-  const handleTriggerAutopilotNow = async () => {
+  const handleToggleAriaAutopilot = async () => {
     if (!selectedAgent) return;
-    const isAuto = selectedAgent.authority_level === 'autonomous';
-    if (
-      !confirm(
-        isAuto
-          ? `${selectedAgent.name} will sense live travel trends, pick a fresh topic, write the full SEO article, and PUBLISH it live immediately. Proceed?`
-          : `${selectedAgent.name} will sense live travel trends, pick a fresh topic, and draft the full SEO article for your approval. Proceed?`
-      )
-    ) {
-      return;
+    setTogglingAutopilot(true);
+    setErrorBanner(null);
+    try {
+      const nextEnabled = !selectedAgent.autopilot_enabled;
+      const res = await saveAiAgentAction({
+        id: selectedAgent.id,
+        slug: selectedAgent.slug,
+        name: selectedAgent.name,
+        job_title: selectedAgent.job_title,
+        department: selectedAgent.department,
+        description: selectedAgent.description,
+        persona_prompt: selectedAgent.persona_prompt,
+        responsibilities: selectedAgent.responsibilities || [],
+        authority_level: selectedAgent.authority_level,
+        allowed_tools: selectedAgent.allowed_tools || [],
+        model_provider: selectedAgent.model_provider,
+        model_name: selectedAgent.model_name,
+        monthly_budget_usd: selectedAgent.monthly_budget_usd,
+        is_active: selectedAgent.is_active,
+        autopilot_enabled: nextEnabled,
+        autopilot_frequency: 'every_2_days',
+        autopilot_day_of_week: selectedAgent.autopilot_day_of_week ?? 1,
+        autopilot_notify_email: selectedAgent.autopilot_notify_email || null,
+        autopilot_focus_notes: selectedAgent.autopilot_focus_notes || null,
+      });
+      if (!res.success) {
+        setErrorBanner(res.error || 'Failed to update Aria schedule.');
+        return;
+      }
+      await refreshAgents();
+      notifySuccess(
+        nextEnabled
+          ? 'Aria Auto-Pilot enabled — a new post will publish automatically every 2 days.'
+          : 'Aria Auto-Pilot paused.'
+      );
+    } finally {
+      setTogglingAutopilot(false);
     }
+  };
+
+  const handleTriggerAutopilotNow = async (options?: {
+    sourceMode?: AriaSourceMode;
+    targetMarket?: AriaMarketFocus;
+  }) => {
+    if (!selectedAgent) return;
     setErrorBanner(null);
     setRunningAutopilot(true);
     try {
-      const res = await triggerAutonomousBlogRunAction(selectedAgent.id);
+      const res = await triggerAutonomousBlogRunAction(selectedAgent.id, options);
       if (!res.success || !res.run) {
         setErrorBanner(res.error || 'Autonomous run failed.');
         return;
@@ -423,10 +471,17 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
       setRuns((prev) => [res.run!, ...prev]);
       openRun(res.run);
       await refreshAgents();
+      const sourceLabel =
+        res.sourceUsed === 'facebook_page'
+          ? 'Facebook Post'
+          : res.sourceUsed === 'traveller_prompts'
+            ? 'Traveller AI Prompts'
+            : 'Google Trends';
+      const marketLabel = res.marketUsed ? ` · ${res.marketUsed} market` : '';
       notifySuccess(
         res.publishedSlug
-          ? `Trend sensed & published live at /blog/${res.publishedSlug}!`
-          : `Trend sensed & draft "${res.run.title}" created for review.`
+          ? `Published live at /blog/${res.publishedSlug} (Source: ${sourceLabel}${marketLabel})!`
+          : `Draft "${res.run.title}" created (Source: ${sourceLabel}${marketLabel}) for review.`
       );
     } finally {
       setRunningAutopilot(false);
@@ -546,6 +601,30 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
       notifySuccess('Image uploaded and optimized to WebP.');
     } finally {
       setUploadingImg(false);
+    }
+  };
+
+  const handleUploadInlineImage = async (file: File | null) => {
+    if (!file || !editableDraft) return;
+    setUploadingInlineImg(true);
+    setErrorBanner(null);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await uploadBlogAgentImageAction(fd);
+      if (!res.success || !res.url) {
+        setErrorBanner(res.error || 'Inline image upload failed.');
+        return;
+      }
+      const fallbackCaption = file.name
+        .replace(/\.[^.]+$/, '')
+        .replace(/[_-]+/g, ' ')
+        .trim() || editableDraft.title || 'Nilathra Collection Sri Lanka';
+      const safeAlt = fallbackCaption.replace(/[\[\]]/g, '').trim();
+      insertMarkdownIntoDraft(`![${safeAlt}](${res.url})`);
+      notifySuccess(`Uploaded & inserted "${safeAlt}" into your article! Switch to Preview to see it.`);
+    } finally {
+      setUploadingInlineImg(false);
     }
   };
 
@@ -821,7 +900,7 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
                 <div className="flex gap-1 overflow-x-auto text-xs font-semibold">
                   {(
                     [
-                      { id: 'studio', label: isBlogWriter ? 'Draft Studio' : isLinkedInAgent ? 'LinkedIn Studio' : isConciergeSpocAgent ? 'Concierge SPOC Inbox' : isCommunityGrowthAgent ? 'Community Growth Studio' : 'Task Workspace', icon: Sparkles },
+                      { id: 'studio', label: isBlogWriter ? 'Draft Studio' : isLinkedInAgent ? 'LinkedIn Studio' : isConciergeSpocAgent ? 'Concierge SPOC Inbox' : isCommunityGrowthAgent ? 'Community Growth Studio' : isMediaCuratorAgent ? 'Visual Media Curator' : 'Task Workspace', icon: Sparkles },
                       { id: 'history', label: `Run History (${runs.length})`, icon: History },
                       { id: 'knowledge', label: `Knowledge Base (${knowledge.length})`, icon: BookOpen },
                       { id: 'authority', label: 'Role, Authority & Budget', icon: Shield },
@@ -849,391 +928,76 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
                 <div className="p-6 space-y-6">
                   {isBlogWriter ? (
                     <>
-                      {/* Direct Syndication Bar: Google Blogger API v3 + Pinterest RSS (No Make.com) */}
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                        <div className="rounded-2xl border border-neutral-200 bg-white p-3.5 flex items-center justify-between gap-3">
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2">
-                              <span className={`h-2 w-2 rounded-full ${bloggerStatus?.connected ? 'bg-emerald-500' : 'bg-amber-400'}`} />
-                              <span className="text-[11px] font-bold uppercase tracking-wider text-neutral-800">
-                                Direct Blogger Publishing
-                              </span>
-                            </div>
-                            <p className="text-[11px] text-neutral-500 mt-0.5 truncate">
-                              {bloggerStatus?.connected
-                                ? `Connected: ${bloggerStatus.blogName || bloggerStatus.blogId} (Auto-publishes on blog publish)`
-                                : 'Connect Google Blogger once to auto-publish directly from Vercel (no Make.com).'}
-                            </p>
-                          </div>
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            {bloggerStatus?.connected ? (
-                              <>
-                                {bloggerStatus.blogUrl && (
-                                  <a
-                                    href={bloggerStatus.blogUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="px-2.5 py-1.5 rounded-lg border border-neutral-200 hover:bg-neutral-50 text-[11px] font-semibold text-neutral-700"
-                                  >
-                                    Open
-                                  </a>
-                                )}
-                                <a
-                                  href="/api/integrations/blogger/connect"
-                                  className="px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-[11px] font-semibold text-emerald-800"
-                                >
-                                  Reconnect
-                                </a>
-                                {bloggerStatus.source === 'oauth' && (
-                                  <button
-                                    type="button"
-                                    disabled={disconnectingBlogger}
-                                    onClick={async () => {
-                                      if (!window.confirm('Disconnect direct Blogger publishing?')) return;
-                                      setDisconnectingBlogger(true);
-                                      try {
-                                        const res = await disconnectBloggerAction();
-                                        if (res.success) {
-                                          setBloggerStatus((prev) => prev ? { ...prev, connected: false, blogId: null, blogName: null, blogUrl: null, source: null } : null);
-                                          notifySuccess('Disconnected Blogger.');
-                                        }
-                                      } finally {
-                                        setDisconnectingBlogger(false);
-                                      }
-                                    }}
-                                    className="px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-[11px] font-semibold text-rose-700 cursor-pointer disabled:opacity-50"
-                                  >
-                                    Disconnect
-                                  </button>
-                                )}
-                              </>
-                            ) : (
-                              <a
-                                href="/api/integrations/blogger/connect"
-                                className="px-3 py-1.5 rounded-xl bg-[#0F2421] hover:bg-[#193B36] text-white text-[11px] font-bold shadow-xs"
-                              >
-                                Connect Blogger
-                              </a>
-                            )}
-                          </div>
-                        </div>
-
-                        <div className="rounded-2xl border border-neutral-200 bg-white p-3.5 space-y-2">
-                          <div className="flex items-center justify-between gap-3">
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-2">
-                                <span className={`h-2 w-2 rounded-full ${pinterestStatus?.connected ? 'bg-emerald-500' : 'bg-amber-400'}`} />
-                                <span className="text-[11px] font-bold uppercase tracking-wider text-neutral-800">
-                                  Direct Pinterest Publishing {pinterestStatus?.useSandbox ? '(Sandbox)' : ''}
-                                </span>
-                              </div>
-                              <p className="text-[11px] text-neutral-500 mt-0.5 truncate">
-                                {pinterestStatus?.connected
-                                  ? `Connected${pinterestStatus.username ? `: @${pinterestStatus.username}` : ''}${pinterestStatus.boardName ? ` · Board: ${pinterestStatus.boardName}` : ''}`
-                                  : 'Connect Pinterest API v5 once to auto-create Pins directly from Vercel (no Make.com).'}
-                              </p>
-                            </div>
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              {pinterestStatus?.connected ? (
-                                <>
-                                  <a
-                                    href="/api/integrations/pinterest/connect"
-                                    className="px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-[11px] font-semibold text-emerald-800"
-                                  >
-                                    Reconnect
-                                  </a>
-                                  <button
-                                    type="button"
-                                    disabled={disconnectingPinterest}
-                                    onClick={async () => {
-                                      if (!window.confirm('Disconnect direct Pinterest publishing?')) return;
-                                      setDisconnectingPinterest(true);
-                                      try {
-                                        const res = await disconnectPinterestAction();
-                                        if (res.success) {
-                                          setPinterestStatus((prev) => prev ? { ...prev, connected: false, username: null, boardId: null, boardName: null } : null);
-                                          setPinterestBoards([]);
-                                          notifySuccess('Disconnected Pinterest.');
-                                        }
-                                      } finally {
-                                        setDisconnectingPinterest(false);
-                                      }
-                                    }}
-                                    className="px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-[11px] font-semibold text-rose-700 cursor-pointer disabled:opacity-50"
-                                  >
-                                    Disconnect
-                                  </button>
-                                </>
-                              ) : (
-                                <a
-                                  href="/api/integrations/pinterest/connect"
-                                  className="px-3 py-1.5 rounded-xl bg-[#E60023] hover:bg-[#C8001E] text-white text-[11px] font-bold shadow-xs"
-                                >
-                                  Connect Pinterest
-                                </a>
-                              )}
-                            </div>
-                          </div>
-
-                          {pinterestStatus?.connected && pinterestBoards.length > 0 && (
-                            <div className="flex items-center gap-2 pt-1.5 border-t border-neutral-100">
-                              <span className="text-[10px] font-bold uppercase tracking-wider text-neutral-400 shrink-0">
-                                Target Board:
-                              </span>
-                              <select
-                                value={pinterestStatus.boardId || ''}
-                                disabled={savingPinterestBoard}
-                                onChange={async (e) => {
-                                  const nextId = e.target.value;
-                                  const b = pinterestBoards.find((x) => x.id === nextId);
-                                  if (!b) return;
-                                  setSavingPinterestBoard(true);
-                                  try {
-                                    const res = await selectPinterestBoardAction(b.id, b.name);
-                                    if (res.success) {
-                                      setPinterestStatus((prev) => prev ? { ...prev, boardId: b.id, boardName: b.name } : null);
-                                      notifySuccess(`Pinterest target board set to "${b.name}".`);
-                                    }
-                                  } finally {
-                                    setSavingPinterestBoard(false);
-                                  }
-                                }}
-                                className="flex-1 text-xs rounded-lg border border-neutral-200 bg-neutral-50 px-2.5 py-1 font-medium text-neutral-800 focus:outline-none focus:border-emerald-700"
-                              >
-                                {pinterestBoards.map((b) => (
-                                  <option key={b.id} value={b.id}>
-                                    {b.name}{b.privacy && b.privacy !== 'PUBLIC' ? ` (${b.privacy})` : ''}
-                                  </option>
-                                ))}
-                              </select>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Toggle between New Brief and Active Draft */}
+                      {/* Toggle between Clean Aria Studio and Active Draft */}
                       {!activeRun ? (
-                        <form onSubmit={handleGenerateBlogDraft} className="space-y-4">
-                          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#FAF8F5] border border-[#D4AF37]/35 p-4">
-                            <div>
-                              <div className="flex items-center gap-2">
-                                <span className={`h-2 w-2 rounded-full ${selectedAgent.autopilot_enabled ? 'bg-emerald-500' : 'bg-gray-400'}`} />
-                                <span className="text-xs font-bold uppercase tracking-wider text-[#0F2421]">
-                                  Trend-Sensing Auto-Pilot{' '}
-                                  {selectedAgent.autopilot_enabled
-                                    ? `(${
-                                        selectedAgent.autopilot_frequency === 'every_2_days'
-                                          ? 'Every 2 Days'
-                                          : selectedAgent.autopilot_frequency === 'daily'
-                                            ? 'Daily'
-                                            : selectedAgent.autopilot_frequency || 'weekly'
-                                      })`
-                                    : '(Off)'}
-                                </span>
-                              </div>
-                              <p className="text-xs text-[#6B7280] mt-0.5">
-                                {selectedAgent.authority_level === 'autonomous'
-                                  ? 'Autonomous mode: senses live luxury travel trends, picks a fresh topic, writes & publishes live without approval.'
-                                  : 'Approval mode: senses trends & drafts automatically, then waits for your approval. Switch to Autonomous in Role & Authority to auto-publish.'}
-                              </p>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={handleTriggerAutopilotNow}
-                              disabled={runningAutopilot || generating}
-                              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold shadow-sm disabled:opacity-50 cursor-pointer shrink-0"
-                            >
-                              {runningAutopilot ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
-                              {runningAutopilot
-                                ? 'Sensing Trends & Writing...'
-                                : selectedAgent.authority_level === 'autonomous'
-                                  ? 'Sense Trends & Auto-Publish Now'
-                                  : 'Sense Trends & Draft Now'}
-                            </button>
-                          </div>
-
-                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                            <div>
-                              <h3 className="font-semibold text-base text-[#2B2B2B]">Or Assign a Specific Blog Brief</h3>
-                              <p className="text-xs text-[#6B7280]">
-                                {selectedAgent.name} automatically reads your active Knowledge Base and existing published articles before drafting.
-                              </p>
-                            </div>
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <button
-                                type="button"
-                                onClick={() => setMediaLibraryOpen(true)}
-                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-bold shadow-2xs cursor-pointer"
-                              >
-                                <Upload size={13} className="text-amber-700" />
-                                Media Library
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setTrendsModalOpen(true)}
-                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-bold shadow-2xs cursor-pointer"
-                              >
-                                <Sparkles size={13} className="text-emerald-700" />
-                                Google Trends &amp; Markets
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setTravellerPromptsModalOpen(true)}
-                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-violet-200 bg-violet-50 hover:bg-violet-100 text-violet-900 text-xs font-bold shadow-2xs cursor-pointer"
-                              >
-                                <Sparkles size={13} className="text-violet-700" />
-                                Traveller AI Prompts
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setFbPickerOpen(true)}
-                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-900 text-xs font-bold shadow-2xs cursor-pointer"
-                              >
-                                <Sparkles size={13} className="text-blue-700" />
-                                Pick Post from Facebook Page
-                              </button>
-                            </div>
-                          </div>
-
-                          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                            <div className="md:col-span-2">
-                              <label className="block text-xs font-semibold text-[#374151] mb-1">Topic / Working Title *</label>
-                              <input
-                                type="text"
-                                required
-                                value={brief.topic}
-                                onChange={(e) => setBrief({ ...brief, topic: e.target.value })}
-                                placeholder="e.g., Private Yacht & Tea Estate 10-Day Honeymoon in Sri Lanka"
-                                className="w-full px-3.5 py-2.5 rounded-xl border border-[#D1D5DB] text-sm focus:outline-none focus:ring-2 focus:ring-[#D4AF37]/40 focus:border-[#D4AF37]"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-xs font-semibold text-[#374151] mb-1">Target Audience</label>
-                              <input
-                                type="text"
-                                value={brief.targetAudience}
-                                onChange={(e) => setBrief({ ...brief, targetAudience: e.target.value })}
-                                placeholder="e.g., Dubai royal families, European honeymooners..."
-                                className="w-full px-3.5 py-2 rounded-xl border border-[#D1D5DB] text-sm focus:outline-none focus:ring-2 focus:ring-[#D4AF37]/40"
-                              />
-                            </div>
-                            <div className="grid grid-cols-2 gap-3">
-                              <div>
-                                <label className="block text-xs font-semibold text-[#374151] mb-1">Category</label>
-                                <select
-                                  value={brief.category}
-                                  onChange={(e) => setBrief({ ...brief, category: e.target.value })}
-                                  className="w-full px-3 py-2 rounded-xl border border-[#D1D5DB] text-sm bg-white"
-                                >
-                                  {['Ultra VIP', 'Luxury Travel', 'Wildlife', 'Gastronomy', 'Destinations', 'Culture', 'Wellness'].map((c) => (
-                                    <option key={c} value={c}>{c}</option>
-                                  ))}
-                                </select>
-                              </div>
-                              <div>
-                                <label className="block text-xs font-semibold text-[#374151] mb-1">Target Words</label>
-                                <input
-                                  type="number"
-                                  min={600}
-                                  max={3500}
-                                  step={100}
-                                  value={brief.wordCount || 1400}
-                                  onChange={(e) => setBrief({ ...brief, wordCount: Number(e.target.value) })}
-                                  className="w-full px-3 py-2 rounded-xl border border-[#D1D5DB] text-sm"
-                                />
-                              </div>
-                            </div>
-
-                            <div>
-                              <label className="block text-xs font-semibold text-[#374151] mb-1">Key Destinations / Route</label>
-                              <input
-                                type="text"
-                                value={brief.destinations || ''}
-                                onChange={(e) => setBrief({ ...brief, destinations: e.target.value })}
-                                placeholder="e.g., Hatton (4N), Yala (2N), Galle (3N)"
-                                className="w-full px-3.5 py-2 rounded-xl border border-[#D1D5DB] text-sm"
-                              />
-                            </div>
-
-                            <div>
-                              <label className="block text-xs font-semibold text-[#374151] mb-1">Cover Image</label>
-                              <div className="flex gap-2">
-                                <select
-                                  value={
-                                    blogLibraryImages.some((i) => i.image_url === brief.heroImage) ||
-                                    SITE_HERO_IMAGES.some((i) => i.url === brief.heroImage)
-                                      ? brief.heroImage
-                                      : '__custom__'
-                                  }
-                                  onChange={(e) => {
-                                    if (e.target.value !== '__custom__') setBrief({ ...brief, heroImage: e.target.value });
-                                  }}
-                                  className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-[#D1D5DB] text-sm bg-white"
-                                >
-                                  {blogLibraryImages.length > 0 && (
-                                    <optgroup label="Aria's Media Library (Uploaded Photos)">
-                                      {blogLibraryImages.map((img) => (
-                                        <option key={img.id} value={img.image_url}>
-                                          {img.title} {img.used_count === 0 ? '★ Unused' : `(Used ${img.used_count}x)`}
-                                        </option>
-                                      ))}
-                                    </optgroup>
-                                  )}
-                                  <optgroup label="Site Hero Images">
-                                    {SITE_HERO_IMAGES.map((img) => (
-                                      <option key={img.url} value={img.url}>{img.label}</option>
-                                    ))}
-                                  </optgroup>
-                                  {!blogLibraryImages.some((i) => i.image_url === brief.heroImage) &&
-                                    !SITE_HERO_IMAGES.some((i) => i.url === brief.heroImage) && (
-                                      <option value="__custom__">Uploaded Custom Image</option>
-                                    )}
-                                </select>
-                                <button
-                                  type="button"
-                                  onClick={() => setMediaLibraryOpen(true)}
-                                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#D4AF37]/60 bg-[#FAF8F5] hover:bg-[#F3ECE0] text-xs font-semibold text-[#0F2421] cursor-pointer shrink-0"
-                                  title="Browse & pick visually from Aria's Media Library"
-                                >
-                                  <span>Library</span>
-                                </button>
-                                <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#D1D5DB] bg-[#FAF8F5] hover:bg-gray-100 text-xs font-semibold cursor-pointer shrink-0">
-                                  {uploadingImg ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
-                                  <span>Upload</span>
-                                  <input
-                                    type="file"
-                                    accept="image/jpeg,image/png,image/webp,image/avif,.jpg,.jpeg,.png,.webp,.avif,image/*"
-                                    className="hidden"
-                                    disabled={uploadingImg}
-                                    onChange={(e) => handleUploadHeroImage(e.target.files?.[0] || null, 'brief')}
-                                  />
-                                </label>
-                              </div>
-                            </div>
-
-                            <div className="md:col-span-2">
-                              <label className="block text-xs font-semibold text-[#374151] mb-1">Must-Include Details / Special Instructions</label>
-                              <textarea
-                                rows={3}
-                                value={brief.mustInclude || ''}
-                                onChange={(e) => setBrief({ ...brief, mustInclude: e.target.value })}
-                                placeholder="e.g., Mention MICHELIN Three-Key bungalows, private helicopter transfers, Halal private chefs, optional close protection..."
-                                className="w-full px-3.5 py-2.5 rounded-xl border border-[#D1D5DB] text-sm focus:outline-none focus:ring-2 focus:ring-[#D4AF37]/40"
-                              />
-                            </div>
-                          </div>
-
-                          <div className="flex items-center justify-end pt-2">
-                            <button
-                              type="submit"
-                              disabled={generating}
-                              className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#0F2421] hover:bg-[#173631] text-[#E8C868] text-sm font-semibold shadow-sm disabled:opacity-60 cursor-pointer"
-                            >
-                              {generating ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />}
-                              {generating ? `${selectedAgent.name} is writing...` : 'Generate SEO Blog Draft'}
-                            </button>
-                          </div>
-                        </form>
+                        <AriaStudioPanel
+                          agent={selectedAgent}
+                          runningAutopilot={runningAutopilot}
+                          generating={generating}
+                          uploadingImg={uploadingImg}
+                          brief={brief}
+                          setBrief={setBrief}
+                          blogLibraryImages={blogLibraryImages}
+                          siteHeroImages={SITE_HERO_IMAGES}
+                          bloggerStatus={bloggerStatus}
+                          disconnectingBlogger={disconnectingBlogger}
+                          onDisconnectBlogger={async () => {
+                            if (!window.confirm('Disconnect direct Blogger publishing?')) return;
+                            setDisconnectingBlogger(true);
+                            try {
+                              const res = await disconnectBloggerAction();
+                              if (res.success) {
+                                setBloggerStatus((prev) =>
+                                  prev ? { ...prev, connected: false, blogId: null, blogName: null, blogUrl: null, source: null } : null
+                                );
+                                notifySuccess('Disconnected Blogger.');
+                              }
+                            } finally {
+                              setDisconnectingBlogger(false);
+                            }
+                          }}
+                          pinterestStatus={pinterestStatus}
+                          pinterestBoards={pinterestBoards}
+                          savingPinterestBoard={savingPinterestBoard}
+                          disconnectingPinterest={disconnectingPinterest}
+                          onSelectPinterestBoard={async (boardId, boardName) => {
+                            setSavingPinterestBoard(true);
+                            try {
+                              const res = await selectPinterestBoardAction(boardId, boardName);
+                              if (res.success) {
+                                setPinterestStatus((prev) => (prev ? { ...prev, boardId, boardName } : null));
+                                notifySuccess(`Pinterest target board set to "${boardName}".`);
+                              }
+                            } finally {
+                              setSavingPinterestBoard(false);
+                            }
+                          }}
+                          onDisconnectPinterest={async () => {
+                            if (!window.confirm('Disconnect direct Pinterest publishing?')) return;
+                            setDisconnectingPinterest(true);
+                            try {
+                              const res = await disconnectPinterestAction();
+                              if (res.success) {
+                                setPinterestStatus((prev) =>
+                                  prev ? { ...prev, connected: false, username: null, boardId: null, boardName: null } : null
+                                );
+                                setPinterestBoards([]);
+                                notifySuccess('Disconnected Pinterest.');
+                              }
+                            } finally {
+                              setDisconnectingPinterest(false);
+                            }
+                          }}
+                          onTriggerRunNow={handleTriggerAutopilotNow}
+                          onToggleAutopilot={handleToggleAriaAutopilot}
+                          togglingAutopilot={togglingAutopilot}
+                          onGenerateCustomBrief={handleGenerateBlogDraft}
+                          onUploadHeroImage={handleUploadHeroImage}
+                          onOpenMediaLibrary={() => setMediaLibraryOpen(true)}
+                          onOpenTrendsModal={() => setTrendsModalOpen(true)}
+                          onOpenTravellerPromptsModal={() => setTravellerPromptsModalOpen(true)}
+                          onOpenFbPicker={() => setFbPickerOpen(true)}
+                        />
                       ) : editableDraft ? (
                         <div className="space-y-5">
                           {/* Active Draft Action Bar */}
@@ -1400,6 +1164,21 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
                           {/* Preview or Source Editor */}
                           {viewMode === 'preview' ? (
                             <div className="rounded-2xl border border-[#E5E7EB] p-6 md:p-8 space-y-6 bg-[#FDFCFA]">
+                              {Array.isArray(editableDraft.pinterestQuotes) && editableDraft.pinterestQuotes.length > 0 && (
+                                <div className="rounded-xl bg-rose-50/60 border border-rose-200/70 p-4 space-y-2">
+                                  <div className="text-[11px] font-bold uppercase tracking-wider text-rose-800">
+                                    Pinterest Multi-Pin Quotes ({editableDraft.pinterestQuotes.length} unique quotes paired with post images)
+                                  </div>
+                                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                                    {editableDraft.pinterestQuotes.map((pq, idx) => (
+                                      <div key={idx} className="rounded-lg bg-white border border-rose-100 p-2.5 text-xs">
+                                        {pq.title && <div className="font-bold text-neutral-800 mb-0.5">Pin #{idx + 1}: {pq.title}</div>}
+                                        <p className="text-neutral-600 italic">&ldquo;{pq.quote}&rdquo;</p>
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
                               <div className="space-y-2 border-b border-[#E5E7EB] pb-5">
                                 <div className="flex flex-wrap items-center gap-2 text-xs">
                                   <span className="px-2.5 py-0.5 rounded-full bg-[#0F2421] text-[#E8C868] font-semibold">
@@ -1543,12 +1322,33 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
                                     Markdown Content (supports multiple images &amp; YouTube links)
                                   </label>
                                   <div className="flex items-center gap-1.5 flex-wrap">
+                                    <label className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-[11px] font-bold cursor-pointer">
+                                      {uploadingInlineImg ? <Loader2 size={12} className="animate-spin" /> : <Upload size={12} />}
+                                      {uploadingInlineImg ? 'Uploading...' : 'Upload & Insert Photo'}
+                                      <input
+                                        type="file"
+                                        accept="image/jpeg,image/png,image/webp,image/avif,.jpg,.jpeg,.png,.webp,.avif,image/*"
+                                        className="hidden"
+                                        disabled={uploadingInlineImg}
+                                        onChange={(e) => {
+                                          handleUploadInlineImage(e.target.files?.[0] || null);
+                                          e.target.value = '';
+                                        }}
+                                      />
+                                    </label>
                                     <button
                                       type="button"
                                       onClick={() => setMediaLibraryOpen(true)}
                                       className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-900 text-[11px] font-bold cursor-pointer"
                                     >
-                                      <ImagePlus size={12} /> Insert Photo from Library
+                                      <ImagePlus size={12} /> Insert from Library
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setImgUrlOpen((v) => !v)}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-900 text-[11px] font-bold cursor-pointer"
+                                    >
+                                      <ImagePlus size={12} /> Image URL
                                     </button>
                                     <button
                                       type="button"
@@ -1559,6 +1359,94 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
                                     </button>
                                   </div>
                                 </div>
+
+                                {imgUrlOpen && (
+                                  <div className="p-3 rounded-xl bg-blue-50/70 border border-blue-200 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                                    <input
+                                      type="url"
+                                      value={imgUrlInput}
+                                      onChange={(e) => setImgUrlInput(e.target.value)}
+                                      placeholder="Paste image URL (https://... or /images/...)"
+                                      className="flex-1 px-3 py-1.5 rounded-lg border border-blue-200 bg-white text-xs"
+                                    />
+                                    <input
+                                      type="text"
+                                      value={imgCaptionInput}
+                                      onChange={(e) => setImgCaptionInput(e.target.value)}
+                                      placeholder="Editorial caption (alt text)"
+                                      className="sm:w-52 px-3 py-1.5 rounded-lg border border-blue-200 bg-white text-xs"
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const cleanUrl = imgUrlInput.trim();
+                                        if (!cleanUrl) {
+                                          setErrorBanner('Please paste an image URL first.');
+                                          return;
+                                        }
+                                        const safeAlt = (imgCaptionInput.trim() || editableDraft.title || 'Nilathra Collection Sri Lanka')
+                                          .replace(/[\[\]]/g, '')
+                                          .trim();
+                                        insertMarkdownIntoDraft(`![${safeAlt}](${cleanUrl})`);
+                                        setImgUrlInput('');
+                                        setImgCaptionInput('');
+                                        setImgUrlOpen(false);
+                                        notifySuccess('Inserted image into your article! Switch to Preview to view it.');
+                                      }}
+                                      className="px-3 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold cursor-pointer shrink-0"
+                                    >
+                                      Insert Image
+                                    </button>
+                                  </div>
+                                )}
+
+                                {/* Visual Thumbnail Strip of Images Currently in This Post */}
+                                {(() => {
+                                  const inlineImgs = [...(editableDraft.content || '').matchAll(/!\[([^\]]*)\]\(([^)\s]+)\)/g)].map((m) => ({
+                                    raw: m[0],
+                                    alt: m[1] || 'Inline photo',
+                                    url: m[2],
+                                  }));
+                                  if (!editableDraft.image && inlineImgs.length === 0) return null;
+                                  return (
+                                    <div className="p-3 rounded-xl bg-[#FAF8F5] border border-[#E5E7EB] space-y-2">
+                                      <div className="text-[10px] font-bold uppercase tracking-wider text-[#6B7280]">
+                                        Photos in This Post ({(editableDraft.image ? 1 : 0) + inlineImgs.length}) — click in the editor below to place cursor before inserting
+                                      </div>
+                                      <div className="flex flex-wrap gap-2.5">
+                                        {editableDraft.image && (
+                                          <div className="w-28 rounded-lg border border-[#D4AF37]/60 bg-white overflow-hidden">
+                                            <img src={editableDraft.image} alt="Cover" className="w-full h-16 object-cover" />
+                                            <div className="px-1.5 py-1 text-[10px] font-bold text-[#0F2421] truncate">Cover Image</div>
+                                          </div>
+                                        )}
+                                        {inlineImgs.map((img, idx) => (
+                                          <div key={`${img.url}-${idx}`} className="w-28 rounded-lg border border-neutral-200 bg-white overflow-hidden relative group">
+                                            <img src={img.url} alt={img.alt} className="w-full h-16 object-cover" />
+                                            <div className="px-1.5 py-1 flex items-center justify-between gap-1">
+                                              <span className="text-[10px] text-neutral-600 truncate" title={img.alt}>
+                                                #{idx + 1} {img.alt}
+                                              </span>
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  setEditableDraft({
+                                                    ...editableDraft,
+                                                    content: editableDraft.content.replace(img.raw, '').replace(/\n{3,}/g, '\n\n'),
+                                                  })
+                                                }
+                                                className="text-neutral-400 hover:text-rose-600 cursor-pointer shrink-0"
+                                                title="Remove this photo from article"
+                                              >
+                                                <X size={11} />
+                                              </button>
+                                            </div>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    </div>
+                                  );
+                                })()}
 
                                 {ytEmbedOpen && (
                                   <div className="p-3 rounded-xl bg-rose-50/70 border border-rose-200 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
@@ -1638,6 +1526,14 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
                       onNotifySuccess={notifySuccess}
                       onNotifyError={(msg) => setErrorBanner(msg)}
                     />
+                  ) : isMediaCuratorAgent ? (
+                    <MediaCuratorStudioPanel
+                      libraryCount={blogLibraryImages.length}
+                      onOpenMediaLibrary={() => setMediaLibraryOpen(true)}
+                      onImportedToLibrary={() => loadBlogLibraryImages()}
+                      onNotifySuccess={notifySuccess}
+                      onNotifyError={(msg) => setErrorBanner(msg)}
+                    />
                   ) : (
                     /* Generic Virtual Employee Task Runner */
                     <div className="space-y-5">
@@ -1700,6 +1596,7 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
                             <th className="py-3 px-3">Date</th>
                             <th className="py-3 px-3">Title</th>
                             <th className="py-3 px-3">Status</th>
+                            {isBlogWriter && <th className="py-3 px-3">Publications</th>}
                             <th className="py-3 px-3">Model</th>
                             <th className="py-3 px-3 text-right">Tokens</th>
                             <th className="py-3 px-3 text-right">Cost</th>
@@ -1707,31 +1604,124 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-[#F0EFEA]">
-                          {runs.map((r) => (
-                            <tr key={r.id} className="hover:bg-[#FAF8F5]/70">
-                              <td className="py-3 px-3 whitespace-nowrap text-[#6B7280]">
-                                {new Date(r.created_at).toLocaleDateString()}
-                              </td>
-                              <td className="py-3 px-3 font-semibold text-[#2B2B2B] max-w-xs truncate">{r.title}</td>
-                              <td className="py-3 px-3 whitespace-nowrap">
-                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${RUN_STATUS_BADGES[r.status] || 'bg-gray-100'}`}>
-                                  {r.status.replace('_', ' ')}
-                                </span>
-                              </td>
-                              <td className="py-3 px-3 text-[#6B7280] font-mono text-[11px]">{r.model_used || '—'}</td>
-                              <td className="py-3 px-3 text-right font-mono">{(r.prompt_tokens + r.completion_tokens).toLocaleString()}</td>
-                              <td className="py-3 px-3 text-right font-mono text-emerald-700">${r.estimated_cost_usd.toFixed(4)}</td>
-                              <td className="py-3 px-3 text-right whitespace-nowrap">
-                                <button
-                                  type="button"
-                                  onClick={() => openRun(r)}
-                                  className="px-2.5 py-1 rounded-lg bg-[#0F2421] text-[#E8C868] font-semibold hover:bg-[#173631] cursor-pointer"
-                                >
-                                  Open
-                                </button>
-                              </td>
-                            </tr>
-                          ))}
+                          {runs.map((r) => {
+                            const out = (r.output_json || {}) as Record<string, any>;
+                            const blogSlug = r.published_entity_id || (r.status === 'published' ? out.slug : null);
+                            const bloggerUrl: string | null = out.blogger_post_url || null;
+                            const bloggerError: string | null = out.blogger_error || null;
+                            const pinUrls: string[] = Array.isArray(out.pinterest_pin_urls)
+                              ? out.pinterest_pin_urls.filter(Boolean)
+                              : out.pinterest_pin_url
+                                ? [out.pinterest_pin_url]
+                                : [];
+                            const pinSkipped: string | null = out.pinterest_skipped_reason || null;
+                            const pinError: string | null = out.pinterest_error || null;
+                            const syndError: string | null = out.syndication_error || null;
+
+                            return (
+                              <tr key={r.id} className="hover:bg-[#FAF8F5]/70">
+                                <td className="py-3 px-3 whitespace-nowrap text-[#6B7280]">
+                                  {new Date(r.created_at).toLocaleDateString()}
+                                </td>
+                                <td className="py-3 px-3 font-semibold text-[#2B2B2B] max-w-xs truncate" title={r.title}>
+                                  {r.title}
+                                </td>
+                                <td className="py-3 px-3 whitespace-nowrap">
+                                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${RUN_STATUS_BADGES[r.status] || 'bg-gray-100'}`}>
+                                    {r.status.replace('_', ' ')}
+                                  </span>
+                                </td>
+                                {isBlogWriter && (
+                                  <td className="py-3 px-3">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      {blogSlug ? (
+                                        <a
+                                          href={`/blog/${blogSlug}`}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[10px] font-semibold"
+                                          title={`Open live post: /blog/${blogSlug}`}
+                                        >
+                                          Website <ExternalLink size={10} />
+                                        </a>
+                                      ) : (
+                                        <span className="text-[10px] text-neutral-400">Draft</span>
+                                      )}
+
+                                      {bloggerUrl ? (
+                                        <a
+                                          href={bloggerUrl}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-orange-50 hover:bg-orange-100 border border-orange-200 text-orange-800 text-[10px] font-semibold"
+                                          title={`Open Blogger post: ${bloggerUrl}`}
+                                        >
+                                          Blogger <ExternalLink size={10} />
+                                        </a>
+                                      ) : bloggerError ? (
+                                        <span
+                                          className="inline-flex items-center px-2 py-0.5 rounded-md bg-rose-50 border border-rose-200 text-rose-700 text-[10px] font-semibold"
+                                          title={bloggerError}
+                                        >
+                                          Blogger err
+                                        </span>
+                                      ) : null}
+
+                                      {pinUrls.length > 0 ? (
+                                        pinUrls.map((url, idx) => (
+                                          <a
+                                            key={`${r.id}-pin-${idx}`}
+                                            href={url}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-800 text-[10px] font-semibold"
+                                            title={`Open Pinterest Pin #${idx + 1}: ${url}`}
+                                          >
+                                            {pinUrls.length > 1 ? `Pinterest #${idx + 1}` : 'Pinterest'} <ExternalLink size={10} />
+                                          </a>
+                                        ))
+                                      ) : pinSkipped ? (
+                                        <span
+                                          className="inline-flex items-center px-2 py-0.5 rounded-md bg-neutral-100 border border-neutral-200 text-neutral-600 text-[10px] font-medium"
+                                          title={pinSkipped}
+                                        >
+                                          Pinterest skipped
+                                        </span>
+                                      ) : pinError ? (
+                                        <span
+                                          className="inline-flex items-center px-2 py-0.5 rounded-md bg-rose-50 border border-rose-200 text-rose-700 text-[10px] font-semibold"
+                                          title={pinError}
+                                        >
+                                          Pinterest err
+                                        </span>
+                                      ) : null}
+
+                                      {!bloggerUrl && pinUrls.length === 0 && syndError && (
+                                        <span
+                                          className="inline-flex items-center px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-medium"
+                                          title={syndError}
+                                        >
+                                          Syndication err
+                                        </span>
+                                      )}
+                                    </div>
+                                  </td>
+                                )}
+                                <td className="py-3 px-3 text-[#6B7280] font-mono text-[11px]">{r.model_used || '—'}</td>
+                                <td className="py-3 px-3 text-right font-mono">{(r.prompt_tokens + r.completion_tokens).toLocaleString()}</td>
+                                <td className="py-3 px-3 text-right font-mono text-emerald-700">${r.estimated_cost_usd.toFixed(4)}</td>
+                                <td className="py-3 px-3 text-right whitespace-nowrap">
+                                  <button
+                                    type="button"
+                                    onClick={() => openRun(r)}
+                                    className="px-2.5 py-1 rounded-lg bg-[#0F2421] text-[#E8C868] font-semibold hover:bg-[#173631] cursor-pointer"
+                                  >
+                                    Open
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
                         </tbody>
                       </table>
                     </div>

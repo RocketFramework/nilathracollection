@@ -15,6 +15,8 @@ import {
   TravellerPromptsResearchResultDTO,
 } from '@/dtos/traveller-prompts.dto';
 import {
+  AriaMarketFocus,
+  AriaSourceMode,
   BlogDraftOutputDTO,
   BlogWriterBriefDTO,
   LinkedInBriefDTO,
@@ -280,18 +282,26 @@ export async function uploadBlogAgentImageAction(formData: FormData) {
   }
 }
 
-export async function triggerAutonomousBlogRunAction(agentId: string) {
+export async function triggerAutonomousBlogRunAction(
+  agentId: string,
+  options?: { sourceMode?: AriaSourceMode; targetMarket?: AriaMarketFocus }
+) {
   try {
     const caller = await AiWorkforceService.assertAdminAccess();
-    const result = await AiWorkforceService.runAutonomousBlogCycle(agentId, {
-      userId: caller.userId,
-      name: `${caller.displayName} (Manual Auto-Pilot Run)`,
-    });
+    const result = await AiWorkforceService.runAutonomousBlogCycle(
+      agentId,
+      {
+        userId: caller.userId,
+        name: `${caller.displayName} (Aria Studio Run)`,
+      },
+      options
+    );
     if (result.publishedSlug) {
       revalidatePath('/blog');
       revalidatePath(`/blog/${result.publishedSlug}`);
       revalidatePath('/sitemap.xml');
       revalidatePath('/blog/feed.xml');
+      revalidatePath('/llms.txt');
       revalidatePath('/llms-full.txt');
     }
     return {
@@ -299,6 +309,8 @@ export async function triggerAutonomousBlogRunAction(agentId: string) {
       run: result.run,
       publishedSlug: result.publishedSlug,
       trendRationale: result.trendRationale,
+      sourceUsed: result.sourceUsed,
+      marketUsed: result.marketUsed,
     };
   } catch (e: any) {
     return { success: false, error: e?.message || 'Autonomous trend-sensing run failed.' };
