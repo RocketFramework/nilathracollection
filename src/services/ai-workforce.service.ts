@@ -9,6 +9,7 @@ import { BlogSyndicationService, BlogSyndicationResult } from '@/services/blog-s
 import { GoogleTrendsService, DEFAULT_TREND_COUNTRIES } from '@/services/google-trends.service';
 import { TravellerPromptsService } from '@/services/traveller-prompts.service';
 import { BlogMediaDiscoveryService } from '@/services/blog-media-discovery.service';
+import { MediaCuratorService } from '@/services/media-curator.service';
 import { FacebookPageService } from '@/services/facebook-page.service';
 import {
   AI_MODEL_OPTIONS,
@@ -1286,13 +1287,14 @@ export class AiWorkforceService {
       targetMarket,
     });
 
-    const [uploadedLibrary, discoveredImages, discoveredVideo] = await Promise.all([
+    // Agent-to-Agent Handoff: Aria asks Kavi (Visual Media Curator) to scout & upload fresh, free,
+    // real Sri Lanka photos directly into the Media Library so they can publish to Website, Blogger & Pinterest.
+    const [uploadedLibrary, kaviCuratedImages, discoveredVideo] = await Promise.all([
       BlogService.listBlogLibraryImages({ activeOnly: true, skipAuthCheck: true }).catch(() => []),
-      BlogMediaDiscoveryService.findApplicableBlogImages({
+      MediaCuratorService.curateImagesForAria({
         topic: discovery.brief.topic,
         destinations: discovery.brief.destinations,
-        excludeUrls: [discovery.brief.heroImage || ''],
-        limit: 3,
+        count: 3,
       }).catch(() => []),
       BlogMediaDiscoveryService.findApplicableYouTubeVideo({
         topic: discovery.brief.topic,
@@ -1301,9 +1303,21 @@ export class AiWorkforceService {
       }).catch(() => null),
     ]);
 
+    // If Aria's hero image isn't an unused Media Library photo and Kavi curated fresh ones, promote Kavi's top photo as hero
+    const isHeroFromLibrary = uploadedLibrary.some(
+      (img) => img.image_url === discovery.brief.heroImage && img.used_count === 0
+    );
+    if (!isHeroFromLibrary && kaviCuratedImages.length > 0) {
+      discovery.brief.heroImage = kaviCuratedImages[0].image_url;
+    }
+
+    const kaviInlineImages = kaviCuratedImages.filter(
+      (img) => img.image_url !== discovery.brief.heroImage
+    );
+
     const inlineImagePool = [
-      ...discoveredImages.map(
-        (img) => `- ${img.url} (${img.caption} | Source: ${img.source})`
+      ...kaviInlineImages.map(
+        (img) => `- ${img.image_url} (${img.title}${img.theme_tags ? ` | Tags: ${img.theme_tags}` : ''} | KAVI CURATED FRESH — STRONGLY PREFER)`
       ),
       ...uploadedLibrary
         .filter((img) => img.image_url !== discovery.brief.heroImage)
@@ -1404,7 +1418,7 @@ export class AiWorkforceService {
       pinterestQuotes: parsePinterestQuotes(parsed.pinterestQuotes),
       sourceChannel: chosenSource,
       targetMarket,
-      editorNotes: `Source: ${chosenSource} (${targetMarket}) | ${discovery.trendRationale}${parsed.editorNotes ? ` | ${parsed.editorNotes}` : ''}`,
+      editorNotes: `Source: ${chosenSource} (${targetMarket})${kaviCuratedImages.length > 0 ? ` | Kavi curated ${kaviCuratedImages.length} real photos` : ''} | ${discovery.trendRationale}${parsed.editorNotes ? ` | ${parsed.editorNotes}` : ''}`,
     };
 
     const totalPromptTokens = discovery.promptTokens + llmRes.promptTokens;
@@ -1436,6 +1450,15 @@ export class AiWorkforceService {
             content: `[Auto-Pilot Trend Sensing] ${discovery.trendRationale}`,
             timestamp: nowIso,
           },
+          ...(kaviCuratedImages.length > 0
+            ? [
+                {
+                  role: 'assistant' as const,
+                  content: `[Aria → Kavi] Curated ${kaviCuratedImages.length} fresh real Sri Lanka photo${kaviCuratedImages.length > 1 ? 's' : ''} into Media Library: ${kaviCuratedImages.map((i) => i.title).join(', ')}.`,
+                  timestamp: nowIso,
+                },
+              ]
+            : []),
           {
             role: 'assistant',
             content: shouldAutoPublish

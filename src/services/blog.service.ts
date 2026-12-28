@@ -343,8 +343,11 @@ export class BlogService {
     file: File;
     title: string;
     themeTags?: string;
+    skipAuthCheck?: boolean;
   }): Promise<BlogLibraryImageDTO> {
-    await this.assertAdminAccess();
+    if (!params.skipAuthCheck) {
+      await this.assertAdminAccess();
+    }
     const { url } = await this.uploadBlogImage(params.file);
     const db = createAdminClient();
 

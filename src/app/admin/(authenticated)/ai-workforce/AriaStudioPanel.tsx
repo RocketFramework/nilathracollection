@@ -218,9 +218,9 @@ export default function AriaStudioPanel({
             </p>
           </div>
           <div className="rounded-xl bg-white/5 border border-white/10 p-3">
-            <div className="text-[10px] font-bold uppercase tracking-wider text-[#E8C868]">2. Human-Grade Story &amp; Media</div>
+            <div className="text-[10px] font-bold uppercase tracking-wider text-[#E8C868]">2. Story + Kavi Visuals</div>
             <p className="text-white/85 mt-1 leading-relaxed">
-              Writes zero-cliché insider journalism with <strong>3–4 photos</strong> (Media Library + Web) &amp; relevant <strong>YouTube video</strong>.
+              Writes zero-cliché insider journalism, calls <strong>Kavi</strong> for fresh free real photos (saved to Media Library) &amp; embeds a <strong>YouTube video</strong>.
             </p>
           </div>
           <div className="rounded-xl bg-white/5 border border-white/10 p-3">
