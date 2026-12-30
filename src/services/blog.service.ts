@@ -387,6 +387,50 @@ export class BlogService {
     };
   }
 
+  static async addBlogLibraryExternalImage(params: {
+    imageUrl: string;
+    title: string;
+    themeTags?: string;
+    skipAuthCheck?: boolean;
+  }): Promise<BlogLibraryImageDTO> {
+    if (!params.skipAuthCheck) {
+      await this.assertAdminAccess();
+    }
+    const cleanUrl = String(params.imageUrl || '').trim();
+    if (!cleanUrl) throw new Error('Image URL is required.');
+    const cleanTitle = String(params.title || '').trim() || 'Luxury Sri Lanka Photo';
+
+    const db = createAdminClient();
+    const { data, error } = await db
+      .from('blog_image_library')
+      .insert({
+        image_url: cleanUrl,
+        title: cleanTitle,
+        theme_tags: String(params.themeTags || '').trim(),
+        used_count: 0,
+        is_active: true,
+      })
+      .select('*')
+      .single();
+
+    if (error) {
+      throw new Error(error.message);
+    }
+
+    return {
+      id: data.id,
+      image_url: data.image_url,
+      title: data.title,
+      theme_tags: data.theme_tags || '',
+      used_count: Number(data.used_count || 0),
+      last_used_at: data.last_used_at || null,
+      pinterest_published_at: data.pinterest_published_at || null,
+      pinterest_pin_url: data.pinterest_pin_url || null,
+      is_active: data.is_active !== false,
+      created_at: data.created_at,
+    };
+  }
+
   static async updateBlogLibraryImage(
     id: string,
     updates: { title: string; themeTags: string }

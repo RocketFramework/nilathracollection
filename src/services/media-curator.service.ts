@@ -1,3 +1,5 @@
+import fs from 'fs';
+import path from 'path';
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { createAdminClient } from '@/utils/supabase/admin';
 import { BlogService } from '@/services/blog.service';
@@ -10,7 +12,9 @@ import {
   MediaCuratorSourcesStatusDTO,
 } from '@/dtos/media-curator.dto';
 
+const SITE_ORIGIN = 'https://www.nilathra.com';
 const IMPORTED_LEDGER_KEY = 'media_curator_imported_sources';
+const UNSPLASH_UTM = 'utm_source=nilathra_collection&utm_medium=referral';
 
 interface RawPhotoCandidate {
   sourceId: string;
@@ -22,16 +26,76 @@ interface RawPhotoCandidate {
   photographer: string;
   photographerUrl?: string | null;
   sourcePageUrl?: string | null;
+  downloadLocation?: string | null;
   rawDescription: string;
   isAiGenerated?: boolean;
+}
+
+interface LocalAssetEntry {
+  relPath: string; // e.g. /images/activities/hot_air_ballooning_1.png
+  cleanLabel: string;
+  searchHaystack: string;
+}
+
+let cachedLocalAssets: LocalAssetEntry[] | null = null;
+
+function scanLocalSiteImages(): LocalAssetEntry[] {
+  if (cachedLocalAssets) return cachedLocalAssets;
+
+  const imagesRoot = path.join(process.cwd(), 'public', 'images');
+  const results: LocalAssetEntry[] = [];
+  const skipDirs = new Set(['logo', 'logos', 'icons', 'avatars', 'team', 'payment', 'qr']);
+  const validExt = new Set(['.jpg', '.jpeg', '.png', '.webp', '.avif']);
+
+  function walk(dir: string, relPrefix: string) {
+    let entries: fs.Dirent[] = [];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.name.startsWith('.')) continue;
+      if (entry.isDirectory()) {
+        if (skipDirs.has(entry.name.toLowerCase())) continue;
+        walk(path.join(dir, entry.name), `${relPrefix}/${entry.name}`);
+      } else if (entry.isFile()) {
+        const ext = path.extname(entry.name).toLowerCase();
+        if (!validExt.has(ext)) continue;
+        const lower = entry.name.toLowerCase();
+        if (lower.includes('logo') || lower.includes('icon') || lower.includes('favicon')) continue;
+        const relPath = `${relPrefix}/${entry.name}`;
+        const cleanLabel = entry.name
+          .replace(/\.[^.]+$/, '')
+          .replace(/_\d{10,}$/g, '')
+          .replace(/[_-]+/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+        results.push({
+          relPath,
+          cleanLabel: cleanLabel || 'Nilathra Sri Lanka Scene',
+          searchHaystack: `${relPrefix} ${cleanLabel}`.toLowerCase(),
+        });
+      }
+    }
+  }
+
+  walk(imagesRoot, '/images');
+  cachedLocalAssets = results;
+  return results;
 }
 
 export class MediaCuratorService {
   static getSourcesStatus(): MediaCuratorSourcesStatusDTO {
     return {
-      pexels: Boolean(process.env.PEXELS_API_KEY?.trim()),
+      unsplash: Boolean(process.env.UNSPLASH_ACCESS_KEY?.trim()),
+      facebookPage: Boolean(
+        process.env.FACEBOOK_PAGE_ID?.trim() && process.env.FACEBOOK_PAGE_ACCESS_TOKEN?.trim()
+      ),
       pixabay: Boolean(process.env.PIXABAY_API_KEY?.trim()),
+      siteLocalCount: scanLocalSiteImages().length,
       wikimedia: true,
+      pexels: Boolean(process.env.PEXELS_API_KEY?.trim()),
     };
   }
 
@@ -66,10 +130,218 @@ export class MediaCuratorService {
       .upsert(
         {
           setting_key: IMPORTED_LEDGER_KEY,
-          setting_value: JSON.stringify(Array.from(set).slice(-1000)),
+          setting_value: JSON.stringify(Array.from(set).slice(-1500)),
         },
         { onConflict: 'setting_key' }
       );
+  }
+
+  /**
+   * Unsplash API (human-curated search only — compliant with Unsplash CDN hotlinking,
+   * download_location tracking, and UTM photographer attribution).
+   */
+  private static async searchUnsplash(
+    query: string,
+    perPage: number,
+    page = 1
+  ): Promise<RawPhotoCandidate[]> {
+    const key = process.env.UNSPLASH_ACCESS_KEY?.trim();
+    if (!key) return [];
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 7000);
+      const res = await fetch(
+        `https://api.unsplash.com/search/photos?query=${encodeURIComponent(query)}&orientation=landscape&per_page=${Math.min(perPage, 25)}&page=${page}`,
+        {
+          headers: { Authorization: `Client-ID ${key}` },
+          signal: controller.signal,
+          cache: 'no-store',
+        }
+      );
+      clearTimeout(timeout);
+      if (!res.ok) return [];
+      const json = await res.json();
+      const results = Array.isArray(json?.results) ? json.results : [];
+      return results
+        .map((p: any): RawPhotoCandidate => {
+          const userLink = p?.user?.links?.html ? `${p.user.links.html}?${UNSPLASH_UTM}` : null;
+          const photoLink = p?.links?.html ? `${p.links.html}?${UNSPLASH_UTM}` : null;
+          return {
+            sourceId: `unsplash:${p.id}`,
+            source: 'unsplash',
+            imageUrl: String(p?.urls?.regular || ''),
+            thumbnailUrl: String(p?.urls?.small || p?.urls?.regular || ''),
+            width: Number(p?.width || 0),
+            height: Number(p?.height || 0),
+            photographer: String(p?.user?.name || 'Unsplash Photographer'),
+            photographerUrl: userLink,
+            sourcePageUrl: photoLink,
+            downloadLocation: p?.links?.download_location ? String(p.links.download_location) : null,
+            rawDescription: String(p?.alt_description || p?.description || query).trim(),
+          };
+        })
+        .filter((p: RawPhotoCandidate) => Boolean(p.imageUrl));
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * Strictly READ-ONLY photo extraction from the Nilathra Collection Facebook Page
+   * (including multi-photo album subattachments). Never posts or modifies Facebook.
+   */
+  private static async searchFacebookPagePhotos(
+    query: string,
+    limit: number,
+    page = 1
+  ): Promise<RawPhotoCandidate[]> {
+    const pageId = process.env.FACEBOOK_PAGE_ID?.trim();
+    const token = process.env.FACEBOOK_PAGE_ACCESS_TOKEN?.trim();
+    if (!pageId || !token) return [];
+
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 8000);
+      const url = new URL(`https://graph.facebook.com/v21.0/${encodeURIComponent(pageId)}/posts`);
+      url.searchParams.set(
+        'fields',
+        'id,message,full_picture,permalink_url,attachments{media{image{src,width,height}},subattachments{media{image{src,width,height}}}}'
+      );
+      url.searchParams.set('limit', '30');
+      url.searchParams.set('access_token', token);
+
+      const res = await fetch(url.toString(), { signal: controller.signal, cache: 'no-store' });
+      clearTimeout(timeout);
+      if (!res.ok) return [];
+      const json = await res.json();
+      const posts: any[] = Array.isArray(json?.data) ? json.data : [];
+
+      const stopWords = new Set(['sri', 'lanka', 'the', 'and', 'for', 'with', 'luxury', 'travel', 'tour', 'best']);
+      const tokens = query
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]+/g, ' ')
+        .split(/\s+/)
+        .filter((w) => w.length >= 3 && !stopWords.has(w));
+
+      const allPhotos: Array<{ candidate: RawPhotoCandidate; score: number }> = [];
+      const seenUrls = new Set<string>();
+
+      for (const post of posts) {
+        const postId = String(post?.id || '');
+        const message = String(post?.message || '').trim();
+        const permalink = post?.permalink_url ? String(post.permalink_url) : null;
+        if (!postId) continue;
+
+        const lowerMsg = message.toLowerCase();
+        let relevance = 1;
+        for (const t of tokens) {
+          if (lowerMsg.includes(t)) relevance += 4;
+        }
+
+        const photoEntries: Array<{ url: string; width: number; height: number }> = [];
+        const attachments = Array.isArray(post?.attachments?.data) ? post.attachments.data : [];
+        for (const att of attachments) {
+          const subData = Array.isArray(att?.subattachments?.data) ? att.subattachments.data : [];
+          if (subData.length > 0) {
+            for (const sub of subData) {
+              const img = sub?.media?.image;
+              if (img?.src) {
+                photoEntries.push({
+                  url: String(img.src),
+                  width: Number(img.width || 0),
+                  height: Number(img.height || 0),
+                });
+              }
+            }
+          } else if (att?.media?.image?.src) {
+            photoEntries.push({
+              url: String(att.media.image.src),
+              width: Number(att.media.image.width || 0),
+              height: Number(att.media.image.height || 0),
+            });
+          }
+        }
+        if (photoEntries.length === 0 && post?.full_picture) {
+          photoEntries.push({ url: String(post.full_picture), width: 0, height: 0 });
+        }
+
+        photoEntries.forEach((entry, idx) => {
+          if (!entry.url || seenUrls.has(entry.url)) return;
+          seenUrls.add(entry.url);
+          allPhotos.push({
+            score: relevance,
+            candidate: {
+              sourceId: `facebook_page:${postId}:${idx}`,
+              source: 'facebook_page',
+              imageUrl: entry.url,
+              thumbnailUrl: entry.url,
+              width: entry.width,
+              height: entry.height,
+              photographer: 'Nilathra Collection (Facebook Page)',
+              photographerUrl: permalink,
+              sourcePageUrl: permalink,
+              rawDescription: message.slice(0, 180) || 'Nilathra Collection Sri Lanka Facebook Page photo',
+            },
+          });
+        });
+      }
+
+      allPhotos.sort((a, b) => b.score - a.score);
+      const start = (Math.max(1, page) - 1) * limit;
+      return allPhotos.slice(start, start + limit).map((x) => x.candidate);
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * Searches Nilathra Collection's own curated local photos inside `public/images/` (639+ assets).
+   */
+  private static searchLocalSitePhotos(
+    query: string,
+    limit: number,
+    page = 1
+  ): RawPhotoCandidate[] {
+    const assets = scanLocalSiteImages();
+    if (assets.length === 0) return [];
+
+    const stopWords = new Set(['sri', 'lanka', 'the', 'and', 'for', 'with', 'luxury', 'travel', 'tour', 'best']);
+    const tokens = query
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]+/g, ' ')
+      .split(/\s+/)
+      .filter((w) => w.length >= 3 && !stopWords.has(w));
+
+    const scored = assets
+      .map((a) => {
+        let score = 0;
+        for (const t of tokens) {
+          if (a.searchHaystack.includes(t)) score += 3;
+        }
+        if (tokens.length === 0) score = 1;
+        return { asset: a, score };
+      })
+      .filter((item) => item.score > 0);
+
+    scored.sort((a, b) => b.score - a.score);
+    const start = (Math.max(1, page) - 1) * limit;
+    const slice = scored.slice(start, start + limit);
+
+    return slice.map(({ asset }) => {
+      const fullUrl = `${SITE_ORIGIN}${asset.relPath}`;
+      return {
+        sourceId: `site_local:${asset.relPath}`,
+        source: 'site_local',
+        imageUrl: fullUrl,
+        thumbnailUrl: asset.relPath,
+        width: 1600,
+        height: 1067,
+        photographer: 'Nilathra Collection',
+        photographerUrl: SITE_ORIGIN,
+        sourcePageUrl: fullUrl,
+        rawDescription: `${asset.cleanLabel} — Nilathra Collection Sri Lanka`,
+      };
+    });
   }
 
   private static async searchPexels(query: string, perPage: number, page = 1): Promise<RawPhotoCandidate[]> {
@@ -141,7 +413,6 @@ export class MediaCuratorService {
     const fetchCount = Math.min(40, realPhotosOnly ? perPage * 2 : perPage);
     let hits = await fetchPixabayPage(query, page, fetchCount);
 
-    // If a specific 3-4 word query returns too few hits on Pixabay, broaden to first 2 keywords
     if (hits.length < 6) {
       const words = query.split(/\s+/).filter(Boolean);
       if (words.length > 2) {
@@ -308,10 +579,6 @@ export class MediaCuratorService {
     }
   }
 
-  /**
-   * Uses Gemini 2.5 Flash to score relevance & craft clean editorial titles and tags
-   * for each candidate photo.
-   */
   private static async scoreAndTagCandidates(
     query: string,
     rawCandidates: RawPhotoCandidate[],
@@ -321,11 +588,22 @@ export class MediaCuratorService {
 
     const fallbackMap = new Map<string, { title: string; tags: string; score: number; reason: string }>();
     for (const c of rawCandidates) {
+      const defaultScore =
+        c.source === 'unsplash' || c.source === 'site_local' || c.source === 'facebook_page'
+          ? 9
+          : c.source === 'pexels'
+            ? 8
+            : 7;
       fallbackMap.set(c.sourceId, {
         title: c.rawDescription.slice(0, 80) || query,
         tags: `${query.toLowerCase()}, sri lanka, luxury travel`,
-        score: c.source === 'pexels' ? 8 : c.source === 'pixabay' ? 7 : 7,
-        reason: 'Landscape high-resolution travel photograph matching topic.',
+        score: defaultScore,
+        reason:
+          c.source === 'facebook_page'
+            ? 'Original Nilathra Collection Facebook Page photograph (read-only).'
+            : c.source === 'site_local'
+              ? 'Curated Nilathra Collection local Sri Lanka photograph.'
+              : 'High-resolution landscape travel photograph matching topic.',
       });
     }
 
@@ -341,8 +619,8 @@ export class MediaCuratorService {
           },
         });
         const prompt = `You are Kavi, Visual Media Curator for Nilathra Collection (ultra-luxury Sri Lanka travel brand).
-For the search topic "${query}", evaluate each candidate photo below and return a JSON object:
-{ "items": [{ "sourceId": string, "suggestedTitle": string (crisp luxury editorial title, 4-9 words), "suggestedTags": string (comma-separated lowercase tags including Sri Lanka region/theme), "qualityScore": number (1-10 for luxury travel editorial relevance), "qualityReason": string (short 1-sentence reason) }] }
+For the search topic "${query}", evaluate each candidate photo's metadata below and return JSON:
+{ "items": [{ "sourceId": string, "suggestedTitle": string (crisp luxury editorial title, 4-9 words), "suggestedTags": string (comma-separated lowercase tags including Sri Lanka region/theme), "qualityScore": number (1-10), "qualityReason": string (short 1-sentence reason) }] }
 
 Candidates:
 ${JSON.stringify(
@@ -385,6 +663,7 @@ ${JSON.stringify(
           photographer: c.photographer,
           photographerUrl: c.photographerUrl,
           sourcePageUrl: c.sourcePageUrl,
+          downloadLocation: c.downloadLocation,
           suggestedTitle: scored.title,
           suggestedTags: scored.tags,
           qualityScore: scored.score,
@@ -411,24 +690,39 @@ ${JSON.stringify(
     if (!cleanQuery) throw new Error('Please enter a destination or theme to search.');
 
     const searchQuery = /sri lanka/i.test(cleanQuery) ? cleanQuery : `Sri Lanka ${cleanQuery}`;
-    const limit = Math.max(6, Math.min(24, Number(params.limitPerSource) || 15));
+    const limit = Math.max(6, Math.min(24, Number(params.limitPerSource) || 12));
     const page = Math.max(1, Number(params.page) || 1);
     const realPhotosOnly = params.realPhotosOnly !== false;
     const requested = new Set<MediaCuratorSource>(
       params.sources && params.sources.length > 0
         ? params.sources
-        : ['pexels', 'pixabay', 'wikimedia_commons']
+        : ['unsplash', 'facebook_page', 'site_local', 'pixabay', 'wikimedia_commons']
     );
 
     const sourcesStatus = this.getSourcesStatus();
-    const [pexels, pixabay, wikimedia, importedLedger] = await Promise.all([
-      requested.has('pexels') && sourcesStatus.pexels ? this.searchPexels(searchQuery, limit, page) : Promise.resolve([]),
-      requested.has('pixabay') && sourcesStatus.pixabay ? this.searchPixabay(searchQuery, limit, realPhotosOnly, page) : Promise.resolve([]),
-      requested.has('wikimedia_commons') ? this.searchWikimedia(searchQuery, limit, page) : Promise.resolve([]),
+    const [unsplash, fbPhotos, siteLocal, pexels, pixabay, wikimedia, importedLedger] = await Promise.all([
+      requested.has('unsplash') && sourcesStatus.unsplash && !params.skipAuthCheck
+        ? this.searchUnsplash(searchQuery, limit, page)
+        : Promise.resolve([]),
+      requested.has('facebook_page') && sourcesStatus.facebookPage
+        ? this.searchFacebookPagePhotos(cleanQuery, limit, page)
+        : Promise.resolve([]),
+      requested.has('site_local')
+        ? Promise.resolve(this.searchLocalSitePhotos(cleanQuery, limit, page))
+        : Promise.resolve([]),
+      requested.has('pexels') && sourcesStatus.pexels
+        ? this.searchPexels(searchQuery, limit, page)
+        : Promise.resolve([]),
+      requested.has('pixabay') && sourcesStatus.pixabay
+        ? this.searchPixabay(searchQuery, limit, realPhotosOnly, page)
+        : Promise.resolve([]),
+      requested.has('wikimedia_commons')
+        ? this.searchWikimedia(searchQuery, limit, page)
+        : Promise.resolve([]),
       this.readImportedLedger(),
     ]);
 
-    const combined = [...pexels, ...pixabay, ...wikimedia];
+    const combined = [...unsplash, ...fbPhotos, ...siteLocal, ...pexels, ...pixabay, ...wikimedia];
     const candidates = await this.scoreAndTagCandidates(cleanQuery, combined, importedLedger);
 
     return {
@@ -445,6 +739,7 @@ ${JSON.stringify(
     title: string;
     themeTags: string;
     photographer?: string;
+    downloadLocation?: string | null;
     skipAuthCheck?: boolean;
   }): Promise<BlogLibraryImageDTO> {
     if (!params.skipAuthCheck) {
@@ -456,6 +751,48 @@ ${JSON.stringify(
       throw new Error('Invalid source image URL.');
     }
 
+    // 1. Unsplash: MUST hotlink Unsplash CDN URL + ping download_location + attribute photographer
+    if (params.source === 'unsplash') {
+      const unsplashKey = process.env.UNSPLASH_ACCESS_KEY?.trim();
+      if (params.downloadLocation && unsplashKey) {
+        try {
+          await fetch(params.downloadLocation, {
+            headers: { Authorization: `Client-ID ${unsplashKey}` },
+          });
+        } catch {
+          // non-fatal tracking ping
+        }
+      }
+      const creditTag = params.photographer
+        ? `Photo by ${params.photographer} on Unsplash`
+        : 'Photo on Unsplash';
+      const finalTags = [params.themeTags.trim(), creditTag].filter(Boolean).join(', ');
+      const saved = await BlogService.addBlogLibraryExternalImage({
+        imageUrl: cleanUrl,
+        title: params.title.trim() || 'Luxury Sri Lanka Scene',
+        themeTags: finalTags,
+        skipAuthCheck: params.skipAuthCheck,
+      });
+      await this.recordImportedKey(params.sourceId);
+      await this.recordImportedKey(cleanUrl);
+      return saved;
+    }
+
+    // 2. Local Site Photos (already hosted permanently on https://www.nilathra.com/images/...)
+    if (params.source === 'site_local') {
+      const finalTags = [params.themeTags.trim(), 'nilathra collection'].filter(Boolean).join(', ');
+      const saved = await BlogService.addBlogLibraryExternalImage({
+        imageUrl: cleanUrl,
+        title: params.title.trim() || 'Nilathra Collection Sri Lanka',
+        themeTags: finalTags,
+        skipAuthCheck: params.skipAuthCheck,
+      });
+      await this.recordImportedKey(params.sourceId);
+      await this.recordImportedKey(cleanUrl);
+      return saved;
+    }
+
+    // 3. Pixabay / Pexels / Wikimedia: download, optimize via sharp, host permanently in Supabase Storage
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 15000);
     const res = await fetch(cleanUrl, {
@@ -482,14 +819,19 @@ ${JSON.stringify(
     });
 
     const sourceLabel =
-      params.source === 'pexels'
-        ? 'pexels'
-        : params.source === 'pixabay'
-          ? 'pixabay'
-          : 'wikimedia';
-    const creditTag = params.photographer
-      ? `photo by ${params.photographer} on ${sourceLabel}`
-      : sourceLabel;
+      params.source === 'facebook_page'
+        ? 'nilathra facebook'
+        : params.source === 'pexels'
+          ? 'pexels'
+          : params.source === 'pixabay'
+            ? 'pixabay'
+            : 'wikimedia';
+    const creditTag =
+      params.source === 'facebook_page'
+        ? 'nilathra collection'
+        : params.photographer
+          ? `photo by ${params.photographer} on ${sourceLabel}`
+          : sourceLabel;
     const finalTags = [params.themeTags.trim(), creditTag].filter(Boolean).join(', ');
 
     const saved = await BlogService.addBlogLibraryImage({
@@ -506,11 +848,8 @@ ${JSON.stringify(
   }
 
   /**
-   * Agent-to-agent handoff: called by Aria (Senior Travel Editor) whenever she needs
-   * fresh, free, real Sri Lanka photographs for a blog post.
-   * Kavi searches Pixabay (real photos only) + Wikimedia/Openverse (+ Pexels if configured),
-   * scores with Gemini, downloads & uploads permanently into `blog_image_library` so they
-   * are immediately ready for the Website, Blogger.com, and Pinterest (unpinned library images).
+   * Agent-to-agent handoff for unattended Aria auto-publish cron.
+   * Respects Unsplash's non-automated guideline by using Local Site Photos + Pixabay (real photos only) + Wikimedia/Openverse.
    */
   static async curateImagesForAria(params: {
     topic: string;
@@ -531,6 +870,7 @@ ${JSON.stringify(
     try {
       const searchRes = await this.searchAndCurate({
         query,
+        sources: ['facebook_page', 'site_local', 'pixabay', 'wikimedia_commons'],
         limitPerSource: 10,
         realPhotosOnly: true,
         page: 1,

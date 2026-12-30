@@ -14,7 +14,7 @@ export async function getMediaCuratorStatusAction() {
     return {
       success: false,
       error: e?.message || 'Failed to check media curator sources.',
-      sourcesStatus: { pexels: false, pixabay: false, wikimedia: true },
+      sourcesStatus: { unsplash: false, facebookPage: false, pixabay: false, siteLocalCount: 0, wikimedia: true, pexels: false },
     };
   }
 }
@@ -44,6 +44,7 @@ export async function importCuratedPhotoAction(params: {
   title: string;
   themeTags: string;
   photographer?: string;
+  downloadLocation?: string | null;
 }) {
   try {
     const image = await MediaCuratorService.importCandidateToLibrary(params);

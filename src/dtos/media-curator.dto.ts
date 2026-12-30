@@ -1,9 +1,18 @@
-export type MediaCuratorSource = 'pexels' | 'pixabay' | 'wikimedia_commons';
+export type MediaCuratorSource =
+  | 'unsplash'
+  | 'facebook_page'
+  | 'site_local'
+  | 'pixabay'
+  | 'wikimedia_commons'
+  | 'pexels';
 
 export interface MediaCuratorSourcesStatusDTO {
-  pexels: boolean;
+  unsplash: boolean;
+  facebookPage: boolean;
   pixabay: boolean;
+  siteLocalCount: number;
   wikimedia: boolean;
+  pexels: boolean;
 }
 
 export interface CuratedPhotoCandidateDTO {
@@ -16,6 +25,7 @@ export interface CuratedPhotoCandidateDTO {
   photographer: string;
   photographerUrl?: string | null;
   sourcePageUrl?: string | null;
+  downloadLocation?: string | null; // Unsplash mandatory download tracking endpoint
   suggestedTitle: string;
   suggestedTags: string;
   qualityScore: number; // 1-10

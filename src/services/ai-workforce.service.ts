@@ -1592,33 +1592,50 @@ export class AiWorkforceService {
       }
     }
 
-    // 3. Permanently re-host the Facebook photo in Supabase Storage (FB CDN URLs expire!)
+    // 3. Permanently re-host the Facebook photo in Supabase Storage & register in Media Library
+    // (FB CDN URLs expire; registering in blog_image_library also makes it eligible for Pinterest!)
     let permanentHeroImage = '/images/ceylon_tea_trails_mansion_suv.webp';
     if (params.imageUrl && /^https?:\/\//i.test(params.imageUrl)) {
       try {
         const uploaded = await BlogService.uploadBlogImageFromUrl(params.imageUrl);
         permanentHeroImage = uploaded.url;
+        await BlogService.addBlogLibraryExternalImage({
+          imageUrl: uploaded.url,
+          title: safeSlice(cleanMessage, 70) || 'Nilathra Collection Facebook Feature',
+          themeTags: 'nilathra collection, facebook page, sri lanka',
+          skipAuthCheck: true,
+        }).catch(() => {});
       } catch (imgErr) {
         console.error('Failed to re-host Facebook image (falling back to default hero):', imgErr);
       }
     }
 
-    // 4. Load Aria's Knowledge Base + existing catalog + applicable YouTube & inline images
-    const [knowledgeEntries, existingPosts, discoveredImages, discoveredVideo] = await Promise.all([
-      this.listKnowledge(agent.id).catch(() => []),
+    // 4. Load Aria's Knowledge Base (cron-safe, no session required) + existing catalog + Kavi curated images + YouTube
+    const [kbRes, existingPosts, kaviCuratedImages, discoveredVideo] = await Promise.all([
+      db
+        .from('ai_agent_knowledge')
+        .select('title, category, content, is_active')
+        .or(`agent_id.eq.${agent.id},agent_id.is.null`)
+        .eq('is_active', true),
       BlogService.getAllPublishedPosts().catch(() => []),
-      BlogMediaDiscoveryService.findApplicableBlogImages({
-        topic: safeSlice(cleanMessage, 140),
-        excludeUrls: [permanentHeroImage],
-        limit: 3,
+      MediaCuratorService.curateImagesForAria({
+        topic: safeSlice(cleanMessage, 140) || 'Sri Lanka luxury travel',
+        count: 3,
       }).catch(() => []),
       BlogMediaDiscoveryService.findApplicableYouTubeVideo({
         topic: safeSlice(cleanMessage, 140),
       }).catch(() => null),
     ]);
 
-    const knowledgeText = knowledgeEntries
-      .filter((k) => k.is_active)
+    const discoveredImages = kaviCuratedImages
+      .filter((img) => img.image_url !== permanentHeroImage)
+      .map((img) => ({
+        url: img.image_url,
+        caption: img.title,
+        source: 'kavi_media_library' as const,
+      }));
+
+    const knowledgeText = ((kbRes.data || []) as any[])
       .map((k) => `### ${k.title} (${k.category})\n${k.content}`)
       .join('\n\n');
 

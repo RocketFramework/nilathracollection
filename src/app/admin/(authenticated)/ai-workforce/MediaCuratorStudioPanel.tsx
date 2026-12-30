@@ -50,13 +50,18 @@ export default function MediaCuratorStudioPanel({
   onNotifyError,
 }: MediaCuratorStudioPanelProps) {
   const [sourcesStatus, setSourcesStatus] = useState<MediaCuratorSourcesStatusDTO>({
-    pexels: false,
+    unsplash: false,
+    facebookPage: false,
     pixabay: false,
+    siteLocalCount: 0,
     wikimedia: true,
+    pexels: false,
   });
   const [query, setQuery] = useState('');
   const [selectedSources, setSelectedSources] = useState<MediaCuratorSource[]>([
-    'pexels',
+    'unsplash',
+    'facebook_page',
+    'site_local',
     'pixabay',
     'wikimedia_commons',
   ]);
@@ -158,6 +163,7 @@ export default function MediaCuratorStudioPanel({
         title: draft.title,
         themeTags: draft.tags,
         photographer: c.photographer,
+        downloadLocation: c.downloadLocation,
       });
       if (!res.success) {
         onNotifyError(res.error || 'Failed to upload photo to Media Library.');
@@ -172,12 +178,18 @@ export default function MediaCuratorStudioPanel({
   };
 
   const sourceBadgeClass = (src: MediaCuratorSource) => {
+    if (src === 'unsplash') return 'bg-neutral-900 text-white';
+    if (src === 'facebook_page') return 'bg-blue-600 text-white';
+    if (src === 'site_local') return 'bg-[#D4AF37] text-[#0F2421]';
     if (src === 'pexels') return 'bg-emerald-600 text-white';
     if (src === 'pixabay') return 'bg-sky-600 text-white';
-    return 'bg-neutral-800 text-white';
+    return 'bg-neutral-700 text-white';
   };
 
   const sourceLabel = (src: MediaCuratorSource) => {
+    if (src === 'unsplash') return 'Unsplash';
+    if (src === 'facebook_page') return 'FB Page';
+    if (src === 'site_local') return 'Site Photos';
     if (src === 'pexels') return 'Pexels';
     if (src === 'pixabay') return 'Pixabay';
     return 'Wikimedia';
@@ -209,17 +221,25 @@ export default function MediaCuratorStudioPanel({
 
         {/* Source Status Pills */}
         <div className="flex flex-wrap items-center gap-2 text-[11px]">
-          <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border ${sourcesStatus.pexels ? 'bg-emerald-400/20 border-emerald-400/35 text-emerald-200' : 'bg-amber-400/15 border-amber-300/30 text-amber-200'}`}>
-            {sourcesStatus.pexels ? <CheckCircle2 size={12} /> : <AlertCircle size={12} />}
-            Pexels: {sourcesStatus.pexels ? 'Connected (Free)' : 'Add PEXELS_API_KEY'}
+          <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border ${sourcesStatus.unsplash ? 'bg-emerald-400/20 border-emerald-400/35 text-emerald-200' : 'bg-amber-400/15 border-amber-300/30 text-amber-200'}`}>
+            {sourcesStatus.unsplash ? <CheckCircle2 size={12} /> : <AlertCircle size={12} />}
+            Unsplash: {sourcesStatus.unsplash ? 'Connected (Editorial)' : 'Add UNSPLASH_ACCESS_KEY'}
+          </span>
+          <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border ${sourcesStatus.facebookPage ? 'bg-blue-400/20 border-blue-300/40 text-blue-100' : 'bg-white/10 border-white/15 text-white/60'}`}>
+            {sourcesStatus.facebookPage ? <CheckCircle2 size={12} /> : <AlertCircle size={12} />}
+            FB Page (Read-Only): {sourcesStatus.facebookPage ? 'Connected' : 'Not Configured'}
+          </span>
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#D4AF37]/25 border border-[#D4AF37]/45 text-[#F6E29B]">
+            <CheckCircle2 size={12} />
+            Site Photos: {sourcesStatus.siteLocalCount} Curated Local
           </span>
           <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border ${sourcesStatus.pixabay ? 'bg-emerald-400/20 border-emerald-400/35 text-emerald-200' : 'bg-amber-400/15 border-amber-300/30 text-amber-200'}`}>
             {sourcesStatus.pixabay ? <CheckCircle2 size={12} /> : <AlertCircle size={12} />}
-            Pixabay: {sourcesStatus.pixabay ? 'Connected (Free)' : 'Add PIXABAY_API_KEY (optional)'}
+            Pixabay: {sourcesStatus.pixabay ? 'Connected (Free)' : 'Add PIXABAY_API_KEY'}
           </span>
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-400/20 border border-emerald-400/35 text-emerald-200">
             <CheckCircle2 size={12} />
-            Wikimedia Commons: Active (No key needed)
+            Wikimedia / Openverse: Active
           </span>
         </div>
       </div>
@@ -283,7 +303,7 @@ export default function MediaCuratorStudioPanel({
               />
               <span>Real Photos Only (Exclude AI)</span>
             </label>
-            {(['pexels', 'pixabay', 'wikimedia_commons'] as MediaCuratorSource[]).map((src) => (
+            {(['unsplash', 'facebook_page', 'site_local', 'pixabay', 'wikimedia_commons'] as MediaCuratorSource[]).map((src) => (
               <label key={src} className="inline-flex items-center gap-1.5 cursor-pointer">
                 <input
                   type="checkbox"

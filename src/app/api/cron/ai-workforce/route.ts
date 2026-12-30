@@ -5,7 +5,7 @@ import { ConciergeSpocService } from '@/services/concierge-spoc.service';
 import { YouTubeOutreachService } from '@/services/youtube-outreach.service';
 import { createAdminClient } from '@/utils/supabase/admin';
 
-export const maxDuration = 60;
+export const maxDuration = 120;
 
 export async function GET(req: Request) {
   if (req.headers.get('authorization') !== `Bearer ${process.env.CRON_SECRET}`) {
@@ -44,6 +44,8 @@ export async function GET(req: Request) {
       }
       revalidatePath('/sitemap.xml');
       revalidatePath('/blog/feed.xml');
+      revalidatePath('/blog/rss.xml');
+      revalidatePath('/llms.txt');
       revalidatePath('/llms-full.txt');
     }
 
