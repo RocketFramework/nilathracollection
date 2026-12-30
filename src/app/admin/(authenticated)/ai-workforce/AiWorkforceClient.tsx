@@ -81,6 +81,10 @@ import {
   listPinterestBoardsAction,
   selectPinterestBoardAction,
   disconnectPinterestAction,
+  getWordPressConnectionStatusAction,
+  disconnectWordPressAction,
+  getTumblrConnectionStatusAction,
+  disconnectTumblrAction,
 } from '@/actions/ai-workforce.actions';
 
 interface Props {
@@ -259,6 +263,22 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
   const [pinterestBoards, setPinterestBoards] = useState<Array<{ id: string; name: string; privacy?: string }>>([]);
   const [savingPinterestBoard, setSavingPinterestBoard] = useState(false);
   const [disconnectingPinterest, setDisconnectingPinterest] = useState(false);
+  const [wordpressStatus, setWordpressStatus] = useState<{
+    connected: boolean;
+    blogId: string | null;
+    blogUrl: string | null;
+    blogName: string | null;
+    hasAppCreds: boolean;
+  } | null>(null);
+  const [disconnectingWordpress, setDisconnectingWordpress] = useState(false);
+  const [tumblrStatus, setTumblrStatus] = useState<{
+    connected: boolean;
+    blogName: string | null;
+    blogUrl: string | null;
+    blogTitle: string | null;
+    hasAppCreds: boolean;
+  } | null>(null);
+  const [disconnectingTumblr, setDisconnectingTumblr] = useState(false);
   const [togglingAutopilot, setTogglingAutopilot] = useState(false);
 
   useEffect(() => {
@@ -267,6 +287,16 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
     getBloggerConnectionStatusAction()
       .then((res) => {
         if (active && res.success) setBloggerStatus(res.status);
+      })
+      .catch(() => {});
+    getWordPressConnectionStatusAction()
+      .then((res) => {
+        if (active && res.success) setWordpressStatus(res.status);
+      })
+      .catch(() => {});
+    getTumblrConnectionStatusAction()
+      .then((res) => {
+        if (active && res.success) setTumblrStatus(res.status);
       })
       .catch(() => {});
     getPinterestConnectionStatusAction()
@@ -297,6 +327,20 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
       } else if (p === 'error') {
         const reason = sp.get('reason') || 'unknown_error';
         setErrorBanner(`Could not connect Pinterest: ${reason}`);
+      }
+      const wp = sp.get('wordpress');
+      if (wp === 'connected') {
+        setSuccessBanner('WordPress.com connected! Aria will now auto-publish directly to your WordPress.com blog.');
+      } else if (wp === 'error') {
+        const reason = sp.get('reason') || 'unknown_error';
+        setErrorBanner(`Could not connect WordPress.com: ${reason}`);
+      }
+      const tb = sp.get('tumblr');
+      if (tb === 'connected') {
+        setSuccessBanner('Tumblr connected! Aria will now auto-publish visual stories directly to your Tumblr blog.');
+      } else if (tb === 'error') {
+        const reason = sp.get('reason') || 'unknown_error';
+        setErrorBanner(`Could not connect Tumblr: ${reason}`);
       }
     }
     return () => { active = false; };
@@ -956,6 +1000,40 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
                               setDisconnectingBlogger(false);
                             }
                           }}
+                          wordpressStatus={wordpressStatus}
+                          disconnectingWordpress={disconnectingWordpress}
+                          onDisconnectWordpress={async () => {
+                            if (!window.confirm('Disconnect direct WordPress.com publishing?')) return;
+                            setDisconnectingWordpress(true);
+                            try {
+                              const res = await disconnectWordPressAction();
+                              if (res.success) {
+                                setWordpressStatus((prev) =>
+                                  prev ? { ...prev, connected: false, blogId: null, blogUrl: null, blogName: null } : null
+                                );
+                                notifySuccess('Disconnected WordPress.com.');
+                              }
+                            } finally {
+                              setDisconnectingWordpress(false);
+                            }
+                          }}
+                          tumblrStatus={tumblrStatus}
+                          disconnectingTumblr={disconnectingTumblr}
+                          onDisconnectTumblr={async () => {
+                            if (!window.confirm('Disconnect direct Tumblr publishing?')) return;
+                            setDisconnectingTumblr(true);
+                            try {
+                              const res = await disconnectTumblrAction();
+                              if (res.success) {
+                                setTumblrStatus((prev) =>
+                                  prev ? { ...prev, connected: false, blogName: null, blogUrl: null, blogTitle: null } : null
+                                );
+                                notifySuccess('Disconnected Tumblr.');
+                              }
+                            } finally {
+                              setDisconnectingTumblr(false);
+                            }
+                          }}
                           pinterestStatus={pinterestStatus}
                           pinterestBoards={pinterestBoards}
                           savingPinterestBoard={savingPinterestBoard}
@@ -1609,6 +1687,10 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
                             const blogSlug = r.published_entity_id || (r.status === 'published' ? out.slug : null);
                             const bloggerUrl: string | null = out.blogger_post_url || null;
                             const bloggerError: string | null = out.blogger_error || null;
+                            const wordpressUrl: string | null = out.wordpress_post_url || null;
+                            const wordpressError: string | null = out.wordpress_error || null;
+                            const tumblrUrl: string | null = out.tumblr_post_url || null;
+                            const tumblrError: string | null = out.tumblr_error || null;
                             const pinUrls: string[] = Array.isArray(out.pinterest_pin_urls)
                               ? out.pinterest_pin_urls.filter(Boolean)
                               : out.pinterest_pin_url
@@ -1664,6 +1746,44 @@ export default function AiWorkforceClient({ initialAgents, initialError }: Props
                                           title={bloggerError}
                                         >
                                           Blogger err
+                                        </span>
+                                      ) : null}
+
+                                      {wordpressUrl ? (
+                                        <a
+                                          href={wordpressUrl}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-800 text-[10px] font-semibold"
+                                          title={`Open WordPress.com post: ${wordpressUrl}`}
+                                        >
+                                          WordPress <ExternalLink size={10} />
+                                        </a>
+                                      ) : wordpressError ? (
+                                        <span
+                                          className="inline-flex items-center px-2 py-0.5 rounded-md bg-rose-50 border border-rose-200 text-rose-700 text-[10px] font-semibold"
+                                          title={wordpressError}
+                                        >
+                                          WordPress err
+                                        </span>
+                                      ) : null}
+
+                                      {tumblrUrl ? (
+                                        <a
+                                          href={tumblrUrl}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-semibold"
+                                          title={`Open Tumblr post: ${tumblrUrl}`}
+                                        >
+                                          Tumblr <ExternalLink size={10} />
+                                        </a>
+                                      ) : tumblrError ? (
+                                        <span
+                                          className="inline-flex items-center px-2 py-0.5 rounded-md bg-rose-50 border border-rose-200 text-rose-700 text-[10px] font-semibold"
+                                          title={tumblrError}
+                                        >
+                                          Tumblr err
                                         </span>
                                       ) : null}
 

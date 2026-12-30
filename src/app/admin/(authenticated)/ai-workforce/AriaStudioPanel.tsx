@@ -49,6 +49,24 @@ interface AriaStudioPanelProps {
   } | null;
   disconnectingBlogger: boolean;
   onDisconnectBlogger: () => Promise<void>;
+  wordpressStatus: {
+    connected: boolean;
+    blogId: string | null;
+    blogUrl: string | null;
+    blogName: string | null;
+    hasAppCreds: boolean;
+  } | null;
+  disconnectingWordpress: boolean;
+  onDisconnectWordpress: () => Promise<void>;
+  tumblrStatus: {
+    connected: boolean;
+    blogName: string | null;
+    blogUrl: string | null;
+    blogTitle: string | null;
+    hasAppCreds: boolean;
+  } | null;
+  disconnectingTumblr: boolean;
+  onDisconnectTumblr: () => Promise<void>;
   pinterestStatus: {
     connected: boolean;
     username: string | null;
@@ -110,6 +128,12 @@ export default function AriaStudioPanel({
   bloggerStatus,
   disconnectingBlogger,
   onDisconnectBlogger,
+  wordpressStatus,
+  disconnectingWordpress,
+  onDisconnectWordpress,
+  tumblrStatus,
+  disconnectingTumblr,
+  onDisconnectTumblr,
   pinterestStatus,
   pinterestBoards,
   savingPinterestBoard,
@@ -226,7 +250,7 @@ export default function AriaStudioPanel({
           <div className="rounded-xl bg-white/5 border border-white/10 p-3">
             <div className="text-[10px] font-bold uppercase tracking-wider text-[#E8C868]">3. Publish Everywhere</div>
             <p className="text-white/85 mt-1 leading-relaxed">
-              Publishes to <strong>Nilathra.com</strong>, <strong>Blogger.com</strong>, and creates <strong>multiple Pinterest Pins</strong> — each with a unique quote.
+              Publishes unique versions to <strong>Nilathra.com</strong>, <strong>Blogger</strong>, <strong>WordPress</strong>, <strong>Tumblr</strong>, and <strong>multi-pin Pinterest</strong>.
             </p>
           </div>
         </div>
@@ -324,7 +348,7 @@ export default function AriaStudioPanel({
         <div className="text-[11px] font-bold uppercase tracking-wider text-[#6B7280]">
           Connected Publishing Channels
         </div>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {/* Nilathra Website */}
           <div className="rounded-xl bg-white border border-neutral-200 p-3 flex items-center justify-between gap-2">
             <div className="min-w-0">
@@ -388,6 +412,122 @@ export default function AriaStudioPanel({
                 <a
                   href="/api/integrations/blogger/connect"
                   className="px-2.5 py-1 rounded-lg bg-neutral-900 hover:bg-black text-white text-[11px] font-semibold"
+                >
+                  Connect
+                </a>
+              )}
+            </div>
+          </div>
+
+          {/* WordPress.com */}
+          <div className="rounded-xl bg-white border border-neutral-200 p-3 flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-neutral-800">
+                {wordpressStatus?.connected ? (
+                  <CheckCircle2 size={14} className="text-emerald-600 shrink-0" />
+                ) : (
+                  <AlertCircle size={14} className="text-amber-500 shrink-0" />
+                )}
+                <span>WordPress.com</span>
+              </div>
+              <p className="text-[11px] text-neutral-500 mt-0.5 truncate">
+                {wordpressStatus?.connected
+                  ? wordpressStatus.blogName || wordpressStatus.blogUrl || 'Connected'
+                  : 'Not connected'}
+              </p>
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              {wordpressStatus?.connected ? (
+                <>
+                  {wordpressStatus.blogUrl && (
+                    <a
+                      href={wordpressStatus.blogUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="p-1.5 rounded-lg border border-neutral-200 hover:bg-neutral-50 text-neutral-600"
+                      title="Open WordPress.com blog"
+                    >
+                      <ExternalLink size={12} />
+                    </a>
+                  )}
+                  <a
+                    href="/api/integrations/wordpress/connect"
+                    className="px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-[11px] font-semibold"
+                  >
+                    Reconnect
+                  </a>
+                  <button
+                    type="button"
+                    disabled={disconnectingWordpress}
+                    onClick={onDisconnectWordpress}
+                    className="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-semibold cursor-pointer"
+                  >
+                    Off
+                  </button>
+                </>
+              ) : (
+                <a
+                  href="/api/integrations/wordpress/connect"
+                  className="px-2.5 py-1 rounded-lg bg-[#21759B] hover:bg-[#195E7E] text-white text-[11px] font-semibold"
+                >
+                  Connect
+                </a>
+              )}
+            </div>
+          </div>
+
+          {/* Tumblr */}
+          <div className="rounded-xl bg-white border border-neutral-200 p-3 flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-neutral-800">
+                {tumblrStatus?.connected ? (
+                  <CheckCircle2 size={14} className="text-emerald-600 shrink-0" />
+                ) : (
+                  <AlertCircle size={14} className="text-amber-500 shrink-0" />
+                )}
+                <span>Tumblr</span>
+              </div>
+              <p className="text-[11px] text-neutral-500 mt-0.5 truncate">
+                {tumblrStatus?.connected
+                  ? tumblrStatus.blogName
+                    ? `${tumblrStatus.blogName}.tumblr.com`
+                    : tumblrStatus.blogUrl || 'Connected'
+                  : 'Not connected'}
+              </p>
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              {tumblrStatus?.connected ? (
+                <>
+                  {tumblrStatus.blogUrl && (
+                    <a
+                      href={tumblrStatus.blogUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="p-1.5 rounded-lg border border-neutral-200 hover:bg-neutral-50 text-neutral-600"
+                      title="Open Tumblr blog"
+                    >
+                      <ExternalLink size={12} />
+                    </a>
+                  )}
+                  <a
+                    href="/api/integrations/tumblr/connect"
+                    className="px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-[11px] font-semibold"
+                  >
+                    Reconnect
+                  </a>
+                  <button
+                    type="button"
+                    disabled={disconnectingTumblr}
+                    onClick={onDisconnectTumblr}
+                    className="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-semibold cursor-pointer"
+                  >
+                    Off
+                  </button>
+                </>
+              ) : (
+                <a
+                  href="/api/integrations/tumblr/connect"
+                  className="px-2.5 py-1 rounded-lg bg-[#001935] hover:bg-black text-white text-[11px] font-semibold"
                 >
                   Connect
                 </a>

@@ -6,6 +6,8 @@ import { BlogService } from '@/services/blog.service';
 import { LinkedInPublisherService } from '@/services/linkedin-publisher.service';
 import { BloggerPublisherService } from '@/services/blogger-publisher.service';
 import { PinterestPublisherService } from '@/services/pinterest-publisher.service';
+import { WordPressPublisherService } from '@/services/wordpress-publisher.service';
+import { TumblrPublisherService } from '@/services/tumblr-publisher.service';
 import { FacebookPageService } from '@/services/facebook-page.service';
 import { GoogleTrendsService } from '@/services/google-trends.service';
 import { GoogleTrendsResearchResultDTO, TrendCountryCode } from '@/dtos/google-trends.dto';
@@ -205,6 +207,56 @@ export async function disconnectPinterestAction() {
     return { success: true };
   } catch (e: any) {
     return { success: false, error: e?.message || 'Failed to disconnect Pinterest.' };
+  }
+}
+
+export async function getWordPressConnectionStatusAction() {
+  try {
+    await AiWorkforceService.assertAdminAccess();
+    const status = await WordPressPublisherService.getConnectionStatus();
+    return { success: true, status };
+  } catch (e: any) {
+    return {
+      success: false,
+      error: e?.message || 'Failed to check WordPress connection.',
+      status: { connected: false, blogId: null, blogUrl: null, blogName: null, hasAppCreds: false },
+    };
+  }
+}
+
+export async function disconnectWordPressAction() {
+  try {
+    await AiWorkforceService.assertAdminAccess();
+    await WordPressPublisherService.disconnect();
+    revalidatePath('/admin/ai-workforce');
+    return { success: true };
+  } catch (e: any) {
+    return { success: false, error: e?.message || 'Failed to disconnect WordPress.' };
+  }
+}
+
+export async function getTumblrConnectionStatusAction() {
+  try {
+    await AiWorkforceService.assertAdminAccess();
+    const status = await TumblrPublisherService.getConnectionStatus();
+    return { success: true, status };
+  } catch (e: any) {
+    return {
+      success: false,
+      error: e?.message || 'Failed to check Tumblr connection.',
+      status: { connected: false, blogName: null, blogUrl: null, blogTitle: null, hasAppCreds: false },
+    };
+  }
+}
+
+export async function disconnectTumblrAction() {
+  try {
+    await AiWorkforceService.assertAdminAccess();
+    await TumblrPublisherService.disconnect();
+    revalidatePath('/admin/ai-workforce');
+    return { success: true };
+  } catch (e: any) {
+    return { success: false, error: e?.message || 'Failed to disconnect Tumblr.' };
   }
 }
 

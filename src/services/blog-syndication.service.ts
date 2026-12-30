@@ -1,6 +1,9 @@
+import { GoogleGenerativeAI } from '@google/generative-ai';
 import { BlogDraftOutputDTO } from '@/dtos/ai-workforce.dto';
 import { BloggerPublisherService } from '@/services/blogger-publisher.service';
 import { PinterestPublisherService } from '@/services/pinterest-publisher.service';
+import { WordPressPublisherService } from '@/services/wordpress-publisher.service';
+import { TumblrPublisherService } from '@/services/tumblr-publisher.service';
 import { IndexNowService } from '@/services/indexnow.service';
 import { createAdminClient } from '@/utils/supabase/admin';
 
@@ -23,6 +26,14 @@ export interface BlogSyndicationResult {
   bloggerPostUrl?: string;
   bloggerBlogName?: string | null;
   bloggerError?: string;
+  wordpressPublished?: boolean;
+  wordpressPostUrl?: string;
+  wordpressBlogName?: string | null;
+  wordpressError?: string;
+  tumblrPublished?: boolean;
+  tumblrPostUrl?: string;
+  tumblrBlogName?: string | null;
+  tumblrError?: string;
   pinterestPublished?: boolean;
   pinterestPinUrl?: string;
   pinterestPinUrls?: string[];
@@ -43,7 +54,145 @@ function escapeHtml(val: string): string {
     .replace(/'/g, '&#39;');
 }
 
+interface ChannelVariant {
+  title: string;
+  introParagraphs: string[];
+  bullets?: string[];
+  pullQuote?: string;
+  ctaLabel: string;
+}
+
 export class BlogSyndicationService {
+  private static async generateChannelVariants(
+    draft: BlogDraftOutputDTO,
+    canonicalUrl: string
+  ): Promise<{ blogger: ChannelVariant; wordpress: ChannelVariant; tumblr: ChannelVariant }> {
+    const cleanTitle = (draft.title || 'Sri Lanka Luxury Travel Guide').trim();
+    const cleanExcerpt = (draft.excerpt || '').trim();
+    const plainBody = (draft.content || '')
+      .replace(/!\[[^\]]*\]\([^)]+\)/g, '')
+      .replace(/[#*_`>]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 2600);
+
+    const h2s = [...(draft.content || '').matchAll(/^##\s+(.+)$/gm)]
+      .map((m) => m[1].replace(/[*_`#]/g, '').trim())
+      .filter(Boolean)
+      .slice(0, 4);
+
+    const fallback: { blogger: ChannelVariant; wordpress: ChannelVariant; tumblr: ChannelVariant } = {
+      blogger: {
+        title: `${cleanTitle} — Insider Planning Notes`,
+        introParagraphs: [
+          cleanExcerpt || `Planning a bespoke Sri Lanka escape around ${cleanTitle}? Here is our practical briefing from the ground.`,
+        ],
+        bullets: h2s.slice(0, 3),
+        ctaLabel: 'Explore the complete planning guide on Nilathra Collection',
+      },
+      wordpress: {
+        title: `Sri Lanka Journal: ${cleanTitle}`,
+        introParagraphs: [
+          cleanExcerpt || `A closer look at ${cleanTitle}, curated by Nilathra Collection's senior travel directors in Sri Lanka.`,
+        ],
+        pullQuote: h2s[0] || cleanTitle,
+        ctaLabel: 'Read the full editorial feature on Nilathra Collection',
+      },
+      tumblr: {
+        title: `Postcard from Sri Lanka — ${cleanTitle}`,
+        introParagraphs: [
+          cleanExcerpt || `A visual note from Sri Lanka: ${cleanTitle}, curated by Nilathra Collection.`,
+        ],
+        ctaLabel: 'Read the full Sri Lanka story on Nilathra Collection',
+      },
+    };
+
+    const geminiKey = process.env.GEMINI_API_KEY || process.env.NEXT_PUBLIC_GEMINI_API_KEY;
+    if (!geminiKey) return fallback;
+
+    try {
+      const genAI = new GoogleGenerativeAI(geminiKey);
+      const model = genAI.getGenerativeModel({
+        model: 'gemini-2.5-flash',
+        generationConfig: {
+          responseMimeType: 'application/json',
+          temperature: 0.7,
+        },
+      });
+
+      const prompt = `You are Aria, Senior Travel Editor for Nilathra Collection (${canonicalUrl}).
+Create THREE COMPLETELY DIFFERENT human-written syndication teasers for the same Sri Lanka travel article so that Blogger.com, WordPress.com, and Tumblr NEVER share duplicate headlines or duplicate paragraphs.
+STRICTLY avoid AI clichés ("nestled", "tapestry", "delve", "unveil", "embark on a journey", "hidden gem", "in conclusion").
+
+Article Title: ${cleanTitle}
+Category: ${draft.category || 'Luxury Travel'}
+Excerpt: ${cleanExcerpt}
+Article Context: ${plainBody}
+
+Return ONLY valid JSON:
+{
+  "blogger": {
+    "title": "Distinct practical/insider headline (different wording from original, WordPress & Tumblr)",
+    "introParagraphs": ["Paragraph 1: practical traveler angle, timing or logistics hook (50-80 words)", "Paragraph 2: concrete Sri Lanka tip or seasonal nuance (50-80 words)"],
+    "bullets": ["3 concise, useful takeaway bullets"],
+    "ctaLabel": "Natural anchor text inviting reader to the full guide on Nilathra Collection"
+  },
+  "wordpress": {
+    "title": "Distinct evocative magazine-style headline (different wording from original, Blogger & Tumblr)",
+    "introParagraphs": ["Paragraph 1: vivid sensory scene or storytelling opening (55-85 words)", "Paragraph 2: who this experience fits best & why it stands apart (55-85 words)"],
+    "pullQuote": "One memorable, quotable editorial sentence (15-28 words)",
+    "ctaLabel": "Natural anchor text inviting reader to read the complete feature on Nilathra Collection"
+  },
+  "tumblr": {
+    "title": "Short, poetic visual-journal headline (different wording from original, Blogger & WordPress)",
+    "introParagraphs": ["Paragraph 1: atmospheric, aesthetic travel postcard reflection (40-65 words)", "Paragraph 2: crisp insider spark that makes readers want to save & click through (35-55 words)"],
+    "ctaLabel": "Explore the full story on Nilathra Collection"
+  }
+}`;
+
+      const res = await model.generateContent(prompt);
+      const parsed = JSON.parse(res.response.text());
+
+      const b = parsed?.blogger;
+      const w = parsed?.wordpress;
+      const t = parsed?.tumblr;
+
+      return {
+        blogger: {
+          title: String(b?.title || fallback.blogger.title).trim(),
+          introParagraphs:
+            Array.isArray(b?.introParagraphs) && b.introParagraphs.length > 0
+              ? b.introParagraphs.map((p: any) => String(p).trim()).filter(Boolean).slice(0, 3)
+              : fallback.blogger.introParagraphs,
+          bullets:
+            Array.isArray(b?.bullets) && b.bullets.length > 0
+              ? b.bullets.map((x: any) => String(x).trim()).filter(Boolean).slice(0, 4)
+              : fallback.blogger.bullets,
+          ctaLabel: String(b?.ctaLabel || fallback.blogger.ctaLabel).trim(),
+        },
+        wordpress: {
+          title: String(w?.title || fallback.wordpress.title).trim(),
+          introParagraphs:
+            Array.isArray(w?.introParagraphs) && w.introParagraphs.length > 0
+              ? w.introParagraphs.map((p: any) => String(p).trim()).filter(Boolean).slice(0, 3)
+              : fallback.wordpress.introParagraphs,
+          pullQuote: String(w?.pullQuote || fallback.wordpress.pullQuote || '').trim() || undefined,
+          ctaLabel: String(w?.ctaLabel || fallback.wordpress.ctaLabel).trim(),
+        },
+        tumblr: {
+          title: String(t?.title || fallback.tumblr.title).trim(),
+          introParagraphs:
+            Array.isArray(t?.introParagraphs) && t.introParagraphs.length > 0
+              ? t.introParagraphs.map((p: any) => String(p).trim()).filter(Boolean).slice(0, 2)
+              : fallback.tumblr.introParagraphs,
+          ctaLabel: String(t?.ctaLabel || fallback.tumblr.ctaLabel).trim(),
+        },
+      };
+    } catch (err) {
+      console.warn('BlogSyndicationService.generateChannelVariants fallback used:', err);
+      return fallback;
+    }
+  }
   static getWebhookConfig(): {
     url: string;
     target: 'BLOG_SYNDICATION_WEBHOOK_URL' | 'LINKEDIN_WEBHOOK_URL' | null;
@@ -155,17 +304,68 @@ export class BlogSyndicationService {
       // non-fatal
     }
 
+    const [bloggerStatus, wpStatus, tumblrStatus] = await Promise.all([
+      BloggerPublisherService.getConnectionStatus().catch(() => ({ connected: false })),
+      WordPressPublisherService.getConnectionStatus().catch(() => ({ connected: false })),
+      TumblrPublisherService.getConnectionStatus().catch(() => ({ connected: false })),
+    ]);
+
+    const variants =
+      bloggerStatus.connected || wpStatus.connected || tumblrStatus.connected
+        ? await this.generateChannelVariants(draft, canonicalUrl)
+        : null;
+
+    // Build Blogger-specific HTML (practical insider digest + bullet takeaways)
+    const bloggerBulletsHtml = variants?.blogger.bullets?.length
+      ? `<ul>${variants.blogger.bullets.map((b) => `<li>${escapeHtml(b)}</li>`).join('')}</ul>`
+      : '';
+    const bloggerHtml = variants
+      ? [
+          `<p><img src="${escapeHtml(heroImageUrl)}" alt="${escapeHtml(variants.blogger.title)}" style="max-width:100%;border-radius:8px;" /></p>`,
+          ...variants.blogger.introParagraphs.map((p) => `<p>${escapeHtml(p)}</p>`),
+          bloggerBulletsHtml,
+          youtubeHtml,
+          inlineImages[0]
+            ? `<p><img src="${escapeHtml(inlineImages[0].url)}" alt="${escapeHtml(inlineImages[0].alt)}" style="max-width:100%;border-radius:8px;" /></p>`
+            : '',
+          `<p><strong><a href="${escapeHtml(canonicalUrl)}" target="_blank" rel="noopener">${escapeHtml(variants.blogger.ctaLabel)} &rarr;</a></strong></p>`,
+          `<p><em>Published by <a href="${SITE_ORIGIN}" target="_blank" rel="noopener">Nilathra Collection</a> — Sri Lanka&apos;s bespoke luxury travel curator.</em></p>`,
+        ]
+          .filter(Boolean)
+          .join('\n')
+      : teaserHtml;
+
+    // Build WordPress-specific HTML (editorial storytelling + pull-quote + alternate inline photo)
+    const wpLeadImage = inlineImages[0]?.url || heroImageUrl;
+    const wpSecondImage = inlineImages[1]?.url || (wpLeadImage !== heroImageUrl ? heroImageUrl : '');
+    const wordpressHtml = variants
+      ? [
+          `<p><img src="${escapeHtml(wpLeadImage)}" alt="${escapeHtml(variants.wordpress.title)}" style="max-width:100%;border-radius:8px;" /></p>`,
+          ...variants.wordpress.introParagraphs.map((p) => `<p>${escapeHtml(p)}</p>`),
+          variants.wordpress.pullQuote
+            ? `<blockquote style="border-left:3px solid #D4AF37;padding-left:14px;font-style:italic;margin:18px 0;">&ldquo;${escapeHtml(variants.wordpress.pullQuote)}&rdquo;</blockquote>`
+            : '',
+          wpSecondImage
+            ? `<p><img src="${escapeHtml(wpSecondImage)}" alt="${escapeHtml(draft.title)}" style="max-width:100%;border-radius:8px;" /></p>`
+            : '',
+          youtubeHtml,
+          `<p><strong><a href="${escapeHtml(canonicalUrl)}" target="_blank" rel="noopener">${escapeHtml(variants.wordpress.ctaLabel)} &rarr;</a></strong></p>`,
+          `<p><em>Curated by <a href="${SITE_ORIGIN}" target="_blank" rel="noopener">Nilathra Collection</a> — Private Sri Lanka &amp; Maldives Journeys.</em></p>`,
+        ]
+          .filter(Boolean)
+          .join('\n')
+      : teaserHtml;
+
     let bloggerPublished = false;
     let bloggerPostUrl: string | undefined;
     let bloggerBlogName: string | null | undefined;
     let bloggerError: string | undefined;
 
     try {
-      const bloggerStatus = await BloggerPublisherService.getConnectionStatus();
       if (bloggerStatus.connected) {
         const bRes = await BloggerPublisherService.publishPost({
-          title: draft.title,
-          contentHtml: teaserHtml,
+          title: variants?.blogger.title || draft.title,
+          contentHtml: bloggerHtml,
           labels: tags,
         });
         bloggerPublished = bRes.published;
@@ -176,6 +376,58 @@ export class BlogSyndicationService {
     } catch (err: any) {
       bloggerError = err?.message || 'Blogger publish failed';
       console.error('Direct Blogger publish error:', err);
+    }
+
+    // 1a-2. Direct WordPress.com REST API v1.1 publish (when connected)
+    let wordpressPublished = false;
+    let wordpressPostUrl: string | undefined;
+    let wordpressBlogName: string | null | undefined;
+    let wordpressError: string | undefined;
+
+    try {
+      if (wpStatus.connected) {
+        const wpRes = await WordPressPublisherService.publishPost({
+          title: variants?.wordpress.title || draft.title,
+          contentHtml: wordpressHtml,
+          excerpt: variants?.wordpress.introParagraphs[0] || excerpt || draft.title,
+          tags,
+          categories: draft.category ? [draft.category] : ['Luxury Travel'],
+        });
+        wordpressPublished = wpRes.published;
+        wordpressPostUrl = wpRes.postUrl;
+        wordpressBlogName = wpRes.blogName;
+        wordpressError = wpRes.error;
+      }
+    } catch (err: any) {
+      wordpressError = err?.message || 'WordPress.com publish failed';
+      console.error('Direct WordPress publish error:', err);
+    }
+
+    // 1a-3. Direct Tumblr NPF API v2 publish (when connected — distinct visual-journal variant)
+    let tumblrPublished = false;
+    let tumblrPostUrl: string | undefined;
+    let tumblrBlogName: string | null | undefined;
+    let tumblrError: string | undefined;
+
+    try {
+      if (tumblrStatus.connected) {
+        const tumblrImage = inlineImages[1]?.url || inlineImages[0]?.url || heroImageUrl;
+        const tRes = await TumblrPublisherService.publishPost({
+          title: variants?.tumblr.title || draft.title,
+          paragraphs: variants?.tumblr.introParagraphs || [excerpt || draft.title],
+          imageUrl: tumblrImage,
+          linkUrl: canonicalUrl,
+          ctaLabel: variants?.tumblr.ctaLabel || 'Explore the full story on Nilathra Collection',
+          tags,
+        });
+        tumblrPublished = tRes.published;
+        tumblrPostUrl = tRes.postUrl;
+        tumblrBlogName = tRes.blogName;
+        tumblrError = tRes.error;
+      }
+    } catch (err: any) {
+      tumblrError = err?.message || 'Tumblr publish failed';
+      console.error('Direct Tumblr publish error:', err);
     }
 
     // 1b. Direct Pinterest API v5 Multi-Pin publish (when connected)
@@ -394,24 +646,41 @@ export class BlogSyndicationService {
       webhookTarget = cfg.target;
     }
 
-    // If both direct channels failed and no webhook was sent, surface the error clearly
-    if (!bloggerPublished && !pinterestPublished && !webhookSent && (bloggerError || pinterestError)) {
+    // If all connected direct channels failed and no webhook was sent, surface the error clearly
+    if (
+      !bloggerPublished &&
+      !wordpressPublished &&
+      !tumblrPublished &&
+      !pinterestPublished &&
+      !webhookSent &&
+      (bloggerError || wordpressError || tumblrError || pinterestError)
+    ) {
       const errs = [
         bloggerError ? `Blogger: ${bloggerError}` : null,
+        wordpressError ? `WordPress: ${wordpressError}` : null,
+        tumblrError ? `Tumblr: ${tumblrError}` : null,
         pinterestError ? `Pinterest: ${pinterestError}` : null,
       ].filter(Boolean);
       throw new Error(`Blog syndication failed — ${errs.join(' | ')}`);
     }
 
     return {
-      sent: bloggerPublished || pinterestPublished || webhookSent,
-      skipped: !bloggerPublished && !pinterestPublished && !webhookSent,
+      sent: bloggerPublished || wordpressPublished || tumblrPublished || pinterestPublished || webhookSent,
+      skipped: !bloggerPublished && !wordpressPublished && !tumblrPublished && !pinterestPublished && !webhookSent,
       canonicalUrl,
       pinterestRssUrl,
       bloggerPublished,
       bloggerPostUrl,
       bloggerBlogName,
       bloggerError,
+      wordpressPublished,
+      wordpressPostUrl,
+      wordpressBlogName,
+      wordpressError,
+      tumblrPublished,
+      tumblrPostUrl,
+      tumblrBlogName,
+      tumblrError,
       pinterestPublished,
       pinterestPinUrl,
       pinterestPinUrls,
